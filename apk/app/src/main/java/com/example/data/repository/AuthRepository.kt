@@ -14,12 +14,16 @@ import com.example.core.network.AuthSessionEvent
 import com.example.core.network.BlockedStatusResponse
 import com.example.core.network.GoogleLinkRequest
 import com.example.core.network.GoogleNativeLoginRequest
+import com.example.core.network.LinkAccountGoogleRequest
 import com.example.core.network.LoginRequest
 import com.example.core.network.NetworkClient
 import com.example.core.network.NetworkMonitor
+import com.example.core.network.PasswordResetRequest
+import com.example.core.network.PasswordResetResponse
 import com.example.core.network.RegisterRequest
 import com.example.core.network.SendOtpRequest
 import com.example.core.network.SendOtpResponse
+import com.example.core.network.SendPasswordResetOtpRequest
 import com.example.core.network.SettingsResponse
 import com.example.core.network.UpdateSettingsRequest
 import com.example.core.network.UserDto
@@ -484,6 +488,74 @@ class AuthRepository(
     }
   }
 
+  suspend fun sendPasswordResetOtp(email: String): AuthCallResult<SendOtpResponse> {
+    val cleanEmail = email.trim().lowercase()
+    return try {
+      val res = api.sendPasswordResetOtp(SendPasswordResetOtpRequest(email = cleanEmail))
+      AuthCallResult.Success(res)
+    } catch (t: Throwable) {
+      mapException(t, emailHint = cleanEmail)
+    }
+  }
+
+  suspend fun resetPasswordWithOtp(
+    email: String,
+    otp: String,
+    newPassword: String,
+    confirmPassword: String,
+  ): AuthCallResult<PasswordResetResponse> {
+    val cleanEmail = email.trim().lowercase()
+    val cleanOtp = otp.filter { it.isDigit() }
+    return try {
+      val res =
+        api.resetPasswordWithOtp(
+          PasswordResetRequest(
+            email = cleanEmail,
+            otp = cleanOtp,
+            newPassword = newPassword,
+            confirmPassword = confirmPassword,
+          ),
+        )
+      val user = res.user
+      if (user != null && res.token.isNotBlank()) {
+        persistAuthenticatedSession(res.token, user)
+        syncSettingsBestEffort()
+      }
+      AuthCallResult.Success(res)
+    } catch (t: Throwable) {
+      mapException(t, emailHint = cleanEmail)
+    }
+  }
+
+  suspend fun linkAccountGoogle(idToken: String): AuthCallResult<UserDto> {
+    val cleanToken = idToken.trim()
+    if (cleanToken.isBlank()) {
+      return AuthCallResult.Failure("Token akun Google tidak valid.")
+    }
+    val tokenInspection = com.example.core.auth.GoogleCredentialHelper.inspectGoogleIdToken(cleanToken)
+    if (tokenInspection.isAccessToken) {
+      return AuthCallResult.Failure("Token yang diterima bukan Google ID Token yang valid.")
+    }
+    if (!networkMonitor.refresh()) {
+      return AuthCallResult.Failure(
+        message = "Tidak ada koneksi internet. Cek jaringan kamu lalu coba lagi.",
+        isOffline = true,
+      )
+    }
+    return try {
+      val res = api.linkAccountGoogle(LinkAccountGoogleRequest(idToken = cleanToken))
+      val user = res.user ?: return AuthCallResult.Failure("Data user tidak valid dari server.")
+      if (res.token.isNotBlank()) {
+        persistAuthenticatedSession(res.token, user)
+      } else {
+        sessionDataStore.updateCachedUser(user)
+      }
+      AuthCallResult.Success(user)
+    } catch (t: Throwable) {
+      mapException(t)
+    }
+  }
+
   suspend fun getAdminAuthStatus(): AuthCallResult<AdminAuthStatusResponse> {
     return try {
       AuthCallResult.Success(api.getAdminAuthStatus())
@@ -750,7 +822,11 @@ class AuthRepository(
             newPassword = newPassword?.takeIf { it.isNotEmpty() },
           ),
         )
-      sessionDataStore.updateCachedUser(res.user)
+      if (!res.token.isNullOrBlank()) {
+        persistAuthenticatedSession(res.token, res.user)
+      } else {
+        sessionDataStore.updateCachedUser(res.user)
+      }
       AuthCallResult.Success(res.user)
     } catch (t: Throwable) {
       mapException(t)

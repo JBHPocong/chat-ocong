@@ -105,6 +105,16 @@ fun AuthScreen(
   onGoogleLinkPasswordChange: (String) -> Unit,
   onSubmitGoogleLink: () -> Unit,
   onToggleTheme: () -> Unit,
+  onOpenForgotPasswordDialog: (String) -> Unit = {},
+  onDismissForgotPasswordDialog: () -> Unit = {},
+  onForgotEmailChange: (String) -> Unit = {},
+  onForgotOtpChange: (String) -> Unit = {},
+  onForgotNewPasswordChange: (String) -> Unit = {},
+  onForgotConfirmPasswordChange: (String) -> Unit = {},
+  onToggleForgotNewPasswordVisible: () -> Unit = {},
+  onToggleForgotConfirmVisible: () -> Unit = {},
+  onSendForgotOtp: () -> Unit = {},
+  onSubmitForgotPassword: () -> Unit = {},
   isNativeGoogleReady: Boolean =
     ApiConfig.NATIVE_GOOGLE_ID_TOKEN_ENDPOINT_READY && ApiConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank(),
   googleServerClientId: String = ApiConfig.GOOGLE_WEB_CLIENT_ID,
@@ -143,8 +153,14 @@ fun AuthScreen(
     }
   }
 
-  BackHandler(enabled = uiState.isAdminMode || uiState.googleLinkDialog.isVisible) {
+  BackHandler(
+    enabled =
+      uiState.isAdminMode ||
+        uiState.googleLinkDialog.isVisible ||
+        uiState.forgotPasswordDialog.isVisible,
+  ) {
     when {
+      uiState.forgotPasswordDialog.isVisible -> onDismissForgotPasswordDialog()
       uiState.googleLinkDialog.isVisible -> onDismissGoogleLinkDialog()
       uiState.isAdminMode -> onToggleAdminMode(false)
     }
@@ -300,6 +316,7 @@ fun AuthScreen(
               onEmailChange = onLoginEmailChange,
               onPasswordChange = onLoginPasswordChange,
               onTogglePasswordVisible = onToggleLoginPasswordVisible,
+              onOpenForgotPassword = { onOpenForgotPasswordDialog(uiState.loginEmail) },
               onSubmitLogin = onSubmitLogin,
               onGoogleLogin = { launchGoogleSignIn("login") },
               onSwitchToRegister = { onSelectTab(AuthTab.REGISTER) },
@@ -472,6 +489,164 @@ fun AuthScreen(
           modifier = Modifier.fillMaxWidth().testTag("google_link_password_input"),
           colors = ocongTextFieldColors(),
         )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.End,
+        ) {
+          TextButton(
+            onClick = {
+              onDismissGoogleLinkDialog()
+              onOpenForgotPasswordDialog(dlg.email)
+            },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("google_link_forgot_button"),
+          ) {
+            Text(stringResource(R.string.btn_forgot_create_password))
+          }
+        }
+      }
+    }
+  }
+
+  // Forgot / Create Password via Email OTP Dialog
+  if (uiState.forgotPasswordDialog.isVisible) {
+    val fp = uiState.forgotPasswordDialog
+    OcongAdaptiveDialog(
+      onDismissRequest = onDismissForgotPasswordDialog,
+      title = stringResource(R.string.forgot_password_title),
+      actions = {
+        TextButton(
+          onClick = onDismissForgotPasswordDialog,
+          modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+          Text(stringResource(R.string.cancel))
+        }
+        Button(
+          onClick = onSubmitForgotPassword,
+          enabled = !fp.isSubmitting && uiState.isOnline,
+          modifier = Modifier.heightIn(min = 48.dp).testTag("forgot_submit_button"),
+        ) {
+          if (fp.isSubmitting) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(18.dp),
+              strokeWidth = 2.dp,
+              color = MaterialTheme.colorScheme.onPrimary,
+            )
+          } else {
+            Text(stringResource(R.string.forgot_password_submit))
+          }
+        }
+      },
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Text(
+          text = "Masukkan Email / Gmail akun untuk menerima kode OTP 6 digit dan mengatur password baru atau membuat password pertama kali.",
+          style = MaterialTheme.typography.bodySmall,
+          color = ocongColors.textSecondary,
+        )
+        if (!fp.errorMessage.isNullOrBlank()) {
+          Text(
+            text = fp.errorMessage,
+            style = MaterialTheme.typography.bodySmall,
+            color = ocongColors.danger,
+          )
+        }
+        OutlinedTextField(
+          value = fp.email,
+          onValueChange = onForgotEmailChange,
+          label = { Text(stringResource(R.string.label_gmail_email)) },
+          placeholder = { OcongPlaceholderText(stringResource(R.string.placeholder_forgot_email)) },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+          modifier = Modifier.fillMaxWidth().testTag("forgot_email_input"),
+          colors = ocongTextFieldColors(),
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          OutlinedTextField(
+            value = fp.otp,
+            onValueChange = onForgotOtpChange,
+            label = { Text(stringResource(R.string.label_otp)) },
+            placeholder = { OcongPlaceholderText(stringResource(R.string.placeholder_forgot_otp)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+            modifier = Modifier.weight(1f).testTag("forgot_otp_input"),
+            colors = ocongTextFieldColors(),
+          )
+          OutlinedButton(
+            onClick = onSendForgotOtp,
+            enabled = !fp.isSendingOtp && fp.otpCooldownSeconds == 0 && uiState.isOnline,
+            modifier = Modifier.heightIn(min = 52.dp).testTag("forgot_send_otp_button"),
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, ocongColors.border),
+          ) {
+            if (fp.isSendingOtp) {
+              CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else if (fp.otpCooldownSeconds > 0) {
+              Text("${fp.otpCooldownSeconds}s")
+            } else {
+              Text(stringResource(R.string.btn_send_otp))
+            }
+          }
+        }
+        if (!fp.otpStatusHint.isNullOrBlank()) {
+          Text(
+            text = fp.otpStatusHint,
+            style = MaterialTheme.typography.bodySmall,
+            color = ocongColors.success,
+          )
+        }
+        OutlinedTextField(
+          value = fp.newPassword,
+          onValueChange = onForgotNewPasswordChange,
+          label = { Text("Password Baru (min. 8 karakter, huruf & angka)") },
+          placeholder = { OcongPlaceholderText(stringResource(R.string.placeholder_forgot_new_password)) },
+          singleLine = true,
+          visualTransformation =
+            if (fp.newPasswordVisible) VisualTransformation.None
+            else PasswordVisualTransformation(),
+          trailingIcon = {
+            IconButton(onClick = onToggleForgotNewPasswordVisible, modifier = Modifier.size(48.dp)) {
+              Icon(
+                imageVector =
+                  if (fp.newPasswordVisible) Icons.Filled.VisibilityOff
+                  else Icons.Filled.Visibility,
+                contentDescription = stringResource(R.string.cd_toggle_password),
+              )
+            }
+          },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+          modifier = Modifier.fillMaxWidth().testTag("forgot_new_pw_input"),
+          colors = ocongTextFieldColors(),
+        )
+        OutlinedTextField(
+          value = fp.confirmPassword,
+          onValueChange = onForgotConfirmPasswordChange,
+          label = { Text(stringResource(R.string.label_confirm_password)) },
+          placeholder = { OcongPlaceholderText(stringResource(R.string.placeholder_forgot_confirm_password)) },
+          singleLine = true,
+          visualTransformation =
+            if (fp.confirmPasswordVisible) VisualTransformation.None
+            else PasswordVisualTransformation(),
+          trailingIcon = {
+            IconButton(onClick = onToggleForgotConfirmVisible, modifier = Modifier.size(48.dp)) {
+              Icon(
+                imageVector =
+                  if (fp.confirmPasswordVisible) Icons.Filled.VisibilityOff
+                  else Icons.Filled.Visibility,
+                contentDescription = stringResource(R.string.cd_toggle_password),
+              )
+            }
+          },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+          modifier = Modifier.fillMaxWidth().testTag("forgot_confirm_pw_input"),
+          colors = ocongTextFieldColors(),
+        )
       }
     }
   }
@@ -483,6 +658,7 @@ private fun UserLoginSection(
   onEmailChange: (String) -> Unit,
   onPasswordChange: (String) -> Unit,
   onTogglePasswordVisible: () -> Unit,
+  onOpenForgotPassword: () -> Unit,
   onSubmitLogin: () -> Unit,
   onGoogleLogin: () -> Unit,
   onSwitchToRegister: () -> Unit,
@@ -530,6 +706,18 @@ private fun UserLoginSection(
       shape = RoundedCornerShape(12.dp),
       colors = ocongTextFieldColors(),
     )
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.End,
+    ) {
+      TextButton(
+        onClick = onOpenForgotPassword,
+        modifier = Modifier.heightIn(min = 48.dp).testTag("forgot_password_button"),
+      ) {
+        Text(stringResource(R.string.btn_forgot_create_password))
+      }
+    }
 
     Button(
       onClick = onSubmitLogin,

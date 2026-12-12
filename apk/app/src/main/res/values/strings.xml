@@ -97,4 +97,12 @@
     <string name="placeholder_css_hex_input" translatable="false">#6366F1 atau #6366F1FF</string>
     <string name="placeholder_explorer_move_file" translatable="false">Contoh: src/utils/helper.js</string>
     <string name="placeholder_saf_project_name" translatable="false">Contoh: Project Android SAF</string>
+    <string name="btn_forgot_create_password" translatable="false">Lupa / Buat Password?</string>
+    <string name="forgot_password_title" translatable="false">Lupa / Buat Password</string>
+    <string name="forgot_password_submit" translatable="false">Simpan Password</string>
+    <string name="btn_link_google_account" translatable="false">Hubungkan Akun Google</string>
+    <string name="placeholder_forgot_email" translatable="false">nama@gmail.com</string>
+    <string name="placeholder_forgot_otp" translatable="false">123456</string>
+    <string name="placeholder_forgot_new_password" translatable="false">Buat password baru yang kuat...</string>
+    <string name="placeholder_forgot_confirm_password" translatable="false">Ulangi password baru...</string>
 </resources>

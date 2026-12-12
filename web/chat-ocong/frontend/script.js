@@ -201,6 +201,7 @@
     authError: $('auth-error'),
     loginEmail: $('login-email'),
     loginPassword: $('login-password'),
+    openForgotPwBtn: $('open-forgot-pw-btn'),
     loginSubmit: $('login-submit'),
     googleLoginBtn: $('google-login-btn'),
     regEmail: $('reg-email'),
@@ -218,8 +219,19 @@
     googleLinkEmail: $('google-link-email'),
     googleLinkError: $('google-link-error'),
     googleLinkPassword: $('google-link-password'),
+    googleLinkForgotBtn: $('google-link-forgot-btn'),
     googleLinkCancelBtn: $('google-link-cancel-btn'),
     googleLinkSubmitBtn: $('google-link-submit-btn'),
+    forgotPasswordModal: $('forgot-password-modal'),
+    forgotPwForm: $('forgot-pw-form'),
+    forgotPwError: $('forgot-pw-error'),
+    forgotPwEmail: $('forgot-pw-email'),
+    forgotPwOtp: $('forgot-pw-otp'),
+    forgotPwSendOtpBtn: $('forgot-pw-send-otp-btn'),
+    forgotPwOtpStatus: $('forgot-pw-otp-status'),
+    forgotPwNew: $('forgot-pw-new'),
+    forgotPwConfirm: $('forgot-pw-confirm'),
+    forgotPwSubmitBtn: $('forgot-pw-submit-btn'),
     adminEmail: $('admin-email'),
     adminPassword: $('admin-password'),
     adminPasswordLabel: $('admin-password-label'),
@@ -299,12 +311,16 @@
     diffDownloadFixedBtn: $('diff-download-fixed-btn'),
     settingsEmail: $('settings-email'),
     settingsAuthProvider: $('settings-auth-provider'),
+    settingsBadgeEmail: $('settings-badge-email'),
+    settingsBadgeGoogle: $('settings-badge-google'),
+    settingsLinkGoogleBtn: $('settings-link-google-btn'),
     settingsPlanDesc: $('settings-plan-desc'),
     settingsPlanBadge: $('settings-plan-badge'),
     settingsUpgradeBtn: $('settings-upgrade-btn'),
     settingsUsername: $('settings-username'),
     saveUsernameBtn: $('save-username-btn'),
     settingsPwLabel: $('settings-pw-label'),
+    settingsPwDesc: $('settings-pw-desc'),
     pwCurrent: $('pw-current'),
     pwNew: $('pw-new'),
     changePasswordBtn: $('change-password-btn'),
@@ -586,6 +602,7 @@
       path.startsWith('/api/login') ||
       path.startsWith('/api/register') ||
       path.startsWith('/api/auth/google/') ||
+      path.startsWith('/api/auth/password/') ||
       path.startsWith('/api/admin/login') ||
       path.startsWith('/api/admin/setup');
     if (res.status === 401 && !isAuthEndpoint) {
@@ -616,6 +633,12 @@
         err.status = res.status;
         if (data && data.retryAfterSeconds !== undefined) {
           err.retryAfterSeconds = data.retryAfterSeconds;
+        }
+        if (data && data.needsPasswordSetup) {
+          err.needsPasswordSetup = true;
+        }
+        if (data && data.code) {
+          err.code = data.code;
         }
         throw err;
       }
@@ -1238,22 +1261,43 @@
       }
     }
     el.settingsEmail.textContent = state.user.email;
-    if (el.settingsAuthProvider) {
-      const provider = String(state.user.authProvider || 'local');
-      el.settingsAuthProvider.textContent =
-        provider === 'local+google'
-          ? 'Metode login: Email & Google'
-          : (provider === 'google' ? 'Metode login: Google' : 'Metode login: Email & Password');
-    }
+    const provider = String(state.user.authProvider || 'local');
     const hasLocalPassword = state.user.hasPassword !== false;
+    const hasGoogle = Boolean(state.user.hasGoogle) || provider === 'google' || provider === 'local+google';
+    if (el.settingsAuthProvider) {
+      el.settingsAuthProvider.textContent =
+        hasLocalPassword && hasGoogle
+          ? 'Metode login aktif: Email & Password + Google'
+          : (hasGoogle
+              ? 'Metode login aktif: Google (dapat ditambah Password Email)'
+              : 'Metode login aktif: Email & Password (dapat dihubungkan ke Google)');
+    }
+    if (el.settingsBadgeEmail) {
+      el.settingsBadgeEmail.textContent = hasLocalPassword ? 'Email & Password: Aktif' : 'Email & Password: Belum diset';
+      el.settingsBadgeEmail.classList.toggle('connected', hasLocalPassword);
+      el.settingsBadgeEmail.classList.toggle('disconnected', !hasLocalPassword);
+    }
+    if (el.settingsBadgeGoogle) {
+      el.settingsBadgeGoogle.textContent = hasGoogle ? 'Google: Terhubung' : 'Google: Belum terhubung';
+      el.settingsBadgeGoogle.classList.toggle('connected', hasGoogle);
+      el.settingsBadgeGoogle.classList.toggle('disconnected', !hasGoogle);
+    }
+    if (el.settingsLinkGoogleBtn) {
+      el.settingsLinkGoogleBtn.classList.toggle('hidden', hasGoogle);
+    }
     if (el.pwCurrent) {
       el.pwCurrent.classList.toggle('hidden', !hasLocalPassword);
     }
     if (el.settingsPwLabel) {
-      el.settingsPwLabel.textContent = hasLocalPassword ? 'Ubah Password' : 'Buat Password Lokal (Opsional)';
+      el.settingsPwLabel.textContent = hasLocalPassword ? 'Ubah Password' : 'Buat Password Login Email';
+    }
+    if (el.settingsPwDesc) {
+      el.settingsPwDesc.textContent = hasLocalPassword
+        ? 'Perbarui password untuk login menggunakan email.'
+        : 'Akun ini belum memiliki password. Buat password agar Anda juga bisa login via Email & Password.';
     }
     if (el.changePasswordBtn) {
-      el.changePasswordBtn.textContent = hasLocalPassword ? 'Perbarui Password' : 'Simpan Password Lokal';
+      el.changePasswordBtn.textContent = hasLocalPassword ? 'Perbarui Password' : 'Buat Password';
     }
     el.settingsUsername.value = name;
 
@@ -6671,9 +6715,200 @@
       }
     });
 
+    // Forgot / Create Password via Email OTP Modal
+    let forgotOtpCooldownTimer = null;
+    let forgotOtpCooldownLeft = 0;
+
+    function showForgotPwError(msg) {
+      if (!el.forgotPwError) return;
+      if (!msg) {
+        el.forgotPwError.textContent = '';
+        el.forgotPwError.classList.add('hidden');
+        return;
+      }
+      el.forgotPwError.textContent = msg;
+      el.forgotPwError.classList.remove('hidden');
+    }
+
+    function showForgotOtpStatus(text, variant = '') {
+      if (!el.forgotPwOtpStatus) return;
+      if (!text) {
+        el.forgotPwOtpStatus.textContent = '';
+        el.forgotPwOtpStatus.className = 'otp-status-hint hidden';
+        return;
+      }
+      el.forgotPwOtpStatus.textContent = text;
+      el.forgotPwOtpStatus.classList.remove('hidden', 'success', 'error');
+      if (variant) el.forgotPwOtpStatus.classList.add(variant);
+    }
+
+    function updateForgotOtpButtonLabel() {
+      if (!el.forgotPwSendOtpBtn) return;
+      if (forgotOtpCooldownLeft > 0) {
+        el.forgotPwSendOtpBtn.disabled = true;
+        el.forgotPwSendOtpBtn.textContent = `Kirim Ulang (${forgotOtpCooldownLeft}s)`;
+      } else {
+        el.forgotPwSendOtpBtn.disabled = false;
+        el.forgotPwSendOtpBtn.textContent = el.forgotPwOtpStatus && !el.forgotPwOtpStatus.classList.contains('hidden')
+          ? 'Kirim Ulang OTP'
+          : 'Kirim OTP';
+      }
+    }
+
+    function startForgotOtpCooldown(seconds = 60) {
+      if (forgotOtpCooldownTimer) {
+        clearInterval(forgotOtpCooldownTimer);
+        forgotOtpCooldownTimer = null;
+      }
+      forgotOtpCooldownLeft = Math.max(0, Number(seconds) || 0);
+      updateForgotOtpButtonLabel();
+      if (forgotOtpCooldownLeft <= 0) return;
+      forgotOtpCooldownTimer = setInterval(() => {
+        forgotOtpCooldownLeft -= 1;
+        if (forgotOtpCooldownLeft <= 0) {
+          clearInterval(forgotOtpCooldownTimer);
+          forgotOtpCooldownTimer = null;
+          forgotOtpCooldownLeft = 0;
+        }
+        updateForgotOtpButtonLabel();
+      }, 1000);
+    }
+
+    function openForgotPasswordModal(prefillEmail = '') {
+      showForgotPwError('');
+      showForgotOtpStatus('');
+      if (el.forgotPwEmail) {
+        el.forgotPwEmail.value = String(prefillEmail || el.loginEmail?.value || '').trim();
+      }
+      if (el.forgotPwOtp) el.forgotPwOtp.value = '';
+      if (el.forgotPwNew) el.forgotPwNew.value = '';
+      if (el.forgotPwConfirm) el.forgotPwConfirm.value = '';
+      openModal('forgot-password-modal');
+      setTimeout(() => {
+        if (el.forgotPwEmail && !el.forgotPwEmail.value) el.forgotPwEmail.focus();
+        else el.forgotPwSendOtpBtn?.focus();
+      }, 50);
+    }
+
+    async function sendForgotPasswordOtp() {
+      showForgotPwError('');
+      const email = (el.forgotPwEmail?.value || '').trim();
+      if (!email) {
+        showForgotPwError('Masukkan Email / Gmail akun terlebih dahulu.');
+        el.forgotPwEmail?.focus();
+        return false;
+      }
+      if (el.forgotPwSendOtpBtn) {
+        el.forgotPwSendOtpBtn.disabled = true;
+        el.forgotPwSendOtpBtn.textContent = 'Mengirim...';
+      }
+      try {
+        const data = await apiFetch('/api/auth/password/send-otp', {
+          method: 'POST',
+          body: JSON.stringify({ email })
+        });
+        if (!data || data.ok !== true) {
+          throw new Error((data && data.error) || 'Gagal mengirim kode OTP.');
+        }
+        showForgotOtpStatus(data.message || `Kode OTP dikirim ke ${email}. Cek Kotak Masuk / Spam.`, 'success');
+        startForgotOtpCooldown(data.resendAfterSeconds || 60);
+        el.forgotPwOtp?.focus();
+        return true;
+      } catch (err) {
+        const msg = err?.message || 'Gagal mengirim kode OTP.';
+        showForgotOtpStatus(msg, 'error');
+        showForgotPwError(msg);
+        if (err && Number(err.retryAfterSeconds) > 0) {
+          startForgotOtpCooldown(err.retryAfterSeconds);
+        } else {
+          startForgotOtpCooldown(0);
+        }
+        return false;
+      }
+    }
+
+    if (el.openForgotPwBtn) {
+      el.openForgotPwBtn.addEventListener('click', () => {
+        openForgotPasswordModal(el.loginEmail?.value?.trim() || '');
+      });
+    }
+    if (el.googleLinkForgotBtn) {
+      el.googleLinkForgotBtn.addEventListener('click', () => {
+        const prefill = googleAuthFlow.pendingLinkEmail || el.googleLinkEmail?.textContent || '';
+        closeModal('google-link-modal');
+        openForgotPasswordModal(prefill);
+      });
+    }
+    if (el.forgotPwSendOtpBtn) {
+      el.forgotPwSendOtpBtn.addEventListener('click', () => {
+        sendForgotPasswordOtp();
+      });
+    }
+    if (el.forgotPwOtp) {
+      el.forgotPwOtp.addEventListener('input', () => {
+        el.forgotPwOtp.value = el.forgotPwOtp.value.replace(/\D/g, '').slice(0, 6);
+      });
+    }
+    if (el.forgotPwForm) {
+      el.forgotPwForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        showForgotPwError('');
+        const email = (el.forgotPwEmail?.value || '').trim();
+        const otp = (el.forgotPwOtp?.value || '').replace(/\D/g, '').trim();
+        const newPassword = el.forgotPwNew ? el.forgotPwNew.value : '';
+        const confirmPassword = el.forgotPwConfirm ? el.forgotPwConfirm.value : '';
+        if (!email) {
+          showForgotPwError('Masukkan Email / Gmail akun terlebih dahulu.');
+          return;
+        }
+        if (!otp) {
+          await sendForgotPasswordOtp();
+          return;
+        }
+        if (!/^\d{6}$/.test(otp)) {
+          showForgotPwError('Masukkan 6 digit kode OTP yang dikirim ke email Anda.');
+          el.forgotPwOtp?.focus();
+          return;
+        }
+        if (!newPassword) {
+          showForgotPwError('Masukkan password baru.');
+          return;
+        }
+        if (newPassword !== confirmPassword) {
+          showForgotPwError('Konfirmasi password baru tidak cocok.');
+          return;
+        }
+        setBtnLoading(el.forgotPwSubmitBtn, true);
+        try {
+          const data = await apiFetch('/api/auth/password/reset', {
+            method: 'POST',
+            body: JSON.stringify({ email, otp, newPassword, confirmPassword })
+          });
+          startForgotOtpCooldown(0);
+          closeModal('forgot-password-modal');
+          if (el.loginEmail) el.loginEmail.value = email;
+          if (el.loginPassword) el.loginPassword.value = '';
+          if (data.token && data.user) {
+            clearBlockedLockout();
+            persistToken(data.token);
+            persistUser(data.user);
+            await enterAuthenticatedApp();
+            showToast(data.message || 'Password berhasil diatur! Kedua metode login kini aktif.', 'success');
+          } else {
+            showToast(data.message || 'Password berhasil diperbarui. Silakan login.', 'success');
+          }
+        } catch (err) {
+          showForgotPwError(err?.message || 'Gagal menyimpan password baru.');
+        } finally {
+          setBtnLoading(el.forgotPwSubmitBtn, false);
+        }
+      });
+    }
+
     // Google OAuth 2.0 (Popup PKCE + Safe Account Linking)
     const googleAuthFlow = {
       active: false,
+      mode: 'login',
       popup: null,
       pollTimer: null,
       closeGraceTimer: null,
@@ -6684,6 +6919,7 @@
 
     function resetGoogleAuthUiState() {
       googleAuthFlow.active = false;
+      googleAuthFlow.mode = 'login';
       if (googleAuthFlow.pollTimer) {
         clearInterval(googleAuthFlow.pollTimer);
         googleAuthFlow.pollTimer = null;
@@ -6698,6 +6934,7 @@
       }
       if (el.googleLoginBtn) setBtnLoading(el.googleLoginBtn, false);
       if (el.googleRegisterBtn) setBtnLoading(el.googleRegisterBtn, false);
+      if (el.settingsLinkGoogleBtn) el.settingsLinkGoogleBtn.disabled = false;
       googleAuthFlow.popup = null;
     }
 
@@ -6750,6 +6987,7 @@
       if (!payload || typeof payload !== 'object' || payload.source !== 'ocong-google-auth') return;
 
       const wasActive = googleAuthFlow.active;
+      const flowMode = googleAuthFlow.mode;
       resetGoogleAuthUiState();
       if (!wasActive && state.token) return;
 
@@ -6760,6 +6998,14 @@
 
       if (payload.requiresLink && payload.linkToken) {
         openGoogleLinkModal(payload);
+        return;
+      }
+
+      if (payload.ok && payload.linked && payload.user) {
+        if (payload.token) persistToken(payload.token);
+        persistUser(payload.user);
+        updateUserUI();
+        showToast('Akun Google berhasil dihubungkan! Kedua metode login kini aktif.', 'success');
         return;
       }
 
@@ -6777,12 +7023,17 @@
         return;
       }
 
-      showAuthError(payload.error || 'Autentikasi Google gagal atau dibatalkan.');
+      if (flowMode === 'link' && state.token) {
+        showToast(payload.error || 'Penautan akun Google gagal atau dibatalkan.', 'error');
+      } else {
+        showAuthError(payload.error || 'Autentikasi Google gagal atau dibatalkan.');
+      }
     });
 
     async function startGoogleAuth(mode, triggerBtn) {
       if (googleAuthFlow.active) return;
-      el.authError.classList.add('hidden');
+      const isSettingsLink = mode === 'link';
+      if (!isSettingsLink && el.authError) el.authError.classList.add('hidden');
 
       const width = 500;
       const height = 640;
@@ -6795,11 +7046,14 @@
       );
 
       if (!popup || popup.closed) {
-        showAuthError('Popup login Google diblokir browser. Izinkan popup untuk situs ini lalu coba lagi.');
+        const popupMsg = 'Popup Google diblokir browser. Izinkan popup untuk situs ini lalu coba lagi.';
+        if (isSettingsLink) showToast(popupMsg, 'error');
+        else showAuthError(popupMsg);
         return;
       }
 
       googleAuthFlow.active = true;
+      googleAuthFlow.mode = isSettingsLink ? 'link' : (mode === 'register' ? 'register' : 'login');
       googleAuthFlow.popup = popup;
       googleAuthFlow.triggerBtn = triggerBtn || null;
       if (triggerBtn) setBtnLoading(triggerBtn, true);
@@ -6807,6 +7061,7 @@
       try {
         const query = new URLSearchParams({
           mode: mode === 'register' ? 'register' : 'login',
+          intent: isSettingsLink ? 'link' : 'login',
           clientOrigin: window.location.origin
         });
         const data = await apiFetch(`/api/auth/google/url?${query.toString()}`);
@@ -6831,7 +7086,8 @@
         }
         if (popup.closed) {
           resetGoogleAuthUiState();
-          showAuthError('Autentikasi Google dibatalkan.');
+          if (isSettingsLink) showToast('Penautan Google dibatalkan.', 'info');
+          else showAuthError('Autentikasi Google dibatalkan.');
           return;
         }
         popup.location.href = parsedAuthUrl.toString();
@@ -6846,8 +7102,13 @@
             }
             googleAuthFlow.closeGraceTimer = setTimeout(() => {
               if (googleAuthFlow.active) {
+                const cancelledDuringLink = googleAuthFlow.mode === 'link';
                 resetGoogleAuthUiState();
-                showAuthError('Autentikasi Google dibatalkan atau jendela ditutup.');
+                if (cancelledDuringLink) {
+                  showToast('Penautan akun Google dibatalkan.', 'info');
+                } else {
+                  showAuthError('Autentikasi Google dibatalkan atau jendela ditutup.');
+                }
               }
             }, 600);
           }
@@ -6859,7 +7120,11 @@
           // ignore close failure
         }
         resetGoogleAuthUiState();
-        showAuthError(err?.message || 'Gagal memulai autentikasi Google.');
+        if (isSettingsLink) {
+          showToast(err?.message || 'Gagal memulai penautan akun Google.', 'error');
+        } else {
+          showAuthError(err?.message || 'Gagal memulai autentikasi Google.');
+        }
       }
     }
 
@@ -6868,6 +7133,9 @@
     }
     if (el.googleRegisterBtn) {
       el.googleRegisterBtn.addEventListener('click', () => startGoogleAuth('register', el.googleRegisterBtn));
+    }
+    if (el.settingsLinkGoogleBtn) {
+      el.settingsLinkGoogleBtn.addEventListener('click', () => startGoogleAuth('link', el.settingsLinkGoogleBtn));
     }
     if (el.googleLinkCancelBtn) {
       el.googleLinkCancelBtn.addEventListener('click', () => {
@@ -7458,21 +7726,30 @@
     });
 
     el.changePasswordBtn.addEventListener('click', async () => {
+      if (!el.pwNew.value) {
+        showToast('Masukkan password baru dulu.', 'error');
+        el.pwNew.focus();
+        return;
+      }
       try {
+        const hasLocalPassword = state.user?.hasPassword !== false;
+        const body = hasLocalPassword
+          ? { currentPassword: el.pwCurrent.value, newPassword: el.pwNew.value }
+          : { newPassword: el.pwNew.value };
         const data = await apiFetch('/api/account', {
           method: 'PATCH',
-          body: JSON.stringify({
-            currentPassword: el.pwCurrent.value,
-            newPassword: el.pwNew.value
-          })
+          body: JSON.stringify(body)
         });
         el.pwCurrent.value = '';
         el.pwNew.value = '';
+        if (data?.token) {
+          persistToken(data.token);
+        }
         if (data?.user) {
           persistUser(data.user);
           updateUserUI();
         }
-        showToast('Password berhasil disimpan.', 'success');
+        showToast('Password berhasil disimpan. Kedua metode login kini siap digunakan.', 'success');
       } catch (err) {
         showToast(err.message, 'error');
       }

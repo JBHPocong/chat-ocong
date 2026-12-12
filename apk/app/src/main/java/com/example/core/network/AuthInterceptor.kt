@@ -30,7 +30,9 @@ class AuthInterceptor(
         path == "/api/admin/setup" ||
         path == "/api/auth/google/url" ||
         path == "/api/auth/google/native" ||
-        path == "/api/auth/google/link"
+        path == "/api/auth/google/link" ||
+        path == "/api/auth/password/send-otp" ||
+        path == "/api/auth/password/reset"
 
     val attachBearer = !isPublicAuthRoute && !currentToken.isNullOrBlank()
     val requestBuilder = originalRequest.newBuilder().header("Accept", "application/json")

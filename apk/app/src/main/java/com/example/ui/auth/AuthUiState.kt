@@ -40,6 +40,21 @@ data class GoogleLinkDialogState(
   val errorMessage: String? = null,
 )
 
+data class ForgotPasswordDialogState(
+  val isVisible: Boolean = false,
+  val email: String = "",
+  val otp: String = "",
+  val newPassword: String = "",
+  val confirmPassword: String = "",
+  val newPasswordVisible: Boolean = false,
+  val confirmPasswordVisible: Boolean = false,
+  val isSendingOtp: Boolean = false,
+  val isSubmitting: Boolean = false,
+  val otpCooldownSeconds: Int = 0,
+  val otpStatusHint: String? = null,
+  val errorMessage: String? = null,
+)
+
 data class AuthUiState(
   val destination: AppDestination = AppDestination.LOADING,
   val isOnline: Boolean = true,
@@ -78,7 +93,9 @@ data class AuthUiState(
   val adminConfirmVisible: Boolean = false,
   // Google Sign-In & Account Link
   val isSigningInWithGoogle: Boolean = false,
+  val isLinkingGoogleFromSettings: Boolean = false,
   val googleLinkDialog: GoogleLinkDialogState = GoogleLinkDialogState(),
+  val forgotPasswordDialog: ForgotPasswordDialogState = ForgotPasswordDialogState(),
   // AI Multilingual & BYOK (13 Provider)
   val aiLanguageMode: String = "auto",
   val aiLanguageCode: String = "id",

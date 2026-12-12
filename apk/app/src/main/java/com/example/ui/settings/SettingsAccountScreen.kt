@@ -106,6 +106,8 @@ fun SettingsAccountScreen(
   onDeleteByokKey: (providerId: String) -> Unit = {},
   onFetchByokModels: (providerId: String, rawApiKeyDraft: String, customEndpoint: String) -> Unit = { _, _, _ -> },
   onTestByokConnection: (providerId: String, rawApiKeyDraft: String, modelId: String, customEndpoint: String) -> Unit = { _, _, _, _ -> },
+  onLinkGoogleAccount: (((Result<String>) -> Unit) -> Unit)? = null,
+  isLinkingGoogle: Boolean = false,
 ) {
   val ocongColors = LocalOcongColors.current
   val user = authState.currentUser
@@ -247,6 +249,56 @@ fun SettingsAccountScreen(
             }
           }
 
+          // Dual Login Methods Card (Email/Password + Google)
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = ocongColors.bgElevated,
+            border = BorderStroke(1.dp, ocongColors.border),
+          ) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(16.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text("Akun & Metode Login", style = MaterialTheme.typography.titleSmall, color = ocongColors.textPrimary)
+              Text(user.email, style = MaterialTheme.typography.bodyMedium, color = ocongColors.textSecondary)
+              Text(
+                text =
+                  if (user.hasPassword) "Email & Password: Aktif"
+                  else "Email & Password: Belum dibuat",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (user.hasPassword) ocongColors.emerald else ocongColors.textSecondary,
+              )
+              Text(
+                text =
+                  if (user.isGoogleLinked) "Akun Google: Terhubung"
+                  else "Akun Google: Belum terhubung",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (user.isGoogleLinked) ocongColors.emerald else ocongColors.textSecondary,
+              )
+              if (!user.isGoogleLinked && onLinkGoogleAccount != null) {
+                OutlinedButton(
+                  onClick = {
+                    onLinkGoogleAccount { res ->
+                      feedbackText =
+                        res.fold(
+                          onSuccess = { false to it },
+                          onFailure = { true to (it.message ?: "Gagal menghubungkan akun Google.") },
+                        )
+                    }
+                  },
+                  enabled = !isLinkingGoogle && authState.isOnline,
+                  modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("settings_link_google_btn"),
+                ) {
+                  if (isLinkingGoogle) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                  } else {
+                    Text(stringResource(R.string.btn_link_google_account))
+                  }
+                }
+              }
+            }
+          }
+
           val usernameCard: @Composable (Modifier) -> Unit = { cardMod ->
             Surface(
               modifier = cardMod,
@@ -301,6 +353,13 @@ fun SettingsAccountScreen(
                   style = MaterialTheme.typography.titleSmall,
                   color = ocongColors.textPrimary,
                 )
+                if (!user.hasPassword) {
+                  Text(
+                    text = "Akun ini belum memiliki password. Buat password agar kamu juga bisa login via Email & Password.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ocongColors.textSecondary,
+                  )
+                }
                 if (user.hasPassword) {
                   OutlinedTextField(
                     value = currentPwDraft,

@@ -1053,6 +1053,8 @@ async function verifyJwt(token, secret) {
     const now = Math.floor(Date.now() / 1000);
     if (!payload.exp || payload.exp < now) return null;
     if (!payload.sub) return null;
+    const tv = payload.tv !== undefined && payload.tv !== null ? Number(payload.tv) : 1;
+    payload.tv = Number.isFinite(tv) ? tv : 1;
     return payload;
   } catch {
     return null;
@@ -1205,7 +1207,7 @@ async function buildOtpServiceAuthHeaders(rawBody, env) {
   return headers;
 }
 
-async function sendRegistrationOtpEmail(toEmail, otp, env) {
+async function sendOtpEmail(toEmail, otp, env, purpose = 'register') {
   const endpointUrl = getNetlifySendOtpUrl(env);
   if (!endpointUrl) {
     throw new Error('EMAIL_NOT_CONFIGURED');
@@ -1222,11 +1224,15 @@ async function sendRegistrationOtpEmail(toEmail, otp, env) {
     throw new Error('Endpoint send-otp harus memakai protokol http/https.');
   }
 
-  const subject = 'Kode OTP Pendaftaran Chat Ocong';
+  const isReset = purpose === 'reset_password';
+  const subject = isReset
+    ? 'Kode OTP Atur / Reset Password Chat Ocong'
+    : 'Kode OTP Pendaftaran Chat Ocong';
   const rawBody = JSON.stringify({
     email: toEmail,
     to: toEmail,
     otp,
+    purpose,
     subject
   });
   const headers = await buildOtpServiceAuthHeaders(rawBody, env);
@@ -1243,6 +1249,10 @@ async function sendRegistrationOtpEmail(toEmail, otp, env) {
     const detail = (data && (data.error || data.message)) || `HTTP ${r.status}`;
     throw new Error(`Layanan email Netlify (${r.status}): ${String(detail).slice(0, 220)}`);
   }
+}
+
+async function sendRegistrationOtpEmail(toEmail, otp, env) {
+  return sendOtpEmail(toEmail, otp, env, 'register');
 }
 
 // ---------------------------------------------------------------------------
@@ -1472,6 +1482,52 @@ async function checkRateLimit(db, bucketKey, limit, windowSeconds) {
   return { allowed: true, remaining: limit - row.count - 1, resetAt: row.reset_at };
 }
 
+const LOGIN_LOCKOUT_MAX_ATTEMPTS = 5;
+const LOGIN_LOCKOUT_WINDOW_SECONDS = 900;
+
+async function checkAccountLoginLockout(db, email) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail) return { locked: false, retryAfterSeconds: 0 };
+  const now = Math.floor(Date.now() / 1000);
+  const key = `login_lockout:${cleanEmail}`;
+  const row = await db.prepare('SELECT count, reset_at FROM rate_limits WHERE key = ?').bind(key).first();
+  if (row && row.reset_at > now && Number(row.count || 0) >= LOGIN_LOCKOUT_MAX_ATTEMPTS) {
+    return { locked: true, retryAfterSeconds: Math.max(1, row.reset_at - now) };
+  }
+  return { locked: false, retryAfterSeconds: 0 };
+}
+
+async function recordFailedLoginAttempt(db, email) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail) return { attempts: 0, locked: false, retryAfterSeconds: 0 };
+  const now = Math.floor(Date.now() / 1000);
+  const key = `login_lockout:${cleanEmail}`;
+  const row = await db.prepare('SELECT count, reset_at FROM rate_limits WHERE key = ?').bind(key).first();
+
+  if (!row || row.reset_at <= now) {
+    const resetAt = now + LOGIN_LOCKOUT_WINDOW_SECONDS;
+    await db.prepare(
+      'INSERT INTO rate_limits (key, count, reset_at) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET count = 1, reset_at = ?'
+    ).bind(key, resetAt, resetAt).run();
+    return { attempts: 1, locked: false, retryAfterSeconds: 0 };
+  }
+
+  const nextCount = Number(row.count || 0) + 1;
+  await db.prepare('UPDATE rate_limits SET count = ? WHERE key = ?').bind(nextCount, key).run();
+  const locked = nextCount >= LOGIN_LOCKOUT_MAX_ATTEMPTS;
+  return {
+    attempts: nextCount,
+    locked,
+    retryAfterSeconds: locked ? Math.max(1, row.reset_at - now) : 0
+  };
+}
+
+async function clearFailedLoginAttempts(db, email) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail) return;
+  await db.prepare('DELETE FROM rate_limits WHERE key = ?').bind(`login_lockout:${cleanEmail}`).run();
+}
+
 // ---------------------------------------------------------------------------
 // Safe ZIP Extraction
 // ---------------------------------------------------------------------------
@@ -1631,23 +1687,108 @@ async function extractSafeZip(arrayBuffer, options = {}) {
   return { extractedFiles, skippedFiles };
 }
 
-let d1SchemaReady = false;
-let d1SchemaPromise = null;
+const d1SchemaReadyDbs = new WeakSet();
+const d1SchemaPromiseByDb = new WeakMap();
+
+function computeEffectiveAuthProvider(hasLocalPassword, hasGoogleIdentity) {
+  if (hasLocalPassword && hasGoogleIdentity) return 'local+google';
+  if (hasGoogleIdentity) return 'google';
+  return 'local';
+}
+
+async function upsertUserIdentityD1(db, userId, provider, providerUid, email) {
+  const cleanUid = provider === 'local'
+    ? String(providerUid || email || '').trim().toLowerCase()
+    : String(providerUid || '').trim();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!userId || !cleanUid) return;
+
+  const existingByUser = await db.prepare(
+    'SELECT id, provider_uid FROM user_identities WHERE user_id = ? AND provider = ?'
+  ).bind(userId, provider).first();
+
+  if (existingByUser) {
+    await db.prepare(
+      'UPDATE user_identities SET provider_uid = ?, email = ?, email_verified = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
+    ).bind(cleanUid, cleanEmail, existingByUser.id).run();
+    return;
+  }
+
+  await db.prepare(
+    'INSERT OR IGNORE INTO user_identities (id, user_id, provider, provider_uid, email, email_verified) VALUES (?, ?, ?, ?, ?, 1)'
+  ).bind(`ident_${crypto.randomUUID()}`, userId, provider, cleanUid, cleanEmail).run();
+}
+
+async function syncUserIdentitiesAndProviderD1(db, userId) {
+  const row = await db.prepare(
+    'SELECT id, email, password_hash, google_uid, auth_provider FROM users WHERE id = ?'
+  ).bind(userId).first();
+  if (!row) return 'local';
+
+  const hasLocal = String(row.password_hash || '').startsWith('pbkdf2$');
+  const googleUid = String(row.google_uid || '').trim();
+  const hasGoogle = Boolean(googleUid);
+
+  if (hasLocal) {
+    await upsertUserIdentityD1(db, row.id, 'local', row.email, row.email);
+  }
+  if (hasGoogle) {
+    await upsertUserIdentityD1(db, row.id, 'google', googleUid, row.email);
+  }
+
+  const effectiveProvider = computeEffectiveAuthProvider(
+    hasLocal,
+    hasGoogle || String(row.auth_provider || '').includes('google')
+  );
+  if (effectiveProvider !== String(row.auth_provider || 'local')) {
+    await db.prepare('UPDATE users SET auth_provider = ? WHERE id = ?').bind(effectiveProvider, row.id).run();
+  }
+  return effectiveProvider;
+}
+
+async function ensureUnifiedIdentitiesBackfilledD1(db) {
+  try {
+    const res = await db.prepare(
+      'SELECT id, email, password_hash, google_uid, auth_provider FROM users'
+    ).all();
+    const users = res?.results || [];
+    for (const u of users) {
+      const hasLocal = String(u.password_hash || '').startsWith('pbkdf2$');
+      const googleUid = String(u.google_uid || '').trim();
+      if (hasLocal) {
+        await upsertUserIdentityD1(db, u.id, 'local', u.email, u.email);
+      }
+      if (googleUid) {
+        await upsertUserIdentityD1(db, u.id, 'google', googleUid, u.email);
+      }
+      if (hasLocal || googleUid) {
+        const expected = computeEffectiveAuthProvider(hasLocal, Boolean(googleUid));
+        if (expected !== String(u.auth_provider || 'local')) {
+          await db.prepare('UPDATE users SET auth_provider = ? WHERE id = ?').bind(expected, u.id).run();
+        }
+      }
+    }
+  } catch (err) {
+    console.error('Unified identity D1 backfill warning:', err);
+  }
+}
 
 async function ensureD1Schema(env) {
-  if (d1SchemaReady || !env?.DB) return;
-  if (!d1SchemaPromise) {
-    d1SchemaPromise = (async () => {
+  if (!env?.DB || d1SchemaReadyDbs.has(env.DB)) return;
+  let pending = d1SchemaPromiseByDb.get(env.DB);
+  if (!pending) {
+    pending = (async () => {
       try {
         try {
           await env.DB.prepare('SELECT handler_hashes_json FROM preview_frames LIMIT 1').first();
-          await env.DB.prepare('SELECT google_uid, avatar_url, auth_provider FROM users LIMIT 1').first();
+          await env.DB.prepare('SELECT google_uid, avatar_url, auth_provider, token_version FROM users LIMIT 1').first();
+          await env.DB.prepare('SELECT id FROM user_identities LIMIT 1').first();
           await env.DB.prepare('SELECT ai_language, ai_language_mode FROM user_settings LIMIT 1').first();
           await env.DB.prepare('SELECT id FROM user_ai_configs LIMIT 1').first();
           await env.DB.prepare('SELECT vector_synced FROM rag_documents LIMIT 1').first();
           await env.DB.prepare('SELECT embedding_json FROM rag_chunks LIMIT 1').first();
           await env.DB.prepare('SELECT id FROM terminal_history LIMIT 1').first();
-          d1SchemaReady = true;
+          d1SchemaReadyDbs.add(env.DB);
           return;
         } catch {
           // Schema not initialized or column missing — fall through to full idempotent migration
@@ -1670,10 +1811,29 @@ async function ensureD1Schema(env) {
              appeal_submitted_at DATETIME,
              appeal_count INTEGER NOT NULL DEFAULT 0,
              appeal_rejected_count INTEGER NOT NULL DEFAULT 0,
+             token_version INTEGER NOT NULL DEFAULT 1,
              created_at DATETIME DEFAULT CURRENT_TIMESTAMP
            )`
         ).run();
         await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)`).run();
+
+        await env.DB.prepare(
+          `CREATE TABLE IF NOT EXISTS user_identities (
+             id TEXT PRIMARY KEY,
+             user_id INTEGER NOT NULL,
+             provider TEXT NOT NULL CHECK (provider IN ('local', 'google')),
+             provider_uid TEXT NOT NULL,
+             email TEXT NOT NULL DEFAULT '',
+             email_verified INTEGER NOT NULL DEFAULT 0,
+             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+             UNIQUE (provider, provider_uid),
+             UNIQUE (user_id, provider),
+             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+           )`
+        ).run();
+        await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_user_identities_user ON user_identities(user_id)`).run();
+        await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_user_identities_provider_email ON user_identities(provider, email)`).run();
 
         await env.DB.prepare(
           `CREATE TABLE IF NOT EXISTS conversations (
@@ -2163,16 +2323,42 @@ async function ensureD1Schema(env) {
            )`
         ).run();
 
-        await ensureExternalRagSchema(env.DB);
+        try {
+          await env.DB.prepare(`ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1`).run();
+        } catch {
+          // Column 'token_version' already exists
+        }
 
-        d1SchemaReady = true;
+        await env.DB.prepare(
+          `CREATE TABLE IF NOT EXISTS user_identities (
+             id TEXT PRIMARY KEY,
+             user_id INTEGER NOT NULL,
+             provider TEXT NOT NULL CHECK (provider IN ('local', 'google')),
+             provider_uid TEXT NOT NULL,
+             email TEXT NOT NULL DEFAULT '',
+             email_verified INTEGER NOT NULL DEFAULT 0,
+             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+             UNIQUE (provider, provider_uid),
+             UNIQUE (user_id, provider),
+             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+           )`
+        ).run();
+        await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_user_identities_user ON user_identities(user_id)`).run();
+        await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_user_identities_provider_email ON user_identities(provider, email)`).run();
+
+        await ensureExternalRagSchema(env.DB);
+        await ensureUnifiedIdentitiesBackfilledD1(env.DB);
+
+        d1SchemaReadyDbs.add(env.DB);
       } catch (err) {
-        d1SchemaPromise = null;
+        d1SchemaPromiseByDb.delete(env.DB);
         throw err;
       }
     })();
+    d1SchemaPromiseByDb.set(env.DB, pending);
   }
-  await d1SchemaPromise;
+  await pending;
 }
 
 // ---------------------------------------------------------------------------
@@ -2199,7 +2385,7 @@ function isAdminSessionAuthorized(user, env) {
 }
 
 const USER_PUBLIC_COLUMNS =
-  "id, email, username, plan, avatar_url, auth_provider, CASE WHEN password_hash LIKE 'pbkdf2$%' THEN 1 ELSE 0 END AS has_password, premium_blocked, premium_blocked_reason, created_at";
+  "id, email, username, plan, avatar_url, auth_provider, CASE WHEN password_hash LIKE 'pbkdf2$%' THEN 1 ELSE 0 END AS has_password, CASE WHEN COALESCE(google_uid, '') != '' OR auth_provider LIKE '%google%' THEN 1 ELSE 0 END AS has_google, COALESCE(token_version, 1) AS token_version, premium_blocked, premium_blocked_reason, created_at";
 
 function sanitizeAvatarUrl(raw) {
   const val = String(raw || '').trim();
@@ -2224,15 +2410,22 @@ function sanitizeUserForClient(user, env, isAdminSession = false) {
         : (typeof user.password_hash === 'string'
             ? user.password_hash.startsWith('pbkdf2$')
             : authProvider !== 'google'));
+  const hasGoogle = user.has_google !== undefined
+    ? Boolean(user.has_google)
+    : (user.hasGoogle !== undefined
+        ? Boolean(user.hasGoogle)
+        : (Boolean(user.google_uid) || authProvider.includes('google')));
   const avatarUrl = sanitizeAvatarUrl(user.avatar_url || user.avatarUrl || '');
   const clone = { ...user };
   delete clone.password_hash;
   delete clone.google_uid;
+  delete clone.token_version;
   return {
     ...clone,
     avatarUrl,
     authProvider,
     hasPassword,
+    hasGoogle,
     premiumBlocked: Boolean(user.premium_blocked || user.premiumBlocked),
     premiumBlockedReason: String(user.premium_blocked_reason || user.premiumBlockedReason || ''),
     isAdmin: adminActive,
@@ -2485,13 +2678,19 @@ async function authenticateRequest(request, env) {
   ).bind(payload.sub).first();
   if (!user) return null;
 
+  const userTokenVersion = Number(user.token_version || 1);
+  const claimTokenVersion = payload.tv !== undefined && payload.tv !== null ? Number(payload.tv) : 1;
+  if (!Number.isFinite(claimTokenVersion) || claimTokenVersion !== userTokenVersion) {
+    return null;
+  }
+
   const isAdminSession = Boolean(payload.role === 'admin' && isAdminUser(user, env));
   const now = Math.floor(Date.now() / 1000);
   let refreshedToken = null;
   if (!payload.exp || payload.exp - now < 60 * 60 * 24 * 365 * 9) {
     const refreshClaims = isAdminSession
-      ? { sub: user.id, email: user.email, role: 'admin' }
-      : { sub: user.id, email: user.email };
+      ? { sub: user.id, email: user.email, role: 'admin', tv: userTokenVersion }
+      : { sub: user.id, email: user.email, tv: userTokenVersion };
     refreshedToken = await signJwt(refreshClaims, env.JWT_SECRET);
   }
   return { user: sanitizeUserForClient(user, env, isAdminSession), refreshedToken };
@@ -2513,16 +2712,18 @@ async function handleRegisterSendOtp(request, env, origin) {
   }
 
   const existing = await env.DB.prepare(
-    'SELECT id, auth_provider, premium_blocked, premium_blocked_reason FROM users WHERE lower(email) = ?'
+    'SELECT id, password_hash, auth_provider, premium_blocked, premium_blocked_reason FROM users WHERE lower(email) = ?'
   ).bind(email).first();
   if (existing) {
-    if (existing.premium_blocked) {
+    if (Boolean(existing.premium_blocked) && !isAdminUser({ email }, env)) {
       return jsonResponse(buildBlockedPayload(existing), 403, origin, env);
     }
-    const msg = existing.auth_provider === 'google'
-      ? "Email ini sudah terdaftar lewat Google. Klik 'Lanjutkan dengan Google' untuk masuk!"
-      : 'Email sudah terdaftar, langsung login aja!';
-    return jsonResponse({ error: msg }, 409, origin, env);
+    const existingHasPassword = String(existing.password_hash || '').startsWith('pbkdf2$');
+    if (existingHasPassword) {
+      return jsonResponse({
+        error: 'Email sudah terdaftar. Masuk dengan Email & Password, Google, atau gunakan Lupa Password.'
+      }, 409, origin, env);
+    }
   }
 
   if (!isOtpEmailConfigured(env)) {
@@ -2561,7 +2762,7 @@ async function handleRegisterSendOtp(request, env, origin) {
   ).bind(otpId, email, 'register', otpHash, OTP_MAX_ATTEMPTS, expiresAtStr).run();
 
   try {
-    await sendRegistrationOtpEmail(email, otp, env);
+    await sendOtpEmail(email, otp, env, 'register');
   } catch (err) {
     await env.DB.prepare('DELETE FROM email_otps WHERE id = ?').bind(otpId).run().catch(() => {});
     return jsonResponse({
@@ -2571,7 +2772,9 @@ async function handleRegisterSendOtp(request, env, origin) {
 
   return jsonResponse({
     ok: true,
-    message: `Kode OTP 6 digit sudah dikirim ke ${email}. Cek Kotak Masuk atau folder Spam ya.`,
+    message: existing
+      ? `Kode OTP 6 digit sudah dikirim ke ${email}. Verifikasi OTP untuk menambahkan password Email ke akunmu.`
+      : `Kode OTP 6 digit sudah dikirim ke ${email}. Cek Kotak Masuk atau folder Spam ya.`,
     resendAfterSeconds: OTP_RESEND_COOLDOWN_SECONDS,
     expiresInSeconds: OTP_TTL_SECONDS
   }, 200, origin, env);
@@ -2603,16 +2806,18 @@ async function handleRegister(request, env, origin) {
   }
 
   const existing = await env.DB.prepare(
-    'SELECT id, auth_provider, premium_blocked, premium_blocked_reason FROM users WHERE lower(email) = ?'
+    'SELECT id, email, username, plan, password_hash, google_uid, avatar_url, auth_provider, COALESCE(token_version, 1) AS token_version, premium_blocked, premium_blocked_reason, created_at FROM users WHERE lower(email) = ?'
   ).bind(email).first();
+  const existingHasPassword = Boolean(existing && String(existing.password_hash || '').startsWith('pbkdf2$'));
   if (existing) {
-    if (existing.premium_blocked) {
+    if (Boolean(existing.premium_blocked) && !isAdminUser({ email }, env)) {
       return jsonResponse(buildBlockedPayload(existing), 403, origin, env);
     }
-    const msg = existing.auth_provider === 'google'
-      ? "Email ini sudah terdaftar lewat Google. Klik 'Lanjutkan dengan Google' untuk masuk!"
-      : 'Email udah dipake orang lain, cari yang lain. Jangan ngasal!';
-    return jsonResponse({ error: msg }, 409, origin, env);
+    if (existingHasPassword) {
+      return jsonResponse({
+        error: 'Email sudah digunakan. Masuk dengan Email & Password, Google, atau gunakan Lupa Password.'
+      }, 409, origin, env);
+    }
   }
 
   const otpRow = await env.DB.prepare(
@@ -2651,12 +2856,36 @@ async function handleRegister(request, env, origin) {
   }
 
   const passwordHash = await hashPassword(password);
+
+  if (existing && !existingHasPassword) {
+    const nextProvider = existing.google_uid || existing.auth_provider === 'google' || existing.auth_provider === 'local+google'
+      ? 'local+google'
+      : 'local';
+    const nextUsername = existing.username || username;
+    await env.DB.prepare(
+      'UPDATE users SET password_hash = ?, auth_provider = ?, username = ? WHERE id = ?'
+    ).bind(passwordHash, nextProvider, nextUsername, existing.id).run();
+    await syncUserIdentitiesAndProviderD1(env.DB, existing.id);
+    await clearFailedLoginAttempts(env.DB, email);
+
+    const updatedUser = await env.DB.prepare(
+      `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`
+    ).bind(existing.id).first();
+    const tv = Number(updatedUser?.token_version || existing.token_version || 1);
+    const token = await signJwt({ sub: existing.id, email: existing.email, tv }, env.JWT_SECRET);
+    return jsonResponse({
+      token,
+      linkedPassword: true,
+      user: sanitizeUserForClient(updatedUser, env, false)
+    }, 200, origin, env);
+  }
+
   let userId;
 
   try {
     const insertRes = await env.DB.prepare(
-      'INSERT INTO users (email, username, password_hash, plan) VALUES (?, ?, ?, ?)'
-    ).bind(email, username, passwordHash, 'free').run();
+      'INSERT INTO users (email, username, password_hash, plan, auth_provider) VALUES (?, ?, ?, ?, ?)'
+    ).bind(email, username, passwordHash, 'free', 'local').run();
     userId = insertRes.meta?.last_row_id;
     if (!userId) {
       const createdRow = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
@@ -2665,22 +2894,18 @@ async function handleRegister(request, env, origin) {
     await env.DB.prepare(
       'INSERT INTO user_settings (user_id, theme, preferences) VALUES (?, ?, ?)'
     ).bind(userId, 'dark', JSON.stringify({ enterToSend: true, fontSize: 'medium', codeFontSize: '13px' })).run();
+    await syncUserIdentitiesAndProviderD1(env.DB, userId);
   } catch {
     return jsonResponse({ error: 'Gagal daftar akun. Coba lagi bentar.' }, 500, origin, env);
   }
 
-  const token = await signJwt({ sub: userId, email }, env.JWT_SECRET);
+  const createdUser = await env.DB.prepare(
+    `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`
+  ).bind(userId).first();
+  const token = await signJwt({ sub: userId, email, tv: 1 }, env.JWT_SECRET);
   return jsonResponse({
     token,
-    user: sanitizeUserForClient({
-      id: userId,
-      email,
-      username,
-      plan: 'free',
-      avatar_url: '',
-      auth_provider: 'local',
-      has_password: 1
-    }, env)
+    user: sanitizeUserForClient(createdUser, env, false)
   }, 201, origin, env);
 }
 
@@ -2697,44 +2922,232 @@ async function handleLogin(request, env, origin) {
     return jsonResponse({ error: 'Isi email sama password yang bener dulu lah, bacot.' }, 400, origin, env);
   }
 
+  const lockout = await checkAccountLoginLockout(env.DB, email);
+  if (lockout.locked) {
+    return jsonResponse({
+      error: `Terlalu banyak percobaan login gagal. Coba lagi dalam ${Math.ceil(lockout.retryAfterSeconds / 60)} menit atau reset password lewat email.`,
+      retryAfterSeconds: lockout.retryAfterSeconds
+    }, 429, origin, env);
+  }
+
   const user = await env.DB.prepare(
-    'SELECT id, email, username, password_hash, plan, avatar_url, auth_provider, premium_blocked, premium_blocked_reason, created_at FROM users WHERE lower(email) = ?'
+    'SELECT id, email, username, password_hash, plan, google_uid, avatar_url, auth_provider, COALESCE(token_version, 1) AS token_version, premium_blocked, premium_blocked_reason, created_at FROM users WHERE lower(email) = ?'
   ).bind(email).first();
 
   if (!user) {
     return jsonResponse({ error: 'Email lu belum terdaftar. Daftar dulu sono, bacot!' }, 401, origin, env);
   }
 
-  if (!String(user.password_hash || '').startsWith('pbkdf2$') && String(user.auth_provider || '') === 'google') {
+  const hasLocalPassword = String(user.password_hash || '').startsWith('pbkdf2$');
+  if (!hasLocalPassword) {
+    if (Boolean(user.premium_blocked) && !isAdminUser(user, env)) {
+      return jsonResponse(buildBlockedPayload(user), 403, origin, env);
+    }
     return jsonResponse({
-      error: "Akun ini terdaftar menggunakan Google. Klik 'Lanjutkan dengan Google' untuk masuk."
+      error: 'Akun ini belum memiliki password email. Klik "Lupa / Buat Password?" untuk membuat password dengan verifikasi email, atau masuk dengan Google.',
+      needsPasswordSetup: true
     }, 401, origin, env);
   }
 
   const valid = await verifyPassword(password, user.password_hash);
   if (!valid) {
-    return jsonResponse({ error: 'Woy, password lu salah! Goblok, inget-inget dong!' }, 401, origin, env);
+    const failed = await recordFailedLoginAttempt(env.DB, email);
+    if (failed.locked) {
+      return jsonResponse({
+        error: `Terlalu banyak percobaan login gagal. Akun dikunci sementara selama ${Math.ceil(failed.retryAfterSeconds / 60)} menit.`,
+        retryAfterSeconds: failed.retryAfterSeconds
+      }, 429, origin, env);
+    }
+    return jsonResponse({ error: 'Password salah! Periksa kembali atau gunakan Lupa Password.' }, 401, origin, env);
   }
+
+  await clearFailedLoginAttempts(env.DB, email);
 
   if (Boolean(user.premium_blocked) && !isAdminUser(user, env)) {
     return jsonResponse(buildBlockedPayload(user), 403, origin, env);
   }
 
-  const token = await signJwt({ sub: user.id, email: user.email }, env.JWT_SECRET);
+  await syncUserIdentitiesAndProviderD1(env.DB, user.id);
+  const freshUser = await env.DB.prepare(
+    `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`
+  ).bind(user.id).first();
+  const tv = Number(freshUser?.token_version || user.token_version || 1);
+  const token = await signJwt({ sub: user.id, email: user.email, tv }, env.JWT_SECRET);
   return jsonResponse({
     token,
-    user: sanitizeUserForClient({
-      id: user.id,
-      email: user.email,
-      username: user.username || user.email.split('@')[0],
-      plan: user.plan || 'free',
-      avatar_url: user.avatar_url || '',
-      auth_provider: user.auth_provider || 'local',
-      has_password: 1,
-      premium_blocked: user.premium_blocked || 0,
-      premium_blocked_reason: user.premium_blocked_reason || '',
-      created_at: user.created_at
-    }, env, false)
+    user: sanitizeUserForClient(freshUser, env, false)
+  }, 200, origin, env);
+}
+
+async function handlePasswordResetSendOtp(request, env, origin) {
+  await ensureD1Schema(env);
+  if (!env.JWT_SECRET) return jsonResponse({ error: 'JWT_SECRET belum dikonfigurasi di Worker Secrets.' }, 500, origin, env);
+  const body = await request.json().catch(() => null);
+  if (!body) return jsonResponse({ error: 'Format JSON tidak valid.' }, 400, origin, env);
+
+  const email = String(body.email || '').trim().toLowerCase();
+  if (!validateEmail(email)) {
+    return jsonResponse({ error: 'Format Gmail/email tidak valid.' }, 400, origin, env);
+  }
+
+  const existing = await env.DB.prepare(
+    'SELECT id, email, password_hash, google_uid, auth_provider, premium_blocked, premium_blocked_reason FROM users WHERE lower(email) = ?'
+  ).bind(email).first();
+
+  if (!existing) {
+    return jsonResponse({ error: 'Email tersebut belum terdaftar di Chat Ocong.' }, 404, origin, env);
+  }
+  if (Boolean(existing.premium_blocked) && !isAdminUser(existing, env)) {
+    return jsonResponse(buildBlockedPayload(existing), 403, origin, env);
+  }
+
+  if (!isOtpEmailConfigured(env)) {
+    return jsonResponse({
+      error: 'Endpoint Netlify send-otp belum dikonfigurasi (cek ALLOWED_ORIGIN atau GMAIL_USER / GMAIL_APP_PASSWORD di Netlify).'
+    }, 503, origin, env);
+  }
+
+  const latestOtp = await env.DB.prepare(
+    'SELECT id, created_at FROM email_otps WHERE lower(email) = ? AND purpose = ? AND used_at IS NULL ORDER BY created_at DESC LIMIT 1'
+  ).bind(email, 'reset_password').first();
+
+  if (latestOtp) {
+    const createdMs = parseD1UtcMs(latestOtp.created_at);
+    const elapsedSec = Math.floor((Date.now() - createdMs) / 1000);
+    if (createdMs > 0 && elapsedSec < OTP_RESEND_COOLDOWN_SECONDS) {
+      const waitSec = Math.max(1, OTP_RESEND_COOLDOWN_SECONDS - elapsedSec);
+      return jsonResponse({
+        error: `Tunggu ${waitSec} detik lagi sebelum minta kirim ulang kode OTP.`,
+        retryAfterSeconds: waitSec
+      }, 429, origin, env);
+    }
+  }
+
+  const otp = generateSixDigitOtp();
+  const otpHash = await hashEmailOtp(email, 'reset_password', otp, env.JWT_SECRET);
+  const otpId = generateId('otp');
+  const expiresAtStr = formatD1Utc(Date.now() + OTP_TTL_SECONDS * 1000);
+
+  await env.DB.prepare(
+    'UPDATE email_otps SET used_at = CURRENT_TIMESTAMP WHERE lower(email) = ? AND purpose = ? AND used_at IS NULL'
+  ).bind(email, 'reset_password').run();
+
+  await env.DB.prepare(
+    'INSERT INTO email_otps (id, email, purpose, otp_hash, attempts, max_attempts, expires_at) VALUES (?, ?, ?, ?, 0, ?, ?)'
+  ).bind(otpId, email, 'reset_password', otpHash, OTP_MAX_ATTEMPTS, expiresAtStr).run();
+
+  try {
+    await sendOtpEmail(email, otp, env, 'reset_password');
+  } catch (err) {
+    await env.DB.prepare('DELETE FROM email_otps WHERE id = ?').bind(otpId).run().catch(() => {});
+    return jsonResponse({
+      error: `Gagal mengirim kode OTP password ke Gmail: ${err?.message || 'Cek provider email di Worker Secrets.'}`
+    }, 502, origin, env);
+  }
+
+  const hasPassword = String(existing.password_hash || '').startsWith('pbkdf2$');
+  return jsonResponse({
+    ok: true,
+    hasPassword,
+    message: `Kode OTP 6 digit untuk ${hasPassword ? 'reset' : 'membuat'} password telah dikirim ke ${email}. Cek Kotak Masuk atau folder Spam.`,
+    resendAfterSeconds: OTP_RESEND_COOLDOWN_SECONDS,
+    expiresInSeconds: OTP_TTL_SECONDS
+  }, 200, origin, env);
+}
+
+async function handlePasswordReset(request, env, origin) {
+  await ensureD1Schema(env);
+  if (!env.JWT_SECRET) return jsonResponse({ error: 'JWT_SECRET belum dikonfigurasi di Worker Secrets.' }, 500, origin, env);
+  const body = await request.json().catch(() => null);
+  if (!body) return jsonResponse({ error: 'Format JSON tidak valid.' }, 400, origin, env);
+
+  const email = String(body.email || '').trim().toLowerCase();
+  const otp = String(body.otp || '').replace(/\s+/g, '');
+  const newPassword = String(body.newPassword || body.password || '');
+  const confirmPassword = String(body.confirmPassword || '');
+
+  if (!validateEmail(email)) {
+    return jsonResponse({ error: 'Format Gmail/email tidak valid.' }, 400, origin, env);
+  }
+  if (!/^\d{6}$/.test(otp)) {
+    return jsonResponse({ error: 'Masukkan 6 digit kode OTP yang dikirim ke emailmu.' }, 400, origin, env);
+  }
+  if (!validatePasswordStrength(newPassword)) {
+    return jsonResponse({ error: 'Password minimal 8 karakter dan wajib mengandung huruf dan angka.' }, 400, origin, env);
+  }
+  if (confirmPassword && newPassword !== confirmPassword) {
+    return jsonResponse({ error: 'Konfirmasi password tidak cocok dengan password baru.' }, 400, origin, env);
+  }
+
+  const existing = await env.DB.prepare(
+    'SELECT id, email, username, plan, password_hash, google_uid, auth_provider, COALESCE(token_version, 1) AS token_version, premium_blocked, premium_blocked_reason FROM users WHERE lower(email) = ?'
+  ).bind(email).first();
+
+  if (!existing) {
+    return jsonResponse({ error: 'Akun dengan email tersebut tidak ditemukan.' }, 404, origin, env);
+  }
+  if (Boolean(existing.premium_blocked) && !isAdminUser(existing, env)) {
+    return jsonResponse(buildBlockedPayload(existing), 403, origin, env);
+  }
+
+  const otpRow = await env.DB.prepare(
+    'SELECT id, otp_hash, attempts, max_attempts, expires_at FROM email_otps WHERE lower(email) = ? AND purpose = ? AND used_at IS NULL ORDER BY created_at DESC LIMIT 1'
+  ).bind(email, 'reset_password').first();
+
+  if (!otpRow) {
+    return jsonResponse({ error: 'Belum ada kode OTP aktif untuk email ini. Klik "Kirim OTP" dulu ya.' }, 400, origin, env);
+  }
+
+  const expiresMs = parseD1UtcMs(otpRow.expires_at);
+  if (!expiresMs || expiresMs <= Date.now()) {
+    await env.DB.prepare('UPDATE email_otps SET used_at = CURRENT_TIMESTAMP WHERE id = ?').bind(otpRow.id).run();
+    return jsonResponse({ error: 'Kode OTP sudah kedaluwarsa. Minta kode OTP baru ya.' }, 400, origin, env);
+  }
+
+  if (Number(otpRow.attempts || 0) >= Number(otpRow.max_attempts || OTP_MAX_ATTEMPTS)) {
+    return jsonResponse({ error: 'Terlalu banyak percobaan OTP salah. Minta kode OTP baru ya.' }, 429, origin, env);
+  }
+
+  const otpOk = await verifyEmailOtpHash(email, 'reset_password', otp, otpRow.otp_hash, env.JWT_SECRET);
+  if (!otpOk) {
+    const nextAttempts = Number(otpRow.attempts || 0) + 1;
+    await env.DB.prepare('UPDATE email_otps SET attempts = ? WHERE id = ?').bind(nextAttempts, otpRow.id).run();
+    const remaining = Math.max(0, Number(otpRow.max_attempts || OTP_MAX_ATTEMPTS) - nextAttempts);
+    return jsonResponse({
+      error: remaining > 0
+        ? `Kode OTP salah! Sisa percobaan: ${remaining}x.`
+        : 'Kode OTP salah terlalu banyak. Minta kode OTP baru ya.'
+    }, 400, origin, env);
+  }
+
+  const consumed = await env.DB.prepare(
+    'UPDATE email_otps SET used_at = CURRENT_TIMESTAMP WHERE id = ? AND used_at IS NULL'
+  ).bind(otpRow.id).run();
+  if (!consumed?.meta?.changes) {
+    return jsonResponse({ error: 'Kode OTP sudah pernah dipakai. Minta kode OTP baru ya.' }, 400, origin, env);
+  }
+
+  const passwordHash = await hashPassword(newPassword);
+  const hasGoogle = Boolean(existing.google_uid) || String(existing.auth_provider || '').includes('google');
+  const nextProvider = hasGoogle ? 'local+google' : 'local';
+
+  await env.DB.prepare(
+    'UPDATE users SET password_hash = ?, auth_provider = ?, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?'
+  ).bind(passwordHash, nextProvider, existing.id).run();
+  await syncUserIdentitiesAndProviderD1(env.DB, existing.id);
+  await clearFailedLoginAttempts(env.DB, email);
+
+  const updatedUser = await env.DB.prepare(
+    `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`
+  ).bind(existing.id).first();
+  const nextTv = Number(updatedUser?.token_version || Number(existing.token_version || 1) + 1);
+  const token = await signJwt({ sub: existing.id, email: existing.email, tv: nextTv }, env.JWT_SECRET);
+
+  return jsonResponse({
+    ok: true,
+    message: 'Password berhasil disimpan. Sekarang kamu bisa masuk dengan Email & Password maupun Google.',
+    token,
+    user: sanitizeUserForClient(updatedUser, env, false)
   }, 200, origin, env);
 }
 
@@ -2916,6 +3329,38 @@ async function handleGoogleAuthUrl(request, url, env, origin) {
     }, 503, origin, env);
   }
 
+  const intent = url.searchParams.get('intent') === 'link' ? 'link' : 'auth';
+  let linkUserId = null;
+  let linkEmail = '';
+  let linkIsAdmin = false;
+
+  if (intent === 'link') {
+    const authHeader = request.headers.get('Authorization') || '';
+    if (!authHeader.startsWith('Bearer ')) {
+      return jsonResponse({ error: 'Silakan login terlebih dahulu untuk menghubungkan akun Google.' }, 401, origin, env);
+    }
+    const payload = await verifyJwt(authHeader.slice(7).trim(), env.JWT_SECRET);
+    if (!payload) {
+      return jsonResponse({ error: 'Sesi login tidak valid atau kedaluwarsa.' }, 401, origin, env);
+    }
+    const targetUser = await env.DB.prepare(
+      'SELECT id, email, COALESCE(token_version, 1) AS token_version, premium_blocked, premium_blocked_reason FROM users WHERE id = ?'
+    ).bind(payload.sub).first();
+    if (!targetUser) {
+      return jsonResponse({ error: 'Akun tidak ditemukan.' }, 401, origin, env);
+    }
+    const claimTv = payload.tv !== undefined && payload.tv !== null ? Number(payload.tv) : 1;
+    if (claimTv !== Number(targetUser.token_version || 1)) {
+      return jsonResponse({ error: 'Sesi login sudah kedaluwarsa.' }, 401, origin, env);
+    }
+    linkIsAdmin = Boolean(payload.role === 'admin' && isAdminUser(targetUser, env));
+    if (Boolean(targetUser.premium_blocked) && !linkIsAdmin) {
+      return jsonResponse(buildBlockedPayload(targetUser), 403, origin, env);
+    }
+    linkUserId = targetUser.id;
+    linkEmail = String(targetUser.email || '').trim().toLowerCase();
+  }
+
   const mode = url.searchParams.get('mode') === 'register' ? 'register' : 'login';
   const requestedOrigin = String(url.searchParams.get('clientOrigin') || origin || '').trim();
   const allowedOrigins = parseAllowedOrigins(env);
@@ -2942,6 +3387,10 @@ async function handleGoogleAuthUrl(request, url, env, origin) {
     {
       typ: 'google_oauth_state',
       mode,
+      intent,
+      linkUserId,
+      linkEmail,
+      linkIsAdmin,
       clientOrigin,
       redirectUri,
       clientId: googleCfg.clientId,
@@ -3132,13 +3581,116 @@ async function handleGoogleAuthCallback(url, env) {
 
     const fallbackUsername = (displayName || email.split('@')[0] || 'Coder').trim().slice(0, 40) || 'Coder';
 
-    let user = await env.DB.prepare(
-      'SELECT id, email, username, password_hash, plan, google_uid, avatar_url, auth_provider, premium_blocked, premium_blocked_reason, created_at FROM users WHERE google_uid = ?'
+    if (stateData.intent === 'link' && stateData.linkUserId) {
+      const targetUser = await env.DB.prepare(
+        'SELECT id, email, username, password_hash, plan, google_uid, avatar_url, auth_provider, COALESCE(token_version, 1) AS token_version, premium_blocked, premium_blocked_reason, created_at FROM users WHERE id = ?'
+      ).bind(stateData.linkUserId).first();
+
+      if (!targetUser) {
+        return buildGoogleCallbackResponse(
+          404,
+          targetOrigin,
+          { ok: false, error: 'Akun target tidak ditemukan.' },
+          'Akun Tidak Ditemukan',
+          'Akun yang sedang login tidak ditemukan.'
+        );
+      }
+
+      const linkAdmin = Boolean(stateData.linkIsAdmin && isAdminUser(targetUser, env));
+      if (Boolean(targetUser.premium_blocked) && !linkAdmin) {
+        const blocked = buildBlockedPayload(targetUser);
+        return buildGoogleCallbackResponse(
+          403,
+          targetOrigin,
+          { ok: false, blocked: true, blockedReason: blocked.blockedReason, email: targetUser.email, error: blocked.error },
+          'Akses Akun Diblokir',
+          blocked.error
+        );
+      }
+
+      if (targetUser.email.toLowerCase() !== email) {
+        return buildGoogleCallbackResponse(
+          409,
+          targetOrigin,
+          {
+            ok: false,
+            error: `Email akun Google (${email}) harus sama dengan email akun Chat Ocong kamu (${targetUser.email}).`
+          },
+          'Email Google Tidak Cocok',
+          `Pilih akun Google dengan email ${targetUser.email} untuk menghubungkan akun.`
+        );
+      }
+
+      const conflict = await env.DB.prepare('SELECT id FROM users WHERE google_uid = ? AND id != ?').bind(googleUid, targetUser.id).first();
+      const identConflict = await env.DB.prepare(
+        "SELECT user_id FROM user_identities WHERE provider = 'google' AND provider_uid = ? AND user_id != ?"
+      ).bind(googleUid, targetUser.id).first();
+      if (conflict || identConflict) {
+        return buildGoogleCallbackResponse(
+          409,
+          targetOrigin,
+          { ok: false, error: 'Akun Google ini sudah terhubung ke akun lain.' },
+          'Konflik Akun Google',
+          'Akun Google ini sudah tertaut ke akun Chat Ocong yang lain.'
+        );
+      }
+
+      if (targetUser.google_uid && targetUser.google_uid !== googleUid) {
+        return buildGoogleCallbackResponse(
+          409,
+          targetOrigin,
+          { ok: false, error: 'Akun ini sudah terhubung dengan akun Google lain.' },
+          'Konflik Akun Google',
+          'Akun ini sudah terhubung dengan identitas Google yang berbeda.'
+        );
+      }
+
+      const nextAvatar = sanitizeAvatarUrl(avatarUrl || '') || targetUser.avatar_url || '';
+      const hasLocal = String(targetUser.password_hash || '').startsWith('pbkdf2$');
+      const nextProvider = computeEffectiveAuthProvider(hasLocal, true);
+      await env.DB.prepare(
+        'UPDATE users SET google_uid = ?, avatar_url = ?, auth_provider = ? WHERE id = ?'
+      ).bind(googleUid, nextAvatar, nextProvider, targetUser.id).run();
+      await syncUserIdentitiesAndProviderD1(env.DB, targetUser.id);
+
+      const updatedUser = await env.DB.prepare(
+        `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`
+      ).bind(targetUser.id).first();
+      const tv = Number(updatedUser?.token_version || targetUser.token_version || 1);
+      const tokenClaims = linkAdmin
+        ? { sub: targetUser.id, email: targetUser.email, role: 'admin', tv }
+        : { sub: targetUser.id, email: targetUser.email, tv };
+      const token = await signJwt(tokenClaims, env.JWT_SECRET);
+
+      return buildGoogleCallbackResponse(
+        200,
+        targetOrigin,
+        { ok: true, linked: true, token, user: sanitizeUserForClient(updatedUser, env, linkAdmin) },
+        'Akun Google Terhubung!',
+        'Sekarang kamu bisa login menggunakan Email & Password maupun Google.'
+      );
+    }
+
+    let user = null;
+    const identityMatch = await env.DB.prepare(
+      "SELECT user_id FROM user_identities WHERE provider = 'google' AND provider_uid = ?"
     ).bind(googleUid).first();
+
+    if (identityMatch) {
+      user = await env.DB.prepare(
+        'SELECT id, email, username, password_hash, plan, google_uid, avatar_url, auth_provider, COALESCE(token_version, 1) AS token_version, premium_blocked, premium_blocked_reason, created_at FROM users WHERE id = ?'
+      ).bind(identityMatch.user_id).first();
+    }
 
     if (!user) {
       user = await env.DB.prepare(
-        'SELECT id, email, username, password_hash, plan, google_uid, avatar_url, auth_provider, premium_blocked, premium_blocked_reason, created_at FROM users WHERE lower(email) = ?'
+        'SELECT id, email, username, password_hash, plan, google_uid, avatar_url, auth_provider, COALESCE(token_version, 1) AS token_version, premium_blocked, premium_blocked_reason, created_at FROM users WHERE google_uid = ?'
+      ).bind(googleUid).first();
+    }
+
+    if (!user) {
+      user = await env.DB.prepare(
+        'SELECT id, email, username, password_hash, plan, google_uid, avatar_url, auth_provider, COALESCE(token_version, 1) AS token_version, premium_blocked, premium_blocked_reason, created_at FROM users WHERE lower(email) = ?'
       ).bind(email).first();
     }
 
@@ -3187,7 +3739,7 @@ async function handleGoogleAuthCallback(url, env) {
             googleName: fallbackUsername,
             avatarUrl,
             linkToken,
-            message: 'Email ini sudah terdaftar manual. Masukkan password akun Chat Ocong untuk menghubungkan Google.'
+            message: 'Email ini sudah memiliki password. Masukkan password akun Chat Ocong untuk menghubungkan Google secara aman.'
           },
           'Verifikasi Penghubungan Akun',
           'Silakan konfirmasi password akun Chat Ocong lu di jendela utama untuk menghubungkan login Google.'
@@ -3198,25 +3750,18 @@ async function handleGoogleAuthCallback(url, env) {
         await env.DB.prepare('UPDATE users SET avatar_url = ? WHERE id = ?').bind(avatarUrl, user.id).run();
         user.avatar_url = avatarUrl;
       }
+      await syncUserIdentitiesAndProviderD1(env.DB, user.id);
 
-      const token = await signJwt({ sub: user.id, email: user.email }, env.JWT_SECRET);
-      const clientUser = sanitizeUserForClient({
-        id: user.id,
-        email: user.email,
-        username: user.username || fallbackUsername,
-        plan: user.plan || 'free',
-        avatar_url: user.avatar_url || '',
-        auth_provider: user.auth_provider || 'google',
-        has_password: String(user.password_hash || '').startsWith('pbkdf2$') ? 1 : 0,
-        premium_blocked: user.premium_blocked || 0,
-        premium_blocked_reason: user.premium_blocked_reason || '',
-        created_at: user.created_at
-      }, env, false);
+      const refreshedUser = await env.DB.prepare(
+        `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`
+      ).bind(user.id).first();
+      const tv = Number(refreshedUser?.token_version || user.token_version || 1);
+      const token = await signJwt({ sub: user.id, email: user.email, tv }, env.JWT_SECRET);
 
       return buildGoogleCallbackResponse(
         200,
         targetOrigin,
-        { ok: true, isNewUser: false, token, user: clientUser },
+        { ok: true, isNewUser: false, token, user: sanitizeUserForClient(refreshedUser, env, false) },
         'Login Google Berhasil',
         'Mengalihkan lu ke Chat Ocong...'
       );
@@ -3234,12 +3779,13 @@ async function handleGoogleAuthCallback(url, env) {
     await env.DB.prepare(
       'INSERT OR IGNORE INTO user_settings (user_id, theme, preferences) VALUES (?, ?, ?)'
     ).bind(newUserId, 'dark', JSON.stringify({ enterToSend: true, fontSize: 'medium', codeFontSize: '13px' })).run();
+    await syncUserIdentitiesAndProviderD1(env.DB, newUserId);
 
     const createdUser = await env.DB.prepare(
       `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`
     ).bind(newUserId).first();
 
-    const token = await signJwt({ sub: newUserId, email }, env.JWT_SECRET);
+    const token = await signJwt({ sub: newUserId, email, tv: 1 }, env.JWT_SECRET);
     return buildGoogleCallbackResponse(
       200,
       targetOrigin,
@@ -3276,8 +3822,16 @@ async function handleGoogleAuthLink(request, env, origin) {
     return jsonResponse({ error: 'Sesi penghubungan Google kedaluwarsa. Klik tombol Google lagi.' }, 401, origin, env);
   }
 
+  const lockout = await checkAccountLoginLockout(env.DB, claims.email);
+  if (lockout.locked) {
+    return jsonResponse({
+      error: `Terlalu banyak percobaan verifikasi password gagal. Coba lagi dalam ${Math.ceil(lockout.retryAfterSeconds / 60)} menit atau gunakan Lupa Password.`,
+      retryAfterSeconds: lockout.retryAfterSeconds
+    }, 429, origin, env);
+  }
+
   const user = await env.DB.prepare(
-    'SELECT id, email, username, password_hash, plan, google_uid, avatar_url, auth_provider, premium_blocked, premium_blocked_reason, created_at FROM users WHERE id = ?'
+    'SELECT id, email, username, password_hash, plan, google_uid, avatar_url, auth_provider, COALESCE(token_version, 1) AS token_version, premium_blocked, premium_blocked_reason, created_at FROM users WHERE id = ?'
   ).bind(claims.sub).first();
 
   if (!user || user.email.toLowerCase() !== String(claims.email || '').toLowerCase()) {
@@ -3290,12 +3844,28 @@ async function handleGoogleAuthLink(request, env, origin) {
 
   const valid = await verifyPassword(password, user.password_hash);
   if (!valid) {
+    const failed = await recordFailedLoginAttempt(env.DB, claims.email);
+    if (failed.locked) {
+      return jsonResponse({
+        error: `Terlalu banyak percobaan password salah. Akun dikunci sementara selama ${Math.ceil(failed.retryAfterSeconds / 60)} menit.`,
+        retryAfterSeconds: failed.retryAfterSeconds
+      }, 429, origin, env);
+    }
     return jsonResponse({ error: 'Password akun Chat Ocong salah! Verifikasi penghubungan ditolak.' }, 401, origin, env);
   }
 
+  await clearFailedLoginAttempts(env.DB, claims.email);
+
   const conflict = await env.DB.prepare('SELECT id FROM users WHERE google_uid = ? AND id != ?').bind(claims.googleUid, user.id).first();
-  if (conflict) {
+  const identConflict = await env.DB.prepare(
+    "SELECT user_id FROM user_identities WHERE provider = 'google' AND provider_uid = ? AND user_id != ?"
+  ).bind(claims.googleUid, user.id).first();
+  if (conflict || identConflict) {
     return jsonResponse({ error: 'Akun Google ini sudah terhubung ke akun lain.' }, 409, origin, env);
+  }
+
+  if (user.google_uid && user.google_uid !== claims.googleUid) {
+    return jsonResponse({ error: 'Akun ini sudah terhubung dengan akun Google lain.' }, 409, origin, env);
   }
 
   const nextAvatar = sanitizeAvatarUrl(claims.avatarUrl || '') || user.avatar_url || '';
@@ -3303,12 +3873,14 @@ async function handleGoogleAuthLink(request, env, origin) {
   await env.DB.prepare(
     'UPDATE users SET google_uid = ?, avatar_url = ?, auth_provider = ? WHERE id = ?'
   ).bind(claims.googleUid, nextAvatar, nextProvider, user.id).run();
+  await syncUserIdentitiesAndProviderD1(env.DB, user.id);
 
   const updatedUser = await env.DB.prepare(
     `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`
   ).bind(user.id).first();
 
-  const token = await signJwt({ sub: user.id, email: user.email }, env.JWT_SECRET);
+  const tv = Number(updatedUser?.token_version || user.token_version || 1);
+  const token = await signJwt({ sub: user.id, email: user.email, tv }, env.JWT_SECRET);
   return jsonResponse({
     ok: true,
     token,
@@ -3403,13 +3975,26 @@ async function handleGoogleAuthNative(request, env, origin) {
   const avatarUrl = sanitizeAvatarUrl(idClaims.picture || '');
   const fallbackUsername = (displayName || email.split('@')[0] || 'Coder').trim().slice(0, 40) || 'Coder';
 
-  let user = await env.DB.prepare(
-    'SELECT id, email, username, password_hash, plan, google_uid, avatar_url, auth_provider, premium_blocked, premium_blocked_reason, created_at FROM users WHERE google_uid = ?'
+  let user = null;
+  const identityMatch = await env.DB.prepare(
+    "SELECT user_id FROM user_identities WHERE provider = 'google' AND provider_uid = ?"
   ).bind(googleUid).first();
+
+  if (identityMatch) {
+    user = await env.DB.prepare(
+      'SELECT id, email, username, password_hash, plan, google_uid, avatar_url, auth_provider, COALESCE(token_version, 1) AS token_version, premium_blocked, premium_blocked_reason, created_at FROM users WHERE id = ?'
+    ).bind(identityMatch.user_id).first();
+  }
 
   if (!user) {
     user = await env.DB.prepare(
-      'SELECT id, email, username, password_hash, plan, google_uid, avatar_url, auth_provider, premium_blocked, premium_blocked_reason, created_at FROM users WHERE lower(email) = ?'
+      'SELECT id, email, username, password_hash, plan, google_uid, avatar_url, auth_provider, COALESCE(token_version, 1) AS token_version, premium_blocked, premium_blocked_reason, created_at FROM users WHERE google_uid = ?'
+    ).bind(googleUid).first();
+  }
+
+  if (!user) {
+    user = await env.DB.prepare(
+      'SELECT id, email, username, password_hash, plan, google_uid, avatar_url, auth_provider, COALESCE(token_version, 1) AS token_version, premium_blocked, premium_blocked_reason, created_at FROM users WHERE lower(email) = ?'
     ).bind(email).first();
   }
 
@@ -3442,7 +4027,7 @@ async function handleGoogleAuthNative(request, env, origin) {
         googleName: fallbackUsername,
         avatarUrl,
         linkToken,
-        message: 'Email ini sudah terdaftar manual. Masukkan password akun Chat Ocong untuk menghubungkan Google.'
+        message: 'Email ini sudah memiliki password. Masukkan password akun Chat Ocong untuk menghubungkan Google secara aman.'
       }, 200, origin, env);
     }
 
@@ -3450,27 +4035,20 @@ async function handleGoogleAuthNative(request, env, origin) {
       await env.DB.prepare('UPDATE users SET avatar_url = ? WHERE id = ?').bind(avatarUrl, user.id).run();
       user.avatar_url = avatarUrl;
     }
+    await syncUserIdentitiesAndProviderD1(env.DB, user.id);
 
-    const token = await signJwt({ sub: user.id, email: user.email }, env.JWT_SECRET);
-    const clientUser = sanitizeUserForClient({
-      id: user.id,
-      email: user.email,
-      username: user.username || fallbackUsername,
-      plan: user.plan || 'free',
-      avatar_url: user.avatar_url || '',
-      auth_provider: user.auth_provider || 'google',
-      has_password: String(user.password_hash || '').startsWith('pbkdf2$') ? 1 : 0,
-      premium_blocked: user.premium_blocked || 0,
-      premium_blocked_reason: user.premium_blocked_reason || '',
-      created_at: user.created_at
-    }, env, false);
+    const refreshedUser = await env.DB.prepare(
+      `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`
+    ).bind(user.id).first();
+    const tv = Number(refreshedUser?.token_version || user.token_version || 1);
+    const token = await signJwt({ sub: user.id, email: user.email, tv }, env.JWT_SECRET);
 
     return jsonResponse({
       ok: true,
       isNewUser: false,
       mode,
       token,
-      user: clientUser
+      user: sanitizeUserForClient(refreshedUser, env, false)
     }, 200, origin, env);
   }
 
@@ -3491,6 +4069,7 @@ async function handleGoogleAuthNative(request, env, origin) {
     await env.DB.prepare(
       'INSERT OR IGNORE INTO user_settings (user_id, theme, preferences) VALUES (?, ?, ?)'
     ).bind(newUserId, 'dark', JSON.stringify({ enterToSend: true, fontSize: 'medium', codeFontSize: '13px' })).run();
+    await syncUserIdentitiesAndProviderD1(env.DB, newUserId);
   } catch {
     return jsonResponse({ error: 'Gagal membuat akun Google. Coba lagi sebentar.' }, 500, origin, env);
   }
@@ -3499,7 +4078,7 @@ async function handleGoogleAuthNative(request, env, origin) {
     `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`
   ).bind(newUserId).first();
 
-  const token = await signJwt({ sub: newUserId, email }, env.JWT_SECRET);
+  const token = await signJwt({ sub: newUserId, email, tv: 1 }, env.JWT_SECRET);
   return jsonResponse({
     ok: true,
     isNewUser: true,
@@ -3512,16 +4091,137 @@ async function handleGoogleAuthNative(request, env, origin) {
       plan: 'free',
       avatar_url: avatarUrl,
       auth_provider: 'google',
-      has_password: 0
+      has_password: 0,
+      has_google: 1
     }, env, false)
   }, 200, origin, env);
+}
+
+async function handleAccountGoogleLink(request, env, authUser, origin, authHeaders = {}) {
+  await ensureD1Schema(env);
+  if (!env.JWT_SECRET) {
+    return jsonResponse({ error: 'JWT_SECRET belum dikonfigurasi di Worker Secrets.' }, 500, origin, env, authHeaders);
+  }
+  const androidCfg = getGoogleAndroidOAuthConfig(env);
+  if (!androidCfg) {
+    return jsonResponse({
+      error: 'Google Login Android belum dikonfigurasi dengan benar.'
+    }, 503, origin, env, authHeaders);
+  }
+
+  const body = await request.json().catch(() => null);
+  const idToken = typeof body?.idToken === 'string' ? body.idToken.trim() : '';
+  if (!idToken || idToken.length > 16384) {
+    return jsonResponse({ error: 'Google ID Token tidak valid atau kosong.' }, 400, origin, env, authHeaders);
+  }
+
+  let infoRes;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 10000);
+  try {
+    infoRes = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
+      { signal: controller.signal }
+    );
+  } catch {
+    return jsonResponse({ error: 'Gagal menghubungi server verifikasi Google.' }, 502, origin, env, authHeaders);
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
+  const idClaims = await infoRes.json().catch(() => null);
+  if (!infoRes.ok || !idClaims || typeof idClaims !== 'object') {
+    return jsonResponse({ error: 'Token identitas Google tidak valid.' }, 401, origin, env, authHeaders);
+  }
+
+  const googleUid = String(idClaims.sub || '').trim();
+  const email = String(idClaims.email || '').trim().toLowerCase();
+  if (!googleUid || !email || !validateEmail(email)) {
+    return jsonResponse({ error: 'Token identitas Google tidak valid.' }, 401, origin, env, authHeaders);
+  }
+
+  const aud = String(idClaims.aud || '').trim();
+  const azp = String(idClaims.azp || '').trim();
+  const matchesAndroidAud =
+    aud === androidCfg.androidClientId && (!azp || azp === androidCfg.androidClientId);
+  const matchesAndroidAzpWithWebAud =
+    Boolean(androidCfg.webClientId) &&
+    aud === androidCfg.webClientId &&
+    azp === androidCfg.androidClientId;
+  if (!matchesAndroidAud && !matchesAndroidAzpWithWebAud) {
+    return jsonResponse({ error: 'Token Google tidak cocok dengan Client ID aplikasi.' }, 401, origin, env, authHeaders);
+  }
+
+  const issuer = String(idClaims.iss || '').trim();
+  if (issuer !== 'https://accounts.google.com' && issuer !== 'accounts.google.com') {
+    return jsonResponse({ error: 'Penerbit token Google tidak valid.' }, 401, origin, env, authHeaders);
+  }
+
+  const expSec = Number(idClaims.exp || 0);
+  if (!Number.isFinite(expSec) || expSec <= Math.floor(Date.now() / 1000)) {
+    return jsonResponse({ error: 'Token Google sudah kedaluwarsa.' }, 401, origin, env, authHeaders);
+  }
+
+  const emailVerified = idClaims.email_verified === true || idClaims.email_verified === 'true';
+  if (!emailVerified) {
+    return jsonResponse({ error: 'Email akun Google belum terverifikasi oleh Google.' }, 401, origin, env, authHeaders);
+  }
+
+  if (email !== String(authUser.email || '').trim().toLowerCase()) {
+    return jsonResponse({
+      error: `Email akun Google (${email}) harus sama dengan email akun Chat Ocong kamu (${authUser.email}).`
+    }, 409, origin, env, authHeaders);
+  }
+
+  const targetRow = await env.DB.prepare(
+    'SELECT id, email, password_hash, google_uid, avatar_url, auth_provider, COALESCE(token_version, 1) AS token_version FROM users WHERE id = ?'
+  ).bind(authUser.id).first();
+  if (!targetRow) {
+    return jsonResponse({ error: 'Akun tidak ditemukan.' }, 404, origin, env, authHeaders);
+  }
+
+  const conflict = await env.DB.prepare('SELECT id FROM users WHERE google_uid = ? AND id != ?').bind(googleUid, targetRow.id).first();
+  const identConflict = await env.DB.prepare(
+    "SELECT user_id FROM user_identities WHERE provider = 'google' AND provider_uid = ? AND user_id != ?"
+  ).bind(googleUid, targetRow.id).first();
+  if (conflict || identConflict) {
+    return jsonResponse({ error: 'Akun Google ini sudah terhubung ke akun lain.' }, 409, origin, env, authHeaders);
+  }
+
+  if (targetRow.google_uid && targetRow.google_uid !== googleUid) {
+    return jsonResponse({ error: 'Akun ini sudah terhubung dengan akun Google lain.' }, 409, origin, env, authHeaders);
+  }
+
+  const avatarUrl = sanitizeAvatarUrl(idClaims.picture || '') || targetRow.avatar_url || '';
+  const hasLocal = String(targetRow.password_hash || '').startsWith('pbkdf2$');
+  const nextProvider = computeEffectiveAuthProvider(hasLocal, true);
+  await env.DB.prepare(
+    'UPDATE users SET google_uid = ?, avatar_url = ?, auth_provider = ? WHERE id = ?'
+  ).bind(googleUid, avatarUrl, nextProvider, targetRow.id).run();
+  await syncUserIdentitiesAndProviderD1(env.DB, targetRow.id);
+
+  const updatedUser = await env.DB.prepare(
+    `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`
+  ).bind(targetRow.id).first();
+  const tv = Number(updatedUser?.token_version || targetRow.token_version || 1);
+  const tokenClaims = authUser.isAdminSession
+    ? { sub: targetRow.id, email: targetRow.email, role: 'admin', tv }
+    : { sub: targetRow.id, email: targetRow.email, tv };
+  const refreshedToken = await signJwt(tokenClaims, env.JWT_SECRET);
+
+  return jsonResponse({
+    ok: true,
+    linked: true,
+    token: refreshedToken,
+    user: sanitizeUserForClient(updatedUser, env, Boolean(authUser.isAdminSession))
+  }, 200, origin, env, { ...authHeaders, 'X-Refreshed-Token': refreshedToken });
 }
 
 async function findExistingAdminUserRow(env) {
   const emails = getAdminEmailsList(env);
   for (const email of emails) {
     const row = await env.DB.prepare(
-      'SELECT id, email, username, password_hash, plan, created_at FROM users WHERE lower(email) = ?'
+      'SELECT id, email, username, password_hash, plan, google_uid, auth_provider, COALESCE(token_version, 1) AS token_version, created_at FROM users WHERE lower(email) = ?'
     ).bind(email).first();
     if (row) return row;
   }
@@ -3532,7 +4232,8 @@ async function handleAdminAuthStatus(env, origin) {
   await ensureD1Schema(env);
   const hasEnvPassword = Boolean(String(env.ADMIN_PASSWORD || '').trim());
   const existingAdmin = await findExistingAdminUserRow(env);
-  const setupRequired = !hasEnvPassword && !existingAdmin;
+  const hasAdminPassword = Boolean(existingAdmin && String(existingAdmin.password_hash || '').startsWith('pbkdf2$'));
+  const setupRequired = !hasEnvPassword && !hasAdminPassword;
   return jsonResponse({
     setupRequired,
     adminConfigured: !setupRequired
@@ -3545,7 +4246,8 @@ async function handleAdminSetup(request, env, origin) {
 
   const hasEnvPassword = Boolean(String(env.ADMIN_PASSWORD || '').trim());
   const existingAdmin = await findExistingAdminUserRow(env);
-  if (hasEnvPassword || existingAdmin) {
+  const hasAdminPassword = Boolean(existingAdmin && String(existingAdmin.password_hash || '').startsWith('pbkdf2$'));
+  if (hasEnvPassword || hasAdminPassword) {
     return jsonResponse({ error: 'Akun Admin sudah aktif. Langsung login lewat halaman Login Admin.' }, 403, origin, env);
   }
 
@@ -3570,25 +4272,41 @@ async function handleAdminSetup(request, env, origin) {
   const username = email.split('@')[0] || 'Admin';
   let userId;
   try {
-    const insertRes = await env.DB.prepare(
-      'INSERT INTO users (email, username, password_hash, plan) VALUES (?, ?, ?, ?)'
-    ).bind(email, username, passwordHash, 'pro').run();
-    userId = insertRes.meta?.last_row_id;
-    if (!userId) {
-      const createdRow = await env.DB.prepare('SELECT id FROM users WHERE lower(email) = ?').bind(email).first();
-      userId = createdRow?.id;
+    const existingSameEmail = await env.DB.prepare(
+      'SELECT id, google_uid, auth_provider FROM users WHERE lower(email) = ?'
+    ).bind(email).first();
+
+    if (existingSameEmail) {
+      userId = existingSameEmail.id;
+      const nextProvider = existingSameEmail.google_uid || String(existingSameEmail.auth_provider || '').includes('google')
+        ? 'local+google'
+        : 'local';
+      await env.DB.prepare(
+        "UPDATE users SET password_hash = ?, plan = 'pro', auth_provider = ? WHERE id = ?"
+      ).bind(passwordHash, nextProvider, userId).run();
+    } else {
+      const insertRes = await env.DB.prepare(
+        'INSERT INTO users (email, username, password_hash, plan, auth_provider) VALUES (?, ?, ?, ?, ?)'
+      ).bind(email, username, passwordHash, 'pro', 'local').run();
+      userId = insertRes.meta?.last_row_id;
+      if (!userId) {
+        const createdRow = await env.DB.prepare('SELECT id FROM users WHERE lower(email) = ?').bind(email).first();
+        userId = createdRow?.id;
+      }
     }
     await env.DB.prepare(
       'INSERT OR IGNORE INTO user_settings (user_id, theme, preferences) VALUES (?, ?, ?)'
     ).bind(userId, 'dark', JSON.stringify({ enterToSend: true, fontSize: 'medium', codeFontSize: '13px' })).run();
+    await syncUserIdentitiesAndProviderD1(env.DB, userId);
   } catch {
     return jsonResponse({ error: 'Gagal menyimpan akun Admin ke database Cloudflare D1.' }, 500, origin, env);
   }
 
   const createdUser = await env.DB.prepare(
-    'SELECT id, email, username, plan, created_at FROM users WHERE id = ?'
+    `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`
   ).bind(userId).first();
-  const token = await signJwt({ sub: userId, email, role: 'admin' }, env.JWT_SECRET);
+  const tv = Number(createdUser?.token_version || 1);
+  const token = await signJwt({ sub: userId, email, role: 'admin', tv }, env.JWT_SECRET);
   return jsonResponse({
     token,
     user: sanitizeUserForClient(createdUser || { id: userId, email, username, plan: 'pro' }, env, true)
@@ -3612,8 +4330,16 @@ async function handleAdminLogin(request, env, origin) {
     return jsonResponse({ error: 'Akses ditolak. Email ini bukan Admin Chat Ocong.' }, 403, origin, env);
   }
 
+  const lockout = await checkAccountLoginLockout(env.DB, email);
+  if (lockout.locked) {
+    return jsonResponse({
+      error: `Terlalu banyak percobaan login Admin gagal. Coba lagi dalam ${Math.ceil(lockout.retryAfterSeconds / 60)} menit.`,
+      retryAfterSeconds: lockout.retryAfterSeconds
+    }, 429, origin, env);
+  }
+
   let user = await env.DB.prepare(
-    'SELECT id, email, username, password_hash, plan, created_at FROM users WHERE lower(email) = ?'
+    'SELECT id, email, username, password_hash, plan, google_uid, avatar_url, auth_provider, COALESCE(token_version, 1) AS token_version, created_at FROM users WHERE lower(email) = ?'
   ).bind(email).first();
 
   const envAdminPassword = String(env.ADMIN_PASSWORD || '').trim();
@@ -3621,21 +4347,31 @@ async function handleAdminLogin(request, env, origin) {
   const matchedDb = user ? await verifyPassword(password, user.password_hash) : false;
 
   if (!matchedEnv && !matchedDb) {
-    if (!user && !envAdminPassword) {
+    const hasUserLocalPassword = Boolean(user && String(user.password_hash || '').startsWith('pbkdf2$'));
+    if (!hasUserLocalPassword && !envAdminPassword) {
       return jsonResponse({
         error: 'Password Admin belum disetup di database. Silakan buat password Admin pertama kali.',
         setupRequired: true
       }, 403, origin, env);
     }
+    const failed = await recordFailedLoginAttempt(env.DB, email);
+    if (failed.locked) {
+      return jsonResponse({
+        error: `Terlalu banyak percobaan login Admin gagal. Coba lagi dalam ${Math.ceil(failed.retryAfterSeconds / 60)} menit.`,
+        retryAfterSeconds: failed.retryAfterSeconds
+      }, 429, origin, env);
+    }
     return jsonResponse({ error: 'Password Admin salah!' }, 401, origin, env);
   }
+
+  await clearFailedLoginAttempts(env.DB, email);
 
   if (!user && matchedEnv) {
     const passwordHash = await hashPassword(password);
     const username = email.split('@')[0] || 'Admin';
     const insertRes = await env.DB.prepare(
-      'INSERT INTO users (email, username, password_hash, plan) VALUES (?, ?, ?, ?)'
-    ).bind(email, username, passwordHash, 'pro').run();
+      'INSERT INTO users (email, username, password_hash, plan, auth_provider) VALUES (?, ?, ?, ?, ?)'
+    ).bind(email, username, passwordHash, 'pro', 'local').run();
     const userId = insertRes.meta?.last_row_id || (
       await env.DB.prepare('SELECT id FROM users WHERE lower(email) = ?').bind(email).first()
     )?.id;
@@ -3643,8 +4379,9 @@ async function handleAdminLogin(request, env, origin) {
       await env.DB.prepare(
         'INSERT OR IGNORE INTO user_settings (user_id, theme, preferences) VALUES (?, ?, ?)'
       ).bind(userId, 'dark', JSON.stringify({ enterToSend: true, fontSize: 'medium', codeFontSize: '13px' })).run();
+      await syncUserIdentitiesAndProviderD1(env.DB, userId);
       user = await env.DB.prepare(
-        'SELECT id, email, username, plan, created_at FROM users WHERE id = ?'
+        'SELECT id, email, username, password_hash, plan, google_uid, avatar_url, auth_provider, COALESCE(token_version, 1) AS token_version, created_at FROM users WHERE id = ?'
       ).bind(userId).first();
     }
   }
@@ -3653,16 +4390,15 @@ async function handleAdminLogin(request, env, origin) {
     return jsonResponse({ error: 'Gagal memuat akun Admin dari database D1.' }, 500, origin, env);
   }
 
-  const token = await signJwt({ sub: user.id, email: user.email, role: 'admin' }, env.JWT_SECRET);
+  await syncUserIdentitiesAndProviderD1(env.DB, user.id);
+  const freshUser = await env.DB.prepare(
+    `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`
+  ).bind(user.id).first();
+  const tv = Number(freshUser?.token_version || user.token_version || 1);
+  const token = await signJwt({ sub: user.id, email: user.email, role: 'admin', tv }, env.JWT_SECRET);
   return jsonResponse({
     token,
-    user: sanitizeUserForClient({
-      id: user.id,
-      email: user.email,
-      username: user.username || user.email.split('@')[0],
-      plan: user.plan || 'pro',
-      created_at: user.created_at
-    }, env, true)
+    user: sanitizeUserForClient(freshUser, env, true)
   }, 200, origin, env);
 }
 
@@ -10287,6 +11023,18 @@ export default {
         return await handleLogin(request, env, origin);
       }
 
+      if (path === '/api/auth/password/send-otp' && request.method === 'POST') {
+        const rl = await checkRateLimit(env.DB, `otp-pw:${clientIp}`, 10, 300);
+        if (!rl.allowed) return jsonResponse({ error: 'Terlalu banyak permintaan kode OTP. Tunggu beberapa menit dulu.' }, 429, origin, env);
+        return await handlePasswordResetSendOtp(request, env, origin);
+      }
+
+      if (path === '/api/auth/password/reset' && request.method === 'POST') {
+        const rl = await checkRateLimit(env.DB, `auth-pw-reset:${clientIp}`, 15, 60);
+        if (!rl.allowed) return jsonResponse({ error: 'Kebanyakan percobaan reset password, tunggu sebentar.' }, 429, origin, env);
+        return await handlePasswordReset(request, env, origin);
+      }
+
       if (path === '/api/auth/google/url' && request.method === 'GET') {
         const rl = await checkRateLimit(env.DB, `oauth-url:${clientIp}`, 30, 60);
         if (!rl.allowed) return jsonResponse({ error: 'Terlalu banyak permintaan login Google. Coba lagi sebentar.' }, 429, origin, env);
@@ -10425,38 +11173,58 @@ export default {
         return await handleAdminPaymentReject(request, env, user, origin, authHeaders);
       }
 
+      if (path === '/api/account/google/link' && request.method === 'POST') {
+        return await handleAccountGoogleLink(request, env, user, origin, authHeaders);
+      }
+
       if (path === '/api/account' && request.method === 'PATCH') {
         const body = await request.json().catch(() => null);
-        if (!body) return jsonResponse({ error: 'Data tidak valid.' }, 400, origin, env);
+        if (!body) return jsonResponse({ error: 'Data tidak valid.' }, 400, origin, env, authHeaders);
 
         if (body.username !== undefined) {
           const username = String(body.username).trim().slice(0, 40);
-          if (!username) return jsonResponse({ error: 'Username tidak boleh kosong.' }, 400, origin, env);
+          if (!username) return jsonResponse({ error: 'Username tidak boleh kosong.' }, 400, origin, env, authHeaders);
           await env.DB.prepare('UPDATE users SET username = ? WHERE id = ?').bind(username, user.id).run();
         }
 
+        let rotatedToken = null;
         if (body.newPassword !== undefined) {
           const currentRow = await env.DB.prepare(
-            'SELECT password_hash, google_uid, auth_provider FROM users WHERE id = ?'
+            'SELECT email, password_hash, google_uid, auth_provider, COALESCE(token_version, 1) AS token_version FROM users WHERE id = ?'
           ).bind(user.id).first();
-          if (!currentRow) return jsonResponse({ error: 'Akun lu nggak ketemu.' }, 404, origin, env);
+          if (!currentRow) return jsonResponse({ error: 'Akun lu nggak ketemu.' }, 404, origin, env, authHeaders);
           const hasLocalPassword = String(currentRow.password_hash || '').startsWith('pbkdf2$');
           if (hasLocalPassword) {
             const validOld = await verifyPassword(String(body.currentPassword || ''), currentRow.password_hash);
-            if (!validOld) return jsonResponse({ error: 'Woy, password lama lu salah! Goblok, inget-inget dong!' }, 401, origin, env);
+            if (!validOld) return jsonResponse({ error: 'Woy, password lama lu salah! Goblok, inget-inget dong!' }, 401, origin, env, authHeaders);
           }
           if (!validatePasswordStrength(String(body.newPassword))) {
-            return jsonResponse({ error: 'Password baru lu kurang kuat. Minimal 8 karakter, ada huruf dan angka.' }, 400, origin, env);
+            return jsonResponse({ error: 'Password baru lu kurang kuat. Minimal 8 karakter, ada huruf dan angka.' }, 400, origin, env, authHeaders);
           }
           const nextHash = await hashPassword(String(body.newPassword));
           const nextProvider = currentRow.google_uid || currentRow.auth_provider === 'google' || currentRow.auth_provider === 'local+google'
             ? 'local+google'
             : 'local';
-          await env.DB.prepare('UPDATE users SET password_hash = ?, auth_provider = ? WHERE id = ?').bind(nextHash, nextProvider, user.id).run();
+          await env.DB.prepare(
+            'UPDATE users SET password_hash = ?, auth_provider = ?, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?'
+          ).bind(nextHash, nextProvider, user.id).run();
+          await syncUserIdentitiesAndProviderD1(env.DB, user.id);
+          await clearFailedLoginAttempts(env.DB, currentRow.email);
         }
 
         const updated = await env.DB.prepare(`SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`).bind(user.id).first();
-        return jsonResponse({ user: sanitizeUserForClient(updated, env, user.isAdminSession) }, 200, origin, env);
+        if (body.newPassword !== undefined && updated) {
+          const tv = Number(updated.token_version || 1);
+          const claims = user.isAdminSession
+            ? { sub: updated.id, email: updated.email, role: 'admin', tv }
+            : { sub: updated.id, email: updated.email, tv };
+          rotatedToken = await signJwt(claims, env.JWT_SECRET);
+        }
+        const outHeaders = rotatedToken ? { ...authHeaders, 'X-Refreshed-Token': rotatedToken } : authHeaders;
+        return jsonResponse({
+          ...(rotatedToken ? { token: rotatedToken } : {}),
+          user: sanitizeUserForClient(updated, env, user.isAdminSession)
+        }, 200, origin, env, outHeaders);
       }
 
       if (path === '/api/account' && request.method === 'DELETE') {

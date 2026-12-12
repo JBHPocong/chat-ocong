@@ -11,6 +11,7 @@ data class UserDto(
   val avatarUrl: String = "",
   val authProvider: String = "local",
   val hasPassword: Boolean = true,
+  val hasGoogle: Boolean = false,
   val premiumBlocked: Boolean = false,
   val premiumBlockedReason: String = "",
   val isAdmin: Boolean = false,
@@ -22,6 +23,12 @@ data class UserDto(
 
   val isProOrAdmin: Boolean
     get() = plan.equals("pro", ignoreCase = true) || isAdmin || isAdminSession
+
+  val isGoogleLinked: Boolean
+    get() =
+      hasGoogle ||
+        authProvider.equals("google", ignoreCase = true) ||
+        authProvider.equals("local+google", ignoreCase = true)
 }
 
 @JsonClass(generateAdapter = true)
@@ -117,8 +124,44 @@ data class AdminLoginRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class SendPasswordResetOtpRequest(
+  val email: String,
+)
+
+@JsonClass(generateAdapter = true)
+data class PasswordResetRequest(
+  val email: String,
+  val otp: String,
+  val newPassword: String,
+  val confirmPassword: String,
+)
+
+@JsonClass(generateAdapter = true)
+data class PasswordResetResponse(
+  val ok: Boolean = false,
+  val message: String = "",
+  val token: String = "",
+  val user: UserDto? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class LinkAccountGoogleRequest(
+  val idToken: String,
+)
+
+@JsonClass(generateAdapter = true)
+data class LinkAccountGoogleResponse(
+  val ok: Boolean = false,
+  val linked: Boolean = false,
+  val message: String = "",
+  val token: String = "",
+  val user: UserDto? = null,
+)
+
+@JsonClass(generateAdapter = true)
 data class MeResponse(
   val user: UserDto,
+  val token: String? = null,
 )
 
 @JsonClass(generateAdapter = true)

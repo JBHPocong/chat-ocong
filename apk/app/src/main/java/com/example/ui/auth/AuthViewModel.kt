@@ -30,6 +30,7 @@ class AuthViewModel(
   val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
 
   private var otpCooldownJob: Job? = null
+  private var forgotOtpCooldownJob: Job? = null
 
   init {
     observeConnectivity()
@@ -216,6 +217,269 @@ class AuthViewModel(
           }
         }
         is AuthCallResult.SetupRequired -> Unit
+      }
+    }
+  }
+
+  fun openForgotPasswordDialog(prefillEmail: String = "") {
+    val resolvedEmail = prefillEmail.ifBlank { _uiState.value.loginEmail }.trim()
+    _uiState.update {
+      it.copy(
+        forgotPasswordDialog =
+          ForgotPasswordDialogState(
+            isVisible = true,
+            email = resolvedEmail,
+          ),
+      )
+    }
+  }
+
+  fun dismissForgotPasswordDialog() {
+    forgotOtpCooldownJob?.cancel()
+    _uiState.update { it.copy(forgotPasswordDialog = ForgotPasswordDialogState()) }
+  }
+
+  fun onForgotEmailChange(value: String) {
+    _uiState.update {
+      it.copy(forgotPasswordDialog = it.forgotPasswordDialog.copy(email = value, errorMessage = null))
+    }
+  }
+
+  fun onForgotOtpChange(value: String) {
+    val digitsOnly = value.filter { it.isDigit() }.take(6)
+    _uiState.update {
+      it.copy(forgotPasswordDialog = it.forgotPasswordDialog.copy(otp = digitsOnly, errorMessage = null))
+    }
+  }
+
+  fun onForgotNewPasswordChange(value: String) {
+    _uiState.update {
+      it.copy(forgotPasswordDialog = it.forgotPasswordDialog.copy(newPassword = value, errorMessage = null))
+    }
+  }
+
+  fun onForgotConfirmPasswordChange(value: String) {
+    _uiState.update {
+      it.copy(forgotPasswordDialog = it.forgotPasswordDialog.copy(confirmPassword = value, errorMessage = null))
+    }
+  }
+
+  fun toggleForgotNewPasswordVisible() {
+    _uiState.update {
+      it.copy(
+        forgotPasswordDialog =
+          it.forgotPasswordDialog.copy(newPasswordVisible = !it.forgotPasswordDialog.newPasswordVisible),
+      )
+    }
+  }
+
+  fun toggleForgotConfirmVisible() {
+    _uiState.update {
+      it.copy(
+        forgotPasswordDialog =
+          it.forgotPasswordDialog.copy(confirmPasswordVisible = !it.forgotPasswordDialog.confirmPasswordVisible),
+      )
+    }
+  }
+
+  fun sendForgotPasswordOtp() {
+    val dlg = _uiState.value.forgotPasswordDialog
+    if (dlg.isSendingOtp || dlg.otpCooldownSeconds > 0) return
+    val email = dlg.email.trim().lowercase()
+    if (!isValidEmail(email)) {
+      _uiState.update {
+        it.copy(
+          forgotPasswordDialog = dlg.copy(errorMessage = "Masukkan Gmail / Email yang valid terlebih dahulu."),
+        )
+      }
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+          forgotPasswordDialog = it.forgotPasswordDialog.copy(isSendingOtp = true, errorMessage = null),
+        )
+      }
+      when (val res = repository.sendPasswordResetOtp(email)) {
+        is AuthCallResult.Success -> {
+          _uiState.update {
+            it.copy(
+              forgotPasswordDialog =
+                it.forgotPasswordDialog.copy(
+                  isSendingOtp = false,
+                  otpStatusHint = res.data.message,
+                ),
+            )
+          }
+          startForgotOtpCooldown(res.data.resendAfterSeconds.coerceAtLeast(1))
+        }
+        is AuthCallResult.Blocked -> {
+          _uiState.update { it.copy(forgotPasswordDialog = ForgotPasswordDialogState()) }
+          handleBlockedTransition(res.email ?: email, res.reason)
+        }
+        is AuthCallResult.RateLimited -> {
+          val wait = res.retryAfterSeconds ?: 60
+          _uiState.update {
+            it.copy(
+              forgotPasswordDialog =
+                it.forgotPasswordDialog.copy(isSendingOtp = false, errorMessage = res.message),
+            )
+          }
+          startForgotOtpCooldown(wait)
+        }
+        is AuthCallResult.Failure -> {
+          _uiState.update {
+            it.copy(
+              forgotPasswordDialog =
+                it.forgotPasswordDialog.copy(isSendingOtp = false, errorMessage = res.message),
+            )
+          }
+        }
+        is AuthCallResult.SetupRequired -> Unit
+      }
+    }
+  }
+
+  fun submitForgotPassword() {
+    val dlg = _uiState.value.forgotPasswordDialog
+    val email = dlg.email.trim().lowercase()
+    val otp = dlg.otp.trim()
+    val newPassword = dlg.newPassword
+    val confirm = dlg.confirmPassword
+
+    when {
+      !isValidEmail(email) -> {
+        _uiState.update {
+          it.copy(forgotPasswordDialog = dlg.copy(errorMessage = "Format Email / Gmail tidak valid."))
+        }
+        return
+      }
+      !Regex("^\\d{6}$").matches(otp) -> {
+        _uiState.update {
+          it.copy(forgotPasswordDialog = dlg.copy(errorMessage = "Masukkan 6 digit kode OTP yang dikirim ke email."))
+        }
+        return
+      }
+      !isStrongPassword(newPassword) -> {
+        _uiState.update {
+          it.copy(
+            forgotPasswordDialog =
+              dlg.copy(errorMessage = "Password baru minimal 8 karakter dan wajib kombinasi huruf + angka."),
+          )
+        }
+        return
+      }
+      newPassword != confirm -> {
+        _uiState.update {
+          it.copy(forgotPasswordDialog = dlg.copy(errorMessage = "Konfirmasi password baru tidak cocok."))
+        }
+        return
+      }
+    }
+
+    viewModelScope.launch {
+      _uiState.update {
+        it.copy(forgotPasswordDialog = it.forgotPasswordDialog.copy(isSubmitting = true, errorMessage = null))
+      }
+      when (val res = repository.resetPasswordWithOtp(email, otp, newPassword, confirm)) {
+        is AuthCallResult.Success -> {
+          forgotOtpCooldownJob?.cancel()
+          val updatedUser = res.data.user
+          val token = res.data.token
+          if (updatedUser != null && token.isNotBlank()) {
+            _uiState.update {
+              it.copy(
+                forgotPasswordDialog = ForgotPasswordDialogState(),
+                destination = AppDestination.SHELL,
+                currentUser = updatedUser,
+                isOfflineLocalMode = false,
+                loginEmail = email,
+                loginPassword = "",
+                authError = null,
+                infoBanner = null,
+              )
+            }
+          } else {
+            _uiState.update {
+              it.copy(
+                forgotPasswordDialog = ForgotPasswordDialogState(),
+                loginEmail = email,
+                loginPassword = "",
+                infoBanner = res.data.message.ifBlank { "Password berhasil disimpan. Silakan login." },
+              )
+            }
+          }
+        }
+        is AuthCallResult.Blocked -> {
+          _uiState.update { it.copy(forgotPasswordDialog = ForgotPasswordDialogState()) }
+          handleBlockedTransition(res.email ?: email, res.reason)
+        }
+        is AuthCallResult.RateLimited -> {
+          _uiState.update {
+            it.copy(
+              forgotPasswordDialog = it.forgotPasswordDialog.copy(isSubmitting = false, errorMessage = res.message),
+            )
+          }
+        }
+        is AuthCallResult.Failure -> {
+          _uiState.update {
+            it.copy(
+              forgotPasswordDialog = it.forgotPasswordDialog.copy(isSubmitting = false, errorMessage = res.message),
+            )
+          }
+        }
+        is AuthCallResult.SetupRequired -> Unit
+      }
+    }
+  }
+
+  fun linkGoogleFromSettings(
+    pickResult: GoogleCredentialPickResult,
+    onResult: (Result<String>) -> Unit,
+  ) {
+    when (pickResult) {
+      is GoogleCredentialPickResult.Cancelled -> {
+        _uiState.update { it.copy(isLinkingGoogleFromSettings = false) }
+        onResult(Result.failure(Exception("Pemilihan akun Google dibatalkan.")))
+      }
+      is GoogleCredentialPickResult.Unavailable -> {
+        _uiState.update { it.copy(isLinkingGoogleFromSettings = false) }
+        onResult(Result.failure(Exception(pickResult.message)))
+      }
+      is GoogleCredentialPickResult.Error -> {
+        _uiState.update { it.copy(isLinkingGoogleFromSettings = false) }
+        onResult(Result.failure(Exception(pickResult.message)))
+      }
+      is GoogleCredentialPickResult.Success -> {
+        viewModelScope.launch {
+          _uiState.update { it.copy(isLinkingGoogleFromSettings = true) }
+          when (val res = repository.linkAccountGoogle(pickResult.idToken)) {
+            is AuthCallResult.Success -> {
+              _uiState.update {
+                it.copy(
+                  isLinkingGoogleFromSettings = false,
+                  currentUser = res.data,
+                )
+              }
+              onResult(Result.success("Akun Google berhasil dihubungkan! Kedua metode login kini aktif."))
+            }
+            is AuthCallResult.Blocked -> {
+              _uiState.update { it.copy(isLinkingGoogleFromSettings = false) }
+              handleBlockedTransition(res.email.orEmpty(), res.reason)
+            }
+            is AuthCallResult.RateLimited -> {
+              _uiState.update { it.copy(isLinkingGoogleFromSettings = false) }
+              onResult(Result.failure(Exception(res.message)))
+            }
+            is AuthCallResult.Failure -> {
+              _uiState.update { it.copy(isLinkingGoogleFromSettings = false) }
+              onResult(Result.failure(Exception(res.message)))
+            }
+            is AuthCallResult.SetupRequired -> {
+              _uiState.update { it.copy(isLinkingGoogleFromSettings = false) }
+            }
+          }
+        }
       }
     }
   }
@@ -1315,6 +1579,24 @@ class AuthViewModel(
           remaining -= 1
         }
         _uiState.update { it.copy(otpCooldownSeconds = 0) }
+      }
+  }
+
+  private fun startForgotOtpCooldown(seconds: Int) {
+    forgotOtpCooldownJob?.cancel()
+    forgotOtpCooldownJob =
+      viewModelScope.launch {
+        var remaining = seconds
+        while (remaining > 0) {
+          _uiState.update {
+            it.copy(forgotPasswordDialog = it.forgotPasswordDialog.copy(otpCooldownSeconds = remaining))
+          }
+          delay(1000L)
+          remaining -= 1
+        }
+        _uiState.update {
+          it.copy(forgotPasswordDialog = it.forgotPasswordDialog.copy(otpCooldownSeconds = 0))
+        }
       }
   }
 

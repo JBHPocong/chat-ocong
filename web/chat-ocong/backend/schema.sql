@@ -17,8 +17,26 @@ CREATE TABLE IF NOT EXISTS users (
   appeal_submitted_at DATETIME,
   appeal_count INTEGER NOT NULL DEFAULT 0,
   appeal_rejected_count INTEGER NOT NULL DEFAULT 0,
+  token_version INTEGER NOT NULL DEFAULT 1,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS user_identities (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  provider TEXT NOT NULL CHECK (provider IN ('local', 'google')),
+  provider_uid TEXT NOT NULL,
+  email TEXT NOT NULL DEFAULT '',
+  email_verified INTEGER NOT NULL DEFAULT 0,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (provider, provider_uid),
+  UNIQUE (user_id, provider),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_identities_user ON user_identities(user_id);
+CREATE INDEX IF NOT EXISTS idx_user_identities_provider_email ON user_identities(provider, email);
 
 CREATE TABLE IF NOT EXISTS conversations (
   id TEXT PRIMARY KEY,

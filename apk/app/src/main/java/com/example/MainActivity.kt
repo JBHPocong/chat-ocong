@@ -247,6 +247,16 @@ private fun ChatOcongNavRoot(
         onGoogleLinkPasswordChange = viewModel::onGoogleLinkPasswordChange,
         onSubmitGoogleLink = viewModel::submitGoogleLink,
         onToggleTheme = viewModel::toggleTheme,
+        onOpenForgotPasswordDialog = viewModel::openForgotPasswordDialog,
+        onDismissForgotPasswordDialog = viewModel::dismissForgotPasswordDialog,
+        onForgotEmailChange = viewModel::onForgotEmailChange,
+        onForgotOtpChange = viewModel::onForgotOtpChange,
+        onForgotNewPasswordChange = viewModel::onForgotNewPasswordChange,
+        onForgotConfirmPasswordChange = viewModel::onForgotConfirmPasswordChange,
+        onToggleForgotNewPasswordVisible = viewModel::toggleForgotNewPasswordVisible,
+        onToggleForgotConfirmVisible = viewModel::toggleForgotConfirmVisible,
+        onSendForgotOtp = viewModel::sendForgotPasswordOtp,
+        onSubmitForgotPassword = viewModel::submitForgotPassword,
       )
     }
     composable(Routes.BLOCKED) {

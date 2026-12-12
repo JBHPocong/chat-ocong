@@ -85,7 +85,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.auth.GoogleCredentialHelper
 import com.example.core.chat.ExtractedChatProject
+import com.example.core.network.ApiConfig
 import com.example.core.network.ScheduleDto
 import com.example.core.network.UserDto
 import com.example.ui.adaptive.ProvideAdaptiveSpec
@@ -148,6 +150,7 @@ fun StageOneShellScreen(
   onLogout: () -> Unit,
 ) {
   val context = LocalContext.current
+  val shellScope = rememberCoroutineScope()
   var requestedSection by remember { mutableStateOf<ShellSection?>(null) }
 
   StageOneShellContent(
@@ -286,6 +289,24 @@ fun StageOneShellScreen(
         onDeleteByokKey = authViewModel::deleteByokKey,
         onFetchByokModels = authViewModel::fetchByokModels,
         onTestByokConnection = authViewModel::testByokConnection,
+        onLinkGoogleAccount = { onResult ->
+          if (!uiState.isOnline) {
+            onResult(Result.failure(Exception("Tidak ada koneksi internet. Cek jaringan kamu lalu coba lagi.")))
+          } else {
+            shellScope.launch {
+              try {
+                val pickResult =
+                  GoogleCredentialHelper.requestGoogleIdToken(context, ApiConfig.GOOGLE_WEB_CLIENT_ID)
+                authViewModel.linkGoogleFromSettings(pickResult, onResult)
+              } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+              } catch (t: Throwable) {
+                onResult(Result.failure(Exception(t.message ?: "Gagal menghubungkan akun Google.")))
+              }
+            }
+          }
+        },
+        isLinkingGoogle = uiState.isLinkingGoogleFromSettings,
       )
 
       if (uiState.currentUser?.isAdmin == true || uiState.currentUser?.isAdminSession == true) {

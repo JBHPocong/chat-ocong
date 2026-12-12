@@ -30,6 +30,15 @@ interface ChatOcongApi {
   @POST("api/auth/google/link")
   suspend fun linkGoogleAccount(@Body body: GoogleLinkRequest): GoogleLinkResponse
 
+  @POST("api/account/google/link")
+  suspend fun linkAccountGoogle(@Body body: LinkAccountGoogleRequest): LinkAccountGoogleResponse
+
+  @POST("api/auth/password/send-otp")
+  suspend fun sendPasswordResetOtp(@Body body: SendPasswordResetOtpRequest): SendOtpResponse
+
+  @POST("api/auth/password/reset")
+  suspend fun resetPasswordWithOtp(@Body body: PasswordResetRequest): PasswordResetResponse
+
   @GET("api/admin/auth-status")
   suspend fun getAdminAuthStatus(): AdminAuthStatusResponse
 

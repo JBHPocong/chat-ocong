@@ -1182,4 +1182,144 @@ class AuthGoogleAndLoginTests {
     val settingsCall = interceptor.calls.firstOrNull { it.path == "/api/settings" }
     assertEquals("Bearer jwt_refreshed_by_worker", settingsCall?.authHeader)
   }
+
+  @Test
+  fun dualLogin_forgotPasswordOtpFlow_createsPasswordForGoogleUser_andLogsInSameUser() = runBlocking {
+    val (vm, store, interceptor) =
+      createStack(online = true) { call ->
+        when (call.path) {
+          "/api/auth/password/send-otp" ->
+            200 to """{"ok":true,"message":"Kode OTP dikirim ke gmailuser@gmail.com.","resendAfterSeconds":60,"expiresInSeconds":600}"""
+          "/api/auth/password/reset" ->
+            200 to
+              """
+              {
+                "ok": true,
+                "message": "Password berhasil disimpan.",
+                "token": "jwt_after_pw_reset",
+                "user": {
+                  "id": 42,
+                  "email": "gmailuser@gmail.com",
+                  "username": "gmailuser",
+                  "plan": "pro",
+                  "authProvider": "local+google",
+                  "hasPassword": true,
+                  "hasGoogle": true
+                }
+              }
+              """.trimIndent()
+          "/api/settings" ->
+            200 to """{"theme":"dark","preferences":{"enterToSend":true,"fontSize":"medium","codeFontSize":"13px"}}"""
+          else -> 404 to """{"error":"Not found"}"""
+        }
+      }
+
+    awaitCondition { vm.uiState.value.destination == AppDestination.AUTH }
+    vm.openForgotPasswordDialog("gmailuser@gmail.com")
+    assertTrue(vm.uiState.value.forgotPasswordDialog.isVisible)
+
+    vm.sendForgotPasswordOtp()
+    awaitCondition { !vm.uiState.value.forgotPasswordDialog.isSendingOtp && vm.uiState.value.forgotPasswordDialog.otpCooldownSeconds > 0 }
+    assertTrue(vm.uiState.value.forgotPasswordDialog.otpStatusHint.orEmpty().contains("Kode OTP"))
+
+    vm.onForgotOtpChange("654321")
+    vm.onForgotNewPasswordChange("StrongPass123")
+    vm.onForgotConfirmPasswordChange("StrongPass123")
+    vm.submitForgotPassword()
+
+    awaitCondition { vm.uiState.value.destination == AppDestination.SHELL }
+    assertEquals(42L, vm.uiState.value.currentUser?.id)
+    assertEquals("pro", vm.uiState.value.currentUser?.plan)
+    assertTrue(vm.uiState.value.currentUser?.hasPassword == true)
+    assertTrue(vm.uiState.value.currentUser?.isGoogleLinked == true)
+    assertEquals("jwt_after_pw_reset", store.getSnapshot().token)
+
+    val otpCall = interceptor.calls.firstOrNull { it.path == "/api/auth/password/send-otp" }
+    val resetCall = interceptor.calls.firstOrNull { it.path == "/api/auth/password/reset" }
+    assertNull(otpCall?.authHeader)
+    assertNull(resetCall?.authHeader)
+  }
+
+  @Test
+  fun dualLogin_settingsLinkGoogle_attachesBearerToken_andUpdatesUserMethods() = runBlocking {
+    val webId = com.example.core.network.ApiConfig.GOOGLE_WEB_CLIENT_ID
+    val androidId = com.example.core.network.ApiConfig.GOOGLE_ANDROID_CLIENT_ID
+    val validGoogleIdToken =
+      buildMockJwt(
+        """{"iss":"https://accounts.google.com","aud":"$webId","azp":"$androidId","sub":"g-sub-55","email":"emailuser@gmail.com","email_verified":true,"exp":1999999999}""",
+      )
+
+    val interceptor =
+      FakeBackendInterceptor(
+        handler = { call ->
+          when (call.path) {
+            "/api/login" ->
+              200 to
+                """
+                {
+                  "token": "jwt_local_session",
+                  "user": {
+                    "id": 55,
+                    "email": "emailuser@gmail.com",
+                    "username": "emailuser",
+                    "plan": "free",
+                    "authProvider": "local",
+                    "hasPassword": true,
+                    "hasGoogle": false
+                  }
+                }
+                """.trimIndent()
+            "/api/account/google/link" ->
+              200 to
+                """
+                {
+                  "ok": true,
+                  "linked": true,
+                  "message": "Akun Google berhasil dihubungkan.",
+                  "token": "jwt_after_settings_google_link",
+                  "user": {
+                    "id": 55,
+                    "email": "emailuser@gmail.com",
+                    "username": "emailuser",
+                    "plan": "free",
+                    "authProvider": "local+google",
+                    "hasPassword": true,
+                    "hasGoogle": true
+                  }
+                }
+                """.trimIndent()
+            "/api/settings" ->
+              200 to """{"theme":"dark","preferences":{"enterToSend":true,"fontSize":"medium","codeFontSize":"13px"}}"""
+            else -> 404 to """{"error":"Not found"}"""
+          }
+        },
+      )
+
+    val client = NetworkClient(baseUrl = "https://mock.chatocong.test/", extraInterceptor = interceptor)
+    val store = SessionDataStore(context, client.moshi)
+    val repo = AuthRepository(client, store, FakeNetworkMonitor(context, true))
+    val vm = AuthViewModel(repo)
+
+    awaitCondition { vm.uiState.value.destination == AppDestination.AUTH }
+    vm.onLoginEmailChange("emailuser@gmail.com")
+    vm.onLoginPasswordChange("OldPass123")
+    vm.submitLogin()
+    awaitCondition { vm.uiState.value.destination == AppDestination.SHELL }
+    assertFalse(vm.uiState.value.currentUser?.isGoogleLinked == true)
+
+    var linkOutcome: Result<String>? = null
+    vm.linkGoogleFromSettings(
+      pickResult = GoogleCredentialPickResult.Success(idToken = validGoogleIdToken),
+      onResult = { linkOutcome = it },
+    )
+    awaitCondition { linkOutcome != null }
+    assertTrue(linkOutcome!!.isSuccess)
+    assertEquals(55L, vm.uiState.value.currentUser?.id)
+    assertTrue(vm.uiState.value.currentUser?.hasPassword == true)
+    assertTrue(vm.uiState.value.currentUser?.isGoogleLinked == true)
+    assertEquals("jwt_after_settings_google_link", store.getSnapshot().token)
+
+    val linkCall = interceptor.calls.firstOrNull { it.path == "/api/account/google/link" }
+    assertEquals("Bearer jwt_local_session", linkCall?.authHeader)
+  }
 }
