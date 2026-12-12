@@ -12,6 +12,9 @@ jobs:
   build:
     name: Build Fahfile APK
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apk
 
     steps:
       - name: Checkout Source Code
@@ -71,6 +74,9 @@ jobs:
 
       - name: Prepare Build Configuration
         run: |
+          if [ ! -f ".env.example" ] && [ -f "../.env.example" ]; then
+            cp ../.env.example .env.example
+          fi
           if [ ! -f ".env" ]; then
             [ -f ".env.example" ] && cp .env.example .env || touch .env
           fi
@@ -105,7 +111,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: fahfile-debug-apk
-          path: build-apks/debug/*.apk
+          path: apk/build-apks/debug/*.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -258,7 +264,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: chat-ocong-release-apk
-          path: build-apks/release/*.apk
+          path: apk/build-apks/release/*.apk
           if-no-files-found: error
           retention-days: 30
 
