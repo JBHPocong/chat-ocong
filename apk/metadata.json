@@ -1,0 +1,6 @@
+{
+  "name": "Chat Ocong",
+  "description": "Ocong AI native Android coding assistant with debugging, code review, Cloud & Local Projects, and Offline Mode.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,320 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import coil.Coil
+import com.example.core.byok.ByokClientService
+import com.example.core.media.MediaAttachmentHelper
+import com.example.core.network.NetworkClient
+import com.example.core.network.NetworkMonitor
+import com.example.core.network.OcongImageLoader
+import com.example.core.security.ByokKeyVault
+import com.example.data.local.LocalProjectFileStore
+import com.example.data.local.SessionDataStore
+import com.example.data.local.db.ChatOcongDatabase
+import com.example.data.repository.AdminRepository
+import com.example.data.repository.AuthRepository
+import com.example.data.repository.BillingRepository
+import com.example.data.repository.ChatRepository
+import com.example.data.repository.CloudWorkspaceRepository
+import com.example.data.repository.LocalProjectRepository
+import com.example.ui.admin.AdminUiState
+import com.example.ui.admin.AdminViewModel
+import com.example.ui.auth.AppDestination
+import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.AuthViewModel
+import com.example.ui.auth.BlockedScreen
+import com.example.ui.billing.BillingQrisUiState
+import com.example.ui.billing.PremiumQrisViewModel
+import com.example.ui.chat.ChatUiState
+import com.example.ui.chat.ChatViewModel
+import com.example.ui.home.StageOneShellScreen
+import com.example.ui.theme.ChatOcongTheme
+import com.example.ui.theme.LocalOcongColors
+import com.example.ui.workspace.CloudWorkspaceUiState
+import com.example.ui.workspace.CloudWorkspaceViewModel
+import com.example.ui.workspace.LocalWorkspaceUiState
+import com.example.ui.workspace.LocalWorkspaceViewModel
+
+object Routes {
+  const val LOADING = "loading"
+  const val AUTH = "auth"
+  const val BLOCKED = "blocked"
+  const val SHELL = "shell"
+}
+
+class MainActivity : ComponentActivity() {
+  private val networkClient by lazy { NetworkClient() }
+  private val networkMonitor by lazy { NetworkMonitor(applicationContext) }
+  private val sessionDataStore by lazy { SessionDataStore(applicationContext, networkClient.moshi) }
+  private val byokKeyVault by lazy { ByokKeyVault(applicationContext) }
+  private val byokClientService by lazy { ByokClientService() }
+  private val authRepository by lazy {
+    AuthRepository(
+      networkClient = networkClient,
+      sessionDataStore = sessionDataStore,
+      networkMonitor = networkMonitor,
+      byokKeyVault = byokKeyVault,
+      byokClientService = byokClientService,
+    )
+  }
+
+  private val chatDatabase by lazy { ChatOcongDatabase.getInstance(applicationContext) }
+  private val chatRepository by lazy {
+    ChatRepository(
+      networkClient = networkClient,
+      chatDao = chatDatabase.chatDao(),
+      networkMonitor = networkMonitor,
+      attachmentCacheDir = MediaAttachmentHelper.attachmentCacheDir(applicationContext),
+    )
+  }
+  private val localFileStore by lazy { LocalProjectFileStore(applicationContext) }
+  private val localProjectRepository by lazy {
+    LocalProjectRepository(
+      dao = chatDatabase.localProjectDao(),
+      fileStore = localFileStore,
+      networkClient = networkClient,
+      networkMonitor = networkMonitor,
+    )
+  }
+  private val cloudWorkspaceRepository by lazy { CloudWorkspaceRepository(networkClient = networkClient) }
+  private val billingRepository by lazy { BillingRepository(networkClient = networkClient) }
+  private val adminRepository by lazy { AdminRepository(networkClient = networkClient) }
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    installSplashScreen()
+    super.onCreate(savedInstanceState)
+    Coil.setImageLoader {
+      OcongImageLoader.createImageLoader(
+        context = applicationContext,
+        tokenHolder = networkClient.tokenHolder,
+        authEventBus = networkClient.authEventBus,
+      )
+    }
+    enableEdgeToEdge()
+    setContent {
+      val authViewModel: AuthViewModel =
+        viewModel(factory = AuthViewModel.Factory(authRepository))
+      val chatViewModel: ChatViewModel =
+        viewModel(factory = ChatViewModel.Factory(chatRepository, authRepository))
+      val billingViewModel: PremiumQrisViewModel =
+        viewModel(factory = PremiumQrisViewModel.Factory(billingRepository))
+      val adminViewModel: AdminViewModel =
+        viewModel(factory = AdminViewModel.Factory(adminRepository))
+      val localWorkspaceViewModel: LocalWorkspaceViewModel =
+        viewModel(factory = LocalWorkspaceViewModel.Factory(localProjectRepository))
+      val cloudWorkspaceViewModel: CloudWorkspaceViewModel =
+        viewModel(factory = CloudWorkspaceViewModel.Factory(cloudWorkspaceRepository))
+
+      val uiState by authViewModel.uiState.collectAsStateWithLifecycle()
+      val chatUiState by chatViewModel.uiState.collectAsStateWithLifecycle()
+      val billingUiState by billingViewModel.uiState.collectAsStateWithLifecycle()
+      val adminUiState by adminViewModel.uiState.collectAsStateWithLifecycle()
+      val localUiState by localWorkspaceViewModel.uiState.collectAsStateWithLifecycle()
+      val cloudUiState by cloudWorkspaceViewModel.uiState.collectAsStateWithLifecycle()
+
+      LaunchedEffect(uiState.currentUser?.id, uiState.currentUser?.plan, uiState.currentUser?.isAdmin) {
+        val currentUserId = uiState.currentUser?.id
+        cloudWorkspaceViewModel.onUserSessionChanged(
+          userId = currentUserId,
+          isProOrAdmin = uiState.currentUser?.isProOrAdmin == true,
+        )
+        localWorkspaceViewModel.onUserSessionChanged(currentUserId ?: 0L)
+      }
+
+      ChatOcongTheme(
+        darkTheme = uiState.isDarkTheme,
+        aiLanguageMode = uiState.aiLanguageMode,
+        aiLanguageCode = uiState.aiLanguageCode,
+      ) {
+        ChatOcongNavRoot(
+          uiState = uiState,
+          chatUiState = chatUiState,
+          billingUiState = billingUiState,
+          adminUiState = adminUiState,
+          localUiState = localUiState,
+          cloudUiState = cloudUiState,
+          viewModel = authViewModel,
+          chatViewModel = chatViewModel,
+          billingViewModel = billingViewModel,
+          adminViewModel = adminViewModel,
+          localWorkspaceViewModel = localWorkspaceViewModel,
+          cloudWorkspaceViewModel = cloudWorkspaceViewModel,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun ChatOcongNavRoot(
+  uiState: com.example.ui.auth.AuthUiState,
+  chatUiState: ChatUiState,
+  billingUiState: BillingQrisUiState,
+  adminUiState: AdminUiState,
+  localUiState: LocalWorkspaceUiState,
+  cloudUiState: CloudWorkspaceUiState,
+  viewModel: AuthViewModel,
+  chatViewModel: ChatViewModel,
+  billingViewModel: PremiumQrisViewModel,
+  adminViewModel: AdminViewModel,
+  localWorkspaceViewModel: LocalWorkspaceViewModel,
+  cloudWorkspaceViewModel: CloudWorkspaceViewModel,
+) {
+  val navController = rememberNavController()
+  val targetRoute =
+    when (uiState.destination) {
+      AppDestination.LOADING -> Routes.LOADING
+      AppDestination.AUTH -> Routes.AUTH
+      AppDestination.BLOCKED -> Routes.BLOCKED
+      AppDestination.SHELL -> Routes.SHELL
+    }
+
+  LaunchedEffect(targetRoute) {
+    val currentRoute = navController.currentDestination?.route
+    if (currentRoute != targetRoute) {
+      navController.navigate(targetRoute) {
+        popUpTo(0) { inclusive = true }
+        launchSingleTop = true
+      }
+    }
+  }
+
+  NavHost(
+    navController = navController,
+    startDestination = Routes.LOADING,
+  ) {
+    composable(Routes.LOADING) {
+      LoadingSplashScreen()
+    }
+    composable(Routes.AUTH) {
+      AuthScreen(
+        uiState = uiState,
+        onSelectTab = viewModel::selectTab,
+        onToggleAdminMode = viewModel::toggleAdminMode,
+        onLoginEmailChange = viewModel::onLoginEmailChange,
+        onLoginPasswordChange = viewModel::onLoginPasswordChange,
+        onToggleLoginPasswordVisible = viewModel::toggleLoginPasswordVisible,
+        onSubmitLogin = viewModel::submitLogin,
+        onRegEmailChange = viewModel::onRegEmailChange,
+        onRegPasswordChange = viewModel::onRegPasswordChange,
+        onRegConfirmChange = viewModel::onRegConfirmChange,
+        onRegOtpChange = viewModel::onRegOtpChange,
+        onToggleRegPasswordVisible = viewModel::toggleRegPasswordVisible,
+        onToggleRegConfirmVisible = viewModel::toggleRegConfirmVisible,
+        onSendOtp = viewModel::sendRegisterOtp,
+        onSubmitRegister = viewModel::submitRegister,
+        onAdminEmailChange = viewModel::onAdminEmailChange,
+        onAdminPasswordChange = viewModel::onAdminPasswordChange,
+        onAdminConfirmChange = viewModel::onAdminConfirmChange,
+        onToggleAdminPasswordVisible = viewModel::toggleAdminPasswordVisible,
+        onToggleAdminConfirmVisible = viewModel::toggleAdminConfirmVisible,
+        onSubmitAdminAuth = viewModel::submitAdminAuth,
+        onGoogleSignInStarted = viewModel::onGoogleSignInStarted,
+        onGoogleCredentialResult = viewModel::handleGoogleCredentialResult,
+        onGoogleSignInUnavailable = viewModel::onGoogleSignInUnavailable,
+        onDismissGoogleLinkDialog = viewModel::dismissGoogleLinkDialog,
+        onGoogleLinkTokenChange = viewModel::onGoogleLinkTokenChange,
+        onGoogleLinkPasswordChange = viewModel::onGoogleLinkPasswordChange,
+        onSubmitGoogleLink = viewModel::submitGoogleLink,
+        onToggleTheme = viewModel::toggleTheme,
+      )
+    }
+    composable(Routes.BLOCKED) {
+      BlockedScreen(
+        blockedState = uiState.blockedState,
+        isOnline = uiState.isOnline,
+        onEmailChange = viewModel::onBlockedEmailChange,
+        onAppealInputChange = viewModel::onAppealInputChange,
+        onToggleAppealForm = viewModel::showAppealForm,
+        onSubmitAppeal = viewModel::submitAppeal,
+        onRefreshStatus = { viewModel.refreshBlockedStatus() },
+        onBackToLogin = viewModel::backToLoginFromBlocked,
+        onEnterOfflineLocalMode = viewModel::enterOfflineLocalMode,
+      )
+    }
+    composable(Routes.SHELL) {
+      StageOneShellScreen(
+        uiState = uiState,
+        authViewModel = viewModel,
+        chatUiState = chatUiState,
+        chatViewModel = chatViewModel,
+        billingUiState = billingUiState,
+        billingViewModel = billingViewModel,
+        adminUiState = adminUiState,
+        adminViewModel = adminViewModel,
+        localUiState = localUiState,
+        localViewModel = localWorkspaceViewModel,
+        cloudUiState = cloudUiState,
+        cloudViewModel = cloudWorkspaceViewModel,
+        onToggleTheme = viewModel::toggleTheme,
+        onLogout = viewModel::logout,
+      )
+    }
+  }
+}
+
+@Composable
+private fun LoadingSplashScreen() {
+  val ocongColors = LocalOcongColors.current
+  Box(
+    modifier = Modifier.fillMaxSize().background(ocongColors.bgMain),
+    contentAlignment = Alignment.Center,
+  ) {
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+      Image(
+        painter = painterResource(id = R.drawable.ic_ocong_brand_logo),
+        contentDescription = stringResource(R.string.cd_app_logo),
+        modifier = Modifier.size(96.dp).clip(RoundedCornerShape(24.dp)),
+      )
+      Text(
+        text = stringResource(R.string.app_name),
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+        color = ocongColors.textPrimary,
+      )
+      CircularProgressIndicator(
+        modifier = Modifier.size(30.dp),
+        color = ocongColors.accent,
+        strokeWidth = 3.dp,
+      )
+      Text(
+        text = "Memeriksa sesi Chat Ocong...",
+        style = MaterialTheme.typography.bodyMedium,
+        color = ocongColors.textSecondary,
+      )
+    }
+  }
+}

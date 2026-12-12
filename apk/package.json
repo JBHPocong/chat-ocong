@@ -1,0 +1,12 @@
+{
+  "name": "chat-ocong-android",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Chat Ocong Android Native App and Preview Dashboard",
+  "main": "server.js",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "./gradlew assembleDebug"
+  }
+}

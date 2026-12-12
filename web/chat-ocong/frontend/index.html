@@ -1,0 +1,2008 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <!-- SEO Identity -->
+  <title>Chat OcongAI — AI Coding Assistant</title>
+  <meta name="description" content="Ocong AI: Asisten coding galak & gaul khusus debugging, review, optimasi, dan perbaikan kode." />
+  <meta name="application-name" content="Chat OcongAI" />
+
+  <!-- Canonical URL -->
+  <link rel="canonical" href="https://chat-ocongai.netlify.app/" />
+
+  <!-- Google Site Name -->
+  <meta property="og:site_name" content="Chat OcongAI" />
+  <meta property="og:title" content="Chat OcongAI — AI Coding Assistant" />
+  <meta property="og:description" content="Ocong AI siap benerin kode lu, tapi jangan minta dibuatin dari nol." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://chat-ocongai.netlify.app/" />
+  <meta property="og:image" content="https://chat-ocongai.netlify.app/assets/images/ocong-logo.png" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:image" content="https://chat-ocongai.netlify.app/assets/images/ocong-logo.png" />
+
+  <!-- Structured Data for Google -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    "name": "Chat OcongAI",
+    "alternateName": [
+      "Chat Ocong",
+      "chat-ocongai.netlify.app"
+    ],
+    "url": "https://chat-ocongai.netlify.app/"
+  }
+  </script>
+
+  <!-- Favicon & App Icon -->
+  <link rel="icon" type="image/png" href="assets/images/ocong-logo.png" />
+  <link rel="apple-touch-icon" href="assets/images/ocong-logo.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <link id="hljs-theme-dark" rel="stylesheet" href="assets/vendor/hljs-dark.css" />
+  <link id="hljs-theme-light" rel="stylesheet" href="assets/vendor/hljs-light.css" disabled />
+
+  <link rel="stylesheet" href="style.css" />
+</head>
+
+<body data-theme="dark">
+  <!-- Toast Notifications -->
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- BLOCKED / SUSPENDED SCREEN -->
+  <section id="blocked-screen" class="blocked-screen hidden" aria-label="Akses Diblokir">
+    <div class="blocked-card">
+      <div class="blocked-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
+        </svg>
+      </div>
+      <h1 id="blocked-title" class="blocked-title">Akses Website Diblokir</h1>
+      <p class="blocked-desc">
+        Akun lu telah diblokir oleh Admin karena terindikasi spam atau pelanggaran aturan. Lu tidak dapat membuka website maupun menggunakan AI (Gratis maupun Premium).
+      </p>
+      <div id="blocked-reason-box" class="blocked-reason-box">
+        <span class="blocked-reason-label">Alasan Pemblokiran:</span>
+        <strong id="blocked-reason-text">Spam / Pelanggaran Aturan</strong>
+      </div>
+      <p id="blocked-account-email" class="blocked-account-email"></p>
+      <p id="blocked-appeal-quota" class="blocked-appeal-quota hidden"></p>
+      <div id="blocked-appeal-status" class="blocked-appeal-status hidden" role="status"></div>
+      <div class="blocked-actions">
+        <button type="button" id="blocked-open-appeal-btn" class="btn-primary full-width">Kirim Banding</button>
+      </div>
+      <form id="blocked-appeal-form" class="blocked-appeal-form hidden" novalidate>
+        <div id="blocked-appeal-email-group" class="field-group hidden">
+          <label for="blocked-appeal-email">Email Akun yang Diblokir</label>
+          <input type="email" id="blocked-appeal-email" autocomplete="email" placeholder="nama@gmail.com" />
+        </div>
+        <div class="field-group">
+          <label for="blocked-appeal-input">Alasan Banding ke Admin</label>
+          <textarea id="blocked-appeal-input" rows="3" maxlength="500" placeholder="Jelaskan kenapa akun lu layak dibuka blokirnya (minimal 10 karakter)..." required></textarea>
+        </div>
+        <div class="blocked-appeal-actions">
+          <button type="button" id="blocked-cancel-appeal-btn" class="btn-secondary small">Batal</button>
+          <button type="submit" id="blocked-submit-appeal-btn" class="btn-primary small">Kirim Banding ke Admin</button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <!-- AUTH SCREEN -->
+  <section id="auth-screen" class="auth-screen" aria-label="Autentikasi">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <img src="assets/images/ocong-logo.png" data-ocong-logo="main" alt="Logo Chat Ocong" class="auth-logo" width="44" height="44" />
+        <div>
+          <h1 class="auth-title">Chat Ocong</h1>
+          <p class="auth-subtitle">AI Coding Assistant galak khusus debugging &amp; code fix</p>
+        </div>
+      </div>
+
+      <div id="auth-role-bar" class="auth-role-bar">
+        <button type="button" id="toggle-admin-auth-btn" class="admin-entry-btn">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span>Login sebagai Admin</span>
+        </button>
+      </div>
+
+      <div id="auth-tabs" class="auth-tabs" role="tablist">
+        <button type="button" id="tab-login" class="auth-tab active" role="tab" aria-selected="true">Masuk</button>
+        <button type="button" id="tab-register" class="auth-tab" role="tab" aria-selected="false">Daftar</button>
+      </div>
+
+      <div id="auth-error" class="auth-error hidden" role="alert"></div>
+
+      <!-- Login Form -->
+      <form id="login-form" class="auth-form" novalidate>
+        <div class="field-group">
+          <label for="login-email">Email</label>
+          <input id="login-email" type="email" autocomplete="email" placeholder="coder@contoh.com" required />
+        </div>
+        <div class="field-group">
+          <label for="login-password">Password</label>
+          <div class="password-wrap">
+            <input id="login-password" type="password" autocomplete="current-password" placeholder="Masukkan password lu" required />
+            <button type="button" class="toggle-pw-btn" data-target="login-password" aria-label="Tampilkan password">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+        <button type="submit" id="login-submit" class="btn-primary full-width">
+          <span class="btn-label">Masuk ke Chat Ocong</span>
+          <span class="spinner hidden" aria-hidden="true"></span>
+        </button>
+        <div class="auth-divider" role="separator" aria-label="atau">
+          <span>ATAU</span>
+        </div>
+        <button type="button" id="google-login-btn" class="btn-google full-width">
+          <svg class="google-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
+            <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
+            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
+          </svg>
+          <span class="btn-label">Lanjutkan dengan Google</span>
+          <span class="spinner hidden" aria-hidden="true"></span>
+        </button>
+        <p class="auth-switch-text">
+          Belum punya akun? <button type="button" id="go-register" class="link-btn">Daftar dulu</button>
+        </p>
+      </form>
+
+      <!-- Register Form -->
+      <form id="register-form" class="auth-form hidden" novalidate>
+        <button type="button" id="google-register-btn" class="btn-google full-width">
+          <svg class="google-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
+            <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
+            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
+          </svg>
+          <span class="btn-label">Daftar dengan Google</span>
+          <span class="spinner hidden" aria-hidden="true"></span>
+        </button>
+        <div class="auth-divider" role="separator" aria-label="atau">
+          <span>ATAU</span>
+        </div>
+        <div class="field-group">
+          <label for="reg-email">Gmail / Email</label>
+          <input id="reg-email" type="email" autocomplete="email" placeholder="nama@gmail.com" required />
+        </div>
+        <div class="field-group">
+          <label for="reg-password">Password <span class="field-hint">(min. 8 karakter, huruf &amp; angka)</span></label>
+          <div class="password-wrap">
+            <input id="reg-password" type="password" autocomplete="new-password" placeholder="Buat password yang kuat" required />
+            <button type="button" class="toggle-pw-btn" data-target="reg-password" aria-label="Tampilkan password">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="field-group">
+          <label for="reg-confirm">Konfirmasi Password</label>
+          <div class="password-wrap">
+            <input id="reg-confirm" type="password" autocomplete="new-password" placeholder="Ulangi password lu" required />
+            <button type="button" class="toggle-pw-btn" data-target="reg-confirm" aria-label="Tampilkan password">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="field-group">
+          <label for="reg-otp">Kode OTP Gmail <span class="field-hint">(6 digit)</span></label>
+          <div class="otp-row">
+            <input id="reg-otp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Masukkan 6 digit OTP" />
+            <button type="button" id="send-otp-btn" class="btn-secondary otp-send-btn">Kirim OTP</button>
+          </div>
+          <p id="reg-otp-status" class="otp-status-hint hidden"></p>
+        </div>
+        <button type="submit" id="register-submit" class="btn-primary full-width">
+          <span class="btn-label">Verifikasi &amp; Daftar</span>
+          <span class="spinner hidden" aria-hidden="true"></span>
+        </button>
+        <p class="auth-switch-text">
+          Sudah punya akun? <button type="button" id="go-login" class="link-btn">Login di sini</button>
+        </p>
+      </form>
+
+      <!-- Admin Login Form (NO create-account option) -->
+      <form id="admin-login-form" class="auth-form hidden" novalidate>
+        <div id="admin-auth-notice" class="admin-auth-notice">
+          Mode Login Admin · Akses langsung database Cloudflare D1
+        </div>
+        <div class="field-group">
+          <label for="admin-email">Email Admin</label>
+          <input id="admin-email" type="email" autocomplete="username" placeholder="Email admin terdaftar" required />
+        </div>
+        <div class="field-group">
+          <label for="admin-password" id="admin-password-label">Password Admin</label>
+          <div class="password-wrap">
+            <input id="admin-password" type="password" autocomplete="current-password" placeholder="Masukkan password admin" required />
+            <button type="button" class="toggle-pw-btn" data-target="admin-password" aria-label="Tampilkan password">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+        <div id="admin-setup-confirm-group" class="field-group hidden">
+          <label for="admin-password-confirm">Konfirmasi Password Admin <span class="field-hint">(aktivasi pertama kali)</span></label>
+          <div class="password-wrap">
+            <input id="admin-password-confirm" type="password" autocomplete="new-password" placeholder="Ulangi password admin" />
+            <button type="button" class="toggle-pw-btn" data-target="admin-password-confirm" aria-label="Tampilkan password">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+        <button type="submit" id="admin-submit" class="btn-primary full-width">
+          <span class="btn-label" id="admin-submit-label">Masuk sebagai Admin</span>
+          <span class="spinner hidden" aria-hidden="true"></span>
+        </button>
+        <p class="auth-switch-text">
+          Salah pencet? <button type="button" id="back-user-auth-btn" class="link-btn">Kembali ke Login User</button>
+        </p>
+      </form>
+    </div>
+  </section>
+
+  <!-- SHARED CONVERSATION VIEW -->
+  <section id="shared-screen" class="shared-screen hidden" aria-label="Percakapan Dibagikan">
+    <header class="shared-header">
+      <div class="shared-brand">
+        <img src="assets/images/ocong-logo.png" data-ocong-logo="main" alt="Chat Ocong" width="28" height="28" />
+        <div>
+          <span class="shared-badge">Tautan Dibagikan · Read-only</span>
+          <h1 id="shared-title" class="shared-title">Memuat percakapan...</h1>
+        </div>
+      </div>
+      <a href="/" class="btn-primary">Buka Chat Ocong</a>
+    </header>
+    <main id="shared-messages" class="shared-messages"></main>
+  </section>
+
+  <!-- MAIN APPLICATION SHELL -->
+  <div id="app-shell" class="app-shell hidden">
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
+
+    <!-- SIDEBAR -->
+    <aside id="sidebar" class="sidebar" aria-label="Navigasi Utama">
+      <div class="sidebar-header">
+        <button type="button" id="brand-home-btn" class="sidebar-brand" title="Chat Ocong">
+          <img src="assets/images/ocong-logo.png" data-ocong-logo="main" alt="Logo Chat Ocong" class="brand-icon" width="26" height="26" />
+          <span class="brand-name">Chat Ocong</span>
+        </button>
+        <div class="sidebar-header-actions">
+          <button type="button" id="sidebar-search-btn" class="icon-btn" title="Cari Obrolan (Ctrl+K)" aria-label="Cari Obrolan">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          </button>
+          <button type="button" id="sidebar-collapse-btn" class="icon-btn" title="Tutup Sidebar" aria-label="Tutup Sidebar">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="sidebar-primary-actions">
+        <button type="button" id="new-chat-btn" class="new-chat-btn" title="Obrolan baru (Ctrl+Shift+O)">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+          <span>Obrolan baru</span>
+        </button>
+        <button type="button" id="temp-chat-sidebar-btn" class="icon-btn" title="Obrolan Sementara" aria-label="Obrolan Sementara">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M9 10h6" stroke-dasharray="2 2"/></svg>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Menu Fitur">
+        <button type="button" id="nav-workspace-btn" class="nav-item nav-item-workspace" data-feature="workspace">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          <span>Workspace Coding</span>
+        </button>
+        <button type="button" class="nav-item" data-feature="gambar">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+          <span>Gambar</span>
+        </button>
+        <button type="button" class="nav-item" data-feature="terjadwal">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span>Terjadwal</span>
+        </button>
+        <button type="button" class="nav-item" data-feature="pustaka">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 6 4 14"/><path d="M12 6v14"/><path d="M8 8v12"/><path d="M4 4v16"/></svg>
+          <span>Pustaka</span>
+        </button>
+        <button type="button" class="nav-item" data-feature="plugin">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+          <span>Plugin</span>
+        </button>
+        <button type="button" class="nav-item" data-feature="jelajahi">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+          <span>Jelajahi</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-scroll" id="sidebar-scroll">
+        <!-- Disematkan -->
+        <div id="pinned-section" class="history-section hidden">
+          <div class="section-label">Disematkan</div>
+          <ul id="pinned-list" class="conv-list"></ul>
+        </div>
+
+        <!-- Proyek -->
+        <div id="projects-section" class="history-section">
+          <div class="section-header-row">
+            <span class="section-label">Proyek</span>
+            <button type="button" id="toggle-archived-btn" class="mini-text-btn" title="Lihat arsip obrolan">Arsip</button>
+          </div>
+          <ul id="projects-list" class="conv-list"></ul>
+        </div>
+
+        <!-- Riwayat Percakapan -->
+        <div class="history-section">
+          <div class="section-label">Riwayat percakapan</div>
+          <div id="history-skeleton" class="history-skeleton hidden">
+            <div class="skeleton-line"></div>
+            <div class="skeleton-line short"></div>
+            <div class="skeleton-line"></div>
+          </div>
+          <div id="history-groups"></div>
+          <button type="button" id="load-more-convs-btn" class="load-more-btn hidden">Muat lebih banyak</button>
+        </div>
+      </div>
+
+      <!-- Sidebar Footer -->
+      <div class="sidebar-footer">
+        <div class="user-profile-row">
+          <button type="button" id="open-settings-user-btn" class="user-info-btn" title="Pengaturan Akun &amp; Aplikasi">
+            <span id="user-avatar" class="user-avatar">OC</span>
+            <span class="user-meta">
+              <span id="user-display-name" class="user-name">Coder</span>
+              <span id="user-plan-status" class="user-plan">Gratis</span>
+            </span>
+          </button>
+          <button type="button" id="logout-btn" class="icon-btn" title="Logout" aria-label="Logout">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+          </button>
+        </div>
+        <button type="button" id="claim-offer-btn" class="offer-btn">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          <span id="claim-offer-label">Upgrade Premium</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- MAIN CHAT WORKSPACE -->
+    <main class="main-chat">
+      <header class="chat-topbar">
+        <div class="topbar-left">
+          <button type="button" id="sidebar-expand-btn" class="icon-btn" title="Buka Sidebar" aria-label="Buka Sidebar">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" x2="21" y1="6" y2="6"/><line x1="3" x2="21" y1="12" y2="12"/><line x1="3" x2="21" y1="18" y2="18"/></svg>
+          </button>
+          <div class="topbar-title-wrap">
+            <span id="topbar-conv-title" class="topbar-title">Ocong AI</span>
+            <span id="temp-chat-indicator" class="temp-indicator hidden">Obrolan Sementara</span>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <button type="button" id="topbar-workspace-btn" class="topbar-action-btn" title="Buka AI Coding Workspace">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            <span>Workspace</span>
+          </button>
+          <button type="button" id="topbar-cmd-palette-btn" class="icon-btn" title="Command Palette (Ctrl+Shift+P)" aria-label="Command Palette">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="3"/><path d="m9 8 4 4-4 4"/><line x1="13" x2="17" y1="16" y2="16"/></svg>
+          </button>
+          <button type="button" id="topbar-back-admin-btn" class="topbar-action-btn hidden" title="Kembali ke Panel Admin Database">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span>Admin Panel</span>
+          </button>
+          <button type="button" id="open-diff-btn" class="topbar-action-btn hidden" title="Buka Code Fix &amp; Diff Viewer">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18"/><path d="M5 12h14"/></svg>
+            <span>Diff Engine</span>
+          </button>
+          <button type="button" id="topbar-memory-btn" class="icon-btn" title="Memory Ocong AI" aria-label="Memory">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/></svg>
+          </button>
+          <button type="button" id="topbar-share-btn" class="icon-btn hidden" title="Bagikan Percakapan" aria-label="Bagikan Percakapan">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" x2="12" y1="2" y2="15"/></svg>
+          </button>
+          <button type="button" id="topbar-export-btn" class="icon-btn hidden" title="Export Chat (.md)" aria-label="Export Chat">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+          </button>
+          <button type="button" id="topbar-settings-btn" class="icon-btn" title="Pengaturan" aria-label="Pengaturan">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Drag and Drop Overlay -->
+      <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
+        <div class="drop-box">
+          <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+          <p>Lepas file kode, ZIP, foto, atau video di sini</p>
+          <span>Kode, ZIP (maks 5 MB) · Foto &amp; Video (maks 15 MB)</span>
+        </div>
+      </div>
+
+      <!-- Chat Scroll Container -->
+      <div id="chat-scroll" class="chat-scroll">
+        <!-- Empty State -->
+        <div id="empty-state" class="empty-state">
+          <img src="assets/images/ocong-logo.png" data-ocong-logo="avatar" alt="Ocong AI" class="empty-logo" width="56" height="56" />
+          <h2 class="empty-title">Apa agenda coding hari ini?</h2>
+          <p id="empty-subtitle" class="empty-subtitle">Ocong AI siap benerin kode lu, tapi jangan minta dibuatin dari nol (Gratis).</p>
+          <div class="starter-actions">
+            <button type="button" class="starter-btn" data-tool="debug">Debug Error</button>
+            <button type="button" class="starter-btn" data-tool="review">Review Kode</button>
+            <button type="button" class="starter-btn" data-tool="optimize">Optimasi Kode</button>
+            <button type="button" class="starter-btn" data-tool="explain">Jelasin Stack Trace</button>
+            <button type="button" class="starter-btn" data-upload="true">Upload File / Media</button>
+            <button type="button" class="starter-btn" data-camera="true">Kamera (Foto / Video)</button>
+          </div>
+        </div>
+
+        <!-- Skeleton Loading -->
+        <div id="chat-skeleton" class="chat-skeleton hidden">
+          <div class="skel-msg right"></div>
+          <div class="skel-msg left"></div>
+          <div class="skel-msg left short"></div>
+        </div>
+
+        <!-- Messages -->
+        <div id="messages-list" class="messages-list"></div>
+
+        <!-- Error Banner with Retry -->
+        <div id="chat-error" class="chat-error hidden" role="alert">
+          <span id="chat-error-text">Gagal memproses permintaan.</span>
+          <button type="button" id="retry-request-btn" class="btn-secondary small">Coba Lagi</button>
+        </div>
+      </div>
+
+      <!-- Scroll to Bottom Button -->
+      <button type="button" id="scroll-bottom-btn" class="scroll-bottom-btn hidden" title="Gulir ke bawah" aria-label="Gulir ke bawah">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+
+      <!-- Chat Composer -->
+      <div class="composer-wrapper">
+        <div class="composer-container">
+          <!-- Upload Progress -->
+          <div id="upload-progress" class="upload-progress hidden">
+            <div class="upload-progress-bar" id="upload-progress-bar"></div>
+          </div>
+
+          <!-- Attachment Previews -->
+          <div id="attachment-previews" class="attachment-previews hidden"></div>
+
+          <!-- Active Project Context Pill -->
+          <div id="active-project-chat-pill" class="active-project-chat-pill hidden">
+            <span class="active-project-dot"></span>
+            <span id="active-project-chat-name" class="active-project-chat-name">Proyek Aktif</span>
+            <button type="button" id="active-project-open-ws-btn" class="mini-text-btn" title="Buka di Workspace">Workspace</button>
+            <button type="button" id="active-project-unlink-btn" class="clear-tool-btn" aria-label="Lepas konteks proyek">&times;</button>
+          </div>
+
+          <!-- Active Tool Indicator -->
+          <div id="active-tool-bar" class="active-tool-bar hidden">
+            <span id="active-tool-label" class="active-tool-label"></span>
+            <button type="button" id="clear-tool-btn" class="clear-tool-btn" aria-label="Hapus mode tool">&times;</button>
+          </div>
+
+          <!-- Adaptive Composer Overflow Menu (<400px & compact screens) -->
+          <div id="composer-overflow-menu" class="composer-overflow-menu hidden" role="menu" aria-label="Opsi Tambahan Composer">
+            <button type="button" id="overflow-thinking-btn" class="tool-menu-item" role="menuitem">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/></svg>
+              <span>Mode Berpikir</span>
+              <span id="overflow-thinking-state" class="overflow-state-tag">OFF</span>
+            </button>
+            <button type="button" id="overflow-mic-btn" class="tool-menu-item" role="menuitem">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+              <span>Input Suara</span>
+            </button>
+            <div class="tool-divider"></div>
+            <button type="button" id="overflow-attach-btn" class="tool-menu-item" role="menuitem">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              <span>Upload Kode / ZIP</span>
+            </button>
+            <button type="button" id="overflow-camera-btn" class="tool-menu-item" role="menuitem">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+              <span>Kamera (Foto / Video)</span>
+            </button>
+            <button type="button" id="overflow-workspace-btn" class="tool-menu-item" role="menuitem">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+              <span>Buka Workspace Coding</span>
+            </button>
+          </div>
+
+          <!-- Chat Tools Popover -->
+          <div id="tools-popover" class="tools-popover hidden" role="menu" aria-label="Alat Coding Ocong AI">
+            <button type="button" class="tool-menu-item" data-tool="analyze" role="menuitem">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/></svg>
+              <span>Analyze Code</span>
+            </button>
+            <button type="button" class="tool-menu-item" data-tool="debug" role="menuitem">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="m8 2 1.88 1.88"/><path d="M14.12 3.88 16 2"/><path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"/><path d="M12 20v-9"/></svg>
+              <span>Debug Error</span>
+            </button>
+            <button type="button" class="tool-menu-item" data-tool="review" role="menuitem">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+              <span>Review Code</span>
+            </button>
+            <button type="button" class="tool-menu-item" data-tool="optimize" role="menuitem">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              <span>Optimize Code</span>
+            </button>
+            <button type="button" class="tool-menu-item" data-tool="explain" role="menuitem">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" x2="12.01" y1="17" y2="17"/></svg>
+              <span>Explain Error</span>
+            </button>
+            <div class="tool-divider"></div>
+            <button type="button" class="tool-menu-item" id="tool-attach-btn" role="menuitem">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              <span>Attach Files / ZIP</span>
+            </button>
+            <button type="button" class="tool-menu-item" id="tool-media-btn" role="menuitem">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+              <span>Upload Foto / Video</span>
+            </button>
+            <button type="button" class="tool-menu-item" id="tool-camera-btn" role="menuitem">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+              <span>Kamera (Foto / Video)</span>
+            </button>
+          </div>
+
+          <!-- Hidden File Inputs -->
+          <input type="file" id="file-input" class="hidden" multiple accept=".txt,.md,.markdown,.csv,.pdf,.docx,.xlsx,.pptx,.json,.xml,.html,.css,.js,.ts,.jsx,.tsx,.php,.py,.c,.h,.cpp,.java,.go,.rs,.sql,.log,.yaml,.yml,.toml,.zip,.jpg,.jpeg,.png,.webp,.gif,.mp4,.webm,.mov,.m4v" />
+          <input type="file" id="media-input" class="hidden" multiple accept="image/*,video/*" />
+          <input type="file" id="native-camera-input" class="hidden" accept="image/*,video/*" capture="environment" />
+
+          <!-- Rounded Pill Composer -->
+          <div class="composer-pill" id="composer-pill">
+            <button type="button" id="plus-tools-btn" class="composer-icon-btn" title="Alat Coding &amp; Upload File" aria-label="Alat Coding &amp; Upload File">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
+            </button>
+
+            <textarea id="chat-input" rows="1" placeholder="Tanya Ocong AI..." aria-label="Tanya Ocong AI"></textarea>
+
+            <div class="composer-right-controls">
+              <button type="button" id="thinking-mode-btn" class="thinking-btn composer-hide-compact" title="Mode Berpikir Mendalam" aria-pressed="false">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/></svg>
+                <span>Berpikir</span>
+              </button>
+
+              <button type="button" id="mic-btn" class="composer-icon-btn composer-hide-compact" title="Input Suara" aria-label="Input Suara">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+              </button>
+
+              <button type="button" id="composer-more-btn" class="composer-icon-btn composer-more-btn" title="Opsi Lainnya" aria-label="Opsi Lainnya" aria-expanded="false">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+              </button>
+
+              <button type="button" id="send-btn" class="send-btn" title="Kirim (Enter)" aria-label="Kirim pesan">
+                <svg id="send-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="19" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                <svg id="stop-icon" class="hidden" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+              </button>
+            </div>
+          </div>
+          <p id="composer-footnote" class="composer-footnote">Mode Gratis (Groq AI): Perbaikan kode + Web Search otomatis. Upgrade Premium untuk bikin kode dari nol &amp; Project Workspace.</p>
+        </div>
+      </div>
+    </main>
+
+    <!-- DEDICATED AI CODING PROJECT WORKSPACE -->
+    <section id="workspace-shell" class="workspace-shell hidden" aria-label="AI Coding Workspace">
+      <header class="workspace-topbar">
+        <div class="ws-topbar-left">
+          <button type="button" id="ws-sidebar-expand-btn" class="icon-btn" title="Tampilkan / Sembunyikan Sidebar Utama" aria-label="Tampilkan / Sembunyikan Sidebar Utama">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" x2="21" y1="6" y2="6"/><line x1="3" x2="21" y1="12" y2="12"/><line x1="3" x2="21" y1="18" y2="18"/></svg>
+          </button>
+          <button type="button" id="ws-back-chat-btn" class="topbar-action-btn" title="Kembali ke Chat Utama">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+            <span>Chat</span>
+          </button>
+          <select id="ws-project-select" class="ws-project-select" aria-label="Pilih Proyek"></select>
+          <button type="button" id="ws-new-project-btn" class="btn-primary small">+ Proyek</button>
+          <div class="ws-menu-wrap">
+            <button type="button" id="ws-project-menu-btn" class="topbar-action-btn" title="Opsi Proyek (Rename, ZIP, Hapus)" aria-haspopup="menu" aria-expanded="false">
+              <span>Proyek</span>
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <div id="ws-project-menu" class="ws-popover-menu hidden" role="menu" aria-label="Menu Proyek">
+              <button type="button" id="ws-rename-project-btn" class="ws-menu-item" role="menuitem">Rename Proyek</button>
+              <button type="button" id="ws-open-local-folder-btn" class="ws-menu-item" role="menuitem">Buka Folder Lokal</button>
+              <button type="button" id="ws-import-zip-btn" class="ws-menu-item" role="menuitem">Import ZIP</button>
+              <button type="button" id="ws-export-zip-btn" class="ws-menu-item" role="menuitem">Export ZIP</button>
+              <div class="ws-menu-divider"></div>
+              <button type="button" id="ws-delete-project-btn" class="ws-menu-item danger" role="menuitem">Hapus Proyek</button>
+            </div>
+          </div>
+          <input type="file" id="ws-zip-input" class="hidden" accept=".zip" />
+        </div>
+        <div class="ws-topbar-actions">
+          <div id="ws-layout-modes" class="ws-layout-modes" role="group" aria-label="Mode Tata Letak Editor">
+            <button type="button" class="ws-layout-btn" data-ws-layout="editor" title="Editor Only (Explorer + Editor Lebar)">Editor Only</button>
+            <button type="button" class="ws-layout-btn active" data-ws-layout="split" title="Split View (Explorer + Editor + Preview)">Split View</button>
+            <button type="button" class="ws-layout-btn" data-ws-layout="preview" title="Preview Only (Layar Penuh Preview)">Preview Only</button>
+            <button type="button" class="ws-layout-btn" data-ws-layout="focus" title="Focus Mode (Full-Screen Code Editor)">Focus Mode</button>
+          </div>
+          <button type="button" id="ws-toggle-preview-btn" class="topbar-action-btn" title="Tampilkan / Fokus Live Preview">Preview</button>
+          <button type="button" id="ws-cmd-palette-btn" class="icon-btn" title="Command Palette (Ctrl+Shift+P)" aria-label="Command Palette">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="3"/><path d="m9 8 4 4-4 4"/><line x1="13" x2="17" y1="16" y2="16"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <button type="button" id="ws-focus-mode-exit-btn" class="ws-focus-exit-btn hidden" title="Keluar dari Focus Mode (Esc)">Keluar Focus Mode</button>
+
+      <!-- Workspace Access Notice (shown only when unauthenticated) -->
+      <div id="ws-free-gate" class="ws-free-gate hidden">
+        <div class="ws-free-gate-text">
+          <strong>Masuk untuk Menggunakan Workspace Coding &amp; Agentic Coding</strong>
+          <span>Silakan login terlebih dahulu untuk membuat proyek, mengedit multi-file, menjalankan Live Preview, dan menggunakan Agentic Coding.</span>
+        </div>
+        <button type="button" id="ws-upgrade-btn" class="btn-primary small hidden">Upgrade ke Pro</button>
+      </div>
+
+      <!-- Mobile Pane Switcher -->
+      <div class="ws-mobile-tabs" role="tablist">
+        <button type="button" class="ws-mobile-tab" data-ws-pane="explorer">Explorer</button>
+        <button type="button" class="ws-mobile-tab active" data-ws-pane="editor">Editor</button>
+        <button type="button" class="ws-mobile-tab" data-ws-pane="workbench">Preview &amp; Agent</button>
+      </div>
+
+      <div id="ws-body" class="workspace-body" data-active-pane="editor" data-layout="split">
+        <!-- LEFT ACTIVITY BAR + EXPLORER PANE -->
+        <aside id="ws-pane-explorer" class="ws-pane ws-explorer-pane" aria-label="Project Explorer">
+          <div id="ws-activity-bar" class="ws-activity-bar" role="tablist" aria-label="Activity Bar Workspace">
+            <div class="ws-activity-top">
+              <button type="button" class="ws-subtab ws-act-btn active" data-ws-ex="files" title="Explorer File Proyek" aria-label="Explorer File Proyek">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                <span class="ws-act-label">Files</span>
+              </button>
+              <button type="button" class="ws-subtab ws-act-btn" data-ws-ex="intel" title="Cari &amp; Simbol Codebase" aria-label="Cari &amp; Simbol">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><line x1="21" x2="16.65" y1="21" y2="16.65"/></svg>
+                <span class="ws-act-label">Cari</span>
+              </button>
+              <button type="button" class="ws-subtab ws-act-btn" data-ws-ex="memory" title="Project Memory" aria-label="Project Memory">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a4 4 0 0 0-4 4v1a3 3 0 0 0-3 3v1a3 3 0 0 0 0 6v1a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3v-1a3 3 0 0 0 0-6v-1a3 3 0 0 0-3-3V6a4 4 0 0 0-4-4Z"/></svg>
+                <span class="ws-act-label">Memory</span>
+              </button>
+              <button type="button" class="ws-subtab ws-act-btn" data-ws-ex="history" title="Checkpoints, Versi &amp; Status File" aria-label="History">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+                <span class="ws-act-label">History</span>
+              </button>
+            </div>
+            <div class="ws-activity-bottom">
+              <button type="button" id="ws-shortcuts-open-btn" class="ws-act-btn" title="Pintasan Keyboard Workspace" aria-label="Pintasan Keyboard Workspace">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
+              </button>
+              <button type="button" id="ws-settings-open-btn" class="ws-act-btn" title="Pengaturan Editor Workspace (Ctrl+,)" aria-label="Pengaturan Editor Workspace">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="ws-explorer-content">
+            <!-- Files Panel -->
+            <div id="ws-ex-files" class="ws-ex-panel">
+              <div class="ws-explorer-actions">
+                <button type="button" id="ws-new-file-btn" class="btn-secondary small">+ File</button>
+                <button type="button" id="ws-new-folder-btn" class="btn-secondary small">+ Folder</button>
+                <button type="button" id="ws-paste-file-btn" class="btn-secondary small hidden" title="Tempel File Tersalin">Tempel</button>
+                <button type="button" id="ws-refresh-files-btn" class="icon-btn" title="Muat Ulang File">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                </button>
+              </div>
+              <div class="ws-file-filter-row">
+                <input type="text" id="ws-file-search-input" class="search-input ws-file-search-input" placeholder="Filter file proyek..." aria-label="Filter file proyek" />
+              </div>
+              <div id="ws-zip-progress" class="ws-zip-progress hidden" aria-live="polite">
+                <div class="ws-zip-progress-head">
+                  <span id="ws-zip-progress-name" class="ws-zip-progress-name">Mengimpor ZIP...</span>
+                  <span id="ws-zip-progress-pct" class="ws-zip-progress-pct">0%</span>
+                </div>
+                <div class="ws-zip-progress-track">
+                  <div id="ws-zip-progress-fill" class="ws-zip-progress-fill"></div>
+                </div>
+                <div class="ws-zip-progress-foot">
+                  <span id="ws-zip-progress-status" class="ws-zip-progress-status">Menyiapkan...</span>
+                  <div class="ws-zip-progress-actions">
+                    <button type="button" id="ws-zip-pause-btn" class="ws-mini-btn">Jeda</button>
+                    <button type="button" id="ws-zip-cancel-btn" class="ws-mini-btn danger">Batal</button>
+                  </div>
+                </div>
+              </div>
+              <div id="ws-file-tree" class="ws-file-tree"></div>
+              <div id="ws-explorer-outline" class="ws-explorer-outline">
+                <button type="button" id="ws-outline-toggle" class="ws-outline-head" aria-expanded="false">
+                  <span class="ws-outline-chevron">▸</span>
+                  <span>Outline Simbol</span>
+                  <span id="ws-outline-count" class="ws-outline-count">0</span>
+                </button>
+                <div id="ws-outline-list" class="ws-outline-list hidden"></div>
+              </div>
+            </div>
+
+            <!-- Codebase Intelligence Panel -->
+            <div id="ws-ex-intel" class="ws-ex-panel hidden">
+              <div class="ws-intel-search-row">
+                <input type="text" id="ws-intel-search" class="search-input" placeholder="Cari simbol, fungsi, class, atau teks file..." />
+                <button type="button" id="ws-intel-reindex-btn" class="btn-secondary small">Index</button>
+              </div>
+              <div id="ws-intel-summary" class="ws-intel-summary"></div>
+              <div id="ws-intel-results" class="ws-intel-results"></div>
+            </div>
+
+            <!-- Project Memory Panel -->
+            <div id="ws-ex-memory" class="ws-ex-panel hidden">
+              <form id="ws-memory-form" class="ws-memory-form">
+                <label class="ws-field">
+                  <span>Bahasa Pemrograman</span>
+                  <input type="text" id="ws-mem-lang" placeholder="mis. JavaScript / TypeScript / Python" />
+                </label>
+                <label class="ws-field">
+                  <span>Framework / Stack</span>
+                  <input type="text" id="ws-mem-framework" placeholder="mis. Vanilla HTML/CSS/JS, Express, React" />
+                </label>
+                <label class="ws-field">
+                  <span>Tujuan Proyek</span>
+                  <textarea id="ws-mem-goal" rows="2" placeholder="Ringkas tujuan utama proyek ini..."></textarea>
+                </label>
+                <label class="ws-field">
+                  <span>Ringkasan Struktur</span>
+                  <textarea id="ws-mem-structure" rows="2" placeholder="Alur folder, entrypoint, modul penting..."></textarea>
+                </label>
+                <label class="ws-field">
+                  <span>Dependencies (JSON / daftar)</span>
+                  <textarea id="ws-mem-deps" rows="2" placeholder='{"express":"^4.21.0"}'></textarea>
+                </label>
+                <label class="ws-field">
+                  <span>Konvensi Coding</span>
+                  <textarea id="ws-mem-conventions" rows="2" placeholder="Naming convention, formatting, aturan security..."></textarea>
+                </label>
+                <label class="ws-field">
+                  <span>Keputusan Arsitektur</span>
+                  <textarea id="ws-mem-arch" rows="2" placeholder="Kenapa pola tertentu dipilih..."></textarea>
+                </label>
+                <label class="ws-field">
+                  <span>Preferensi Khusus</span>
+                  <textarea id="ws-mem-prefs" rows="2" placeholder="Preferensi UI, bahasa penjelasan, dll..."></textarea>
+                </label>
+                <button type="submit" id="ws-memory-save-btn" class="btn-primary small">Simpan Project Memory</button>
+              </form>
+            </div>
+
+            <!-- History & Checkpoints Panel -->
+            <div id="ws-ex-history" class="ws-ex-panel hidden">
+              <div class="ws-history-block">
+                <div class="ws-history-head">
+                  <strong>Checkpoints Proyek</strong>
+                  <button type="button" id="ws-checkpoint-create-btn" class="btn-secondary small">+ Checkpoint</button>
+                </div>
+                <div id="ws-checkpoints-list" class="ws-history-list"></div>
+              </div>
+              <div class="ws-history-block">
+                <div class="ws-history-head">
+                  <strong>Versi File Aktif</strong>
+                  <span id="ws-file-versions-path" class="ws-muted-path">Pilih file</span>
+                </div>
+                <div id="ws-file-versions-list" class="ws-history-list"></div>
+              </div>
+              <div id="ws-sc-hook-card" class="ws-sc-hook-card">
+                <div class="ws-history-head">
+                  <strong>Status Snapshot Lokal</strong>
+                  <span id="ws-sc-dirty-badge" class="ws-sc-badge">0 berubah</span>
+                </div>
+                <div id="ws-sc-changes-list" class="ws-sc-changes-list"></div>
+                <p class="ws-sc-note">Sinkronisasi Git eksternal belum dihubungkan di Worker; gunakan Checkpoints atau modular Source Control hook.</p>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <div id="ws-resizer-left" class="ws-resizer ws-resizer-col" role="separator" aria-orientation="vertical" aria-label="Geser lebar File Explorer" tabindex="0"></div>
+
+        <!-- CENTER MULTI-FILE CODE EDITOR PANE -->
+        <div id="ws-pane-editor" class="ws-pane ws-editor-pane">
+          <div class="ws-tabs-row">
+            <div id="ws-editor-tabs" class="ws-editor-tabs" role="tablist"></div>
+            <button type="button" id="ws-reopen-tab-btn" class="ws-reopen-tab-btn hidden" title="Buka Kembali Tab Ditutup (Ctrl+Shift+T)" aria-label="Buka Kembali Tab Ditutup">↺</button>
+          </div>
+          <div class="ws-editor-toolbar">
+            <div class="ws-breadcrumb-wrap">
+              <div class="ws-nav-history" role="group" aria-label="Riwayat Navigasi Editor">
+                <button type="button" id="ws-nav-back-btn" class="ws-nav-btn" title="Kembali (Alt+Left)" aria-label="Navigasi Mundur" disabled>←</button>
+                <button type="button" id="ws-nav-forward-btn" class="ws-nav-btn" title="Maju (Alt+Right)" aria-label="Navigasi Maju" disabled>→</button>
+              </div>
+              <nav id="ws-file-breadcrumb" class="ws-file-breadcrumb" aria-label="Breadcrumb File">Belum ada file terbuka</nav>
+              <span id="ws-unsaved-badge" class="ws-unsaved-badge hidden">Belum Disimpan</span>
+              <span id="ws-file-lang-badge" class="ws-lang-badge">text</span>
+            </div>
+            <div class="ws-editor-actions">
+              <button type="button" id="ws-format-btn" class="btn-secondary small" title="Format Dokumen (Shift+Alt+F)">Format</button>
+              <button type="button" id="ws-save-file-btn" class="btn-primary small" title="Simpan File (Ctrl+S)">Simpan</button>
+              <div class="ws-menu-wrap">
+                <button type="button" id="ws-more-editor-btn" class="icon-btn ws-more-editor-btn" title="Aksi Editor Lainnya" aria-haspopup="menu" aria-expanded="false" aria-label="Aksi Editor Lainnya">⋯</button>
+                <div id="ws-editor-more-menu" class="ws-popover-menu right hidden" role="menu" aria-label="Aksi Editor Lainnya">
+                  <label class="ws-menu-toggle" title="Otomatis simpan perubahan setiap 1.5 detik">
+                    <input type="checkbox" id="ws-autosave-toggle" checked />
+                    <span>Auto-save (1.5d)</span>
+                  </label>
+                  <div class="ws-menu-divider"></div>
+                  <button type="button" id="ws-find-replace-btn" class="ws-menu-item" role="menuitem">Cari / Ganti (Ctrl+F)</button>
+                  <button type="button" id="ws-gotoline-btn" class="ws-menu-item" role="menuitem">Ke Baris... (Ctrl+G)</button>
+                  <button type="button" id="ws-rename-symbol-btn" class="ws-menu-item" role="menuitem">Rename Simbol (F2)</button>
+                  <button type="button" id="ws-color-picker-btn" class="ws-menu-item" role="menuitem">Buka Color Picker</button>
+                  <button type="button" id="ws-fold-all-btn" class="ws-menu-item" role="menuitem">Lipat Semua Blok (Fold All)</button>
+                  <button type="button" id="ws-unfold-all-btn" class="ws-menu-item" role="menuitem">Buka Semua Blok (Unfold All)</button>
+                  <div class="ws-menu-divider"></div>
+                  <button type="button" id="ws-entry-file-btn" class="ws-menu-item" role="menuitem">Jadikan Entry Preview</button>
+                  <button type="button" id="ws-copy-file-btn" class="ws-menu-item" role="menuitem">Salin Isi File</button>
+                  <button type="button" id="ws-download-file-btn" class="ws-menu-item" role="menuitem">Unduh File</button>
+                  <div class="ws-menu-divider"></div>
+                  <button type="button" id="ws-editor-settings-menu-btn" class="ws-menu-item" role="menuitem">Pengaturan Editor (Ctrl+,)</button>
+                  <button type="button" id="ws-shortcuts-menu-btn" class="ws-menu-item" role="menuitem">Daftar Pintasan Keyboard</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="ws-editor-stage">
+            <div id="ws-editor-empty" class="ws-editor-empty">
+              <p>Pilih file di Explorer atau buat file baru untuk mulai ngoding.</p>
+              <div class="ws-editor-empty-actions">
+                <button type="button" id="ws-empty-new-file-btn" class="btn-primary small">+ Buat File Baru</button>
+                <button type="button" id="ws-empty-import-zip-btn" class="btn-secondary small">Import ZIP Proyek</button>
+              </div>
+            </div>
+            <div id="cm-editor-host" class="cm-editor-host hidden"></div>
+            <textarea id="ws-fallback-editor" class="ws-fallback-editor hidden" spellcheck="false" placeholder="Tulis atau tempel kode di sini..." aria-label="Editor Kode"></textarea>
+          </div>
+
+          <!-- COLLAPSIBLE EDITOR BOTTOM DRAWER (PROBLEMS, SYMBOLS, OUTPUT) -->
+          <div id="ws-editor-bottom-drawer" class="ws-editor-bottom-drawer collapsed">
+            <div class="ws-drawer-head">
+              <div class="ws-drawer-tabs" role="tablist">
+                <button type="button" id="ws-drawer-tab-problems" class="ws-drawer-tab active" data-ws-drawer="problems">
+                  <span>Problems</span>
+                  <span id="ws-problems-count-badge" class="ws-drawer-badge">0</span>
+                </button>
+                <button type="button" id="ws-drawer-tab-symbols" class="ws-drawer-tab" data-ws-drawer="symbols">Symbols</button>
+                <button type="button" id="ws-drawer-tab-output" class="ws-drawer-tab" data-ws-drawer="output">Output</button>
+              </div>
+              <div class="ws-drawer-actions">
+                <button type="button" id="ws-drawer-clear-btn" class="mini-text-btn hidden">Bersihkan</button>
+                <button type="button" id="ws-drawer-toggle-btn" class="mini-text-btn" title="Buka / Tutup Panel Bawah" aria-expanded="false">Buka</button>
+              </div>
+            </div>
+            <div id="ws-drawer-body" class="ws-drawer-body hidden">
+              <div id="ws-problems-list" class="ws-drawer-panel"></div>
+              <div id="ws-symbols-list" class="ws-drawer-panel hidden"></div>
+              <div id="ws-output-list" class="ws-drawer-panel hidden"></div>
+            </div>
+          </div>
+
+          <!-- COMPACT EDITOR STATUSBAR -->
+          <footer id="ws-editor-statusbar" class="ws-editor-statusbar" aria-label="Status Editor">
+            <div class="ws-statusbar-left">
+              <button type="button" id="ws-status-problems" class="ws-status-item" title="Klik untuk melihat Problems &amp; Diagnostics">
+                <span id="ws-status-err-count">0 Errors</span> · <span id="ws-status-warn-count">0 Warnings</span>
+              </button>
+            </div>
+            <div class="ws-statusbar-right">
+              <button type="button" id="ws-status-cursor" class="ws-status-item" title="Klik untuk Go to Line (Ctrl+G)">Ln 1, Col 1</button>
+              <button type="button" id="ws-status-indent" class="ws-status-item" title="Ubah Lebar Indentasi">2 Spaces</button>
+              <span class="ws-status-item static">UTF-8</span>
+              <button type="button" id="ws-status-wrap" class="ws-status-item" title="Toggle Word Wrap">Wrap: Off</button>
+              <button type="button" id="ws-status-minimap" class="ws-status-item" title="Toggle Minimap">Minimap: On</button>
+              <span id="ws-status-lang" class="ws-status-item static">text</span>
+            </div>
+          </footer>
+        </div>
+
+        <div id="ws-resizer-right" class="ws-resizer ws-resizer-col" role="separator" aria-orientation="vertical" aria-label="Geser lebar Live Preview" tabindex="0"></div>
+
+        <!-- RIGHT WORKBENCH PANE (LIVE PREVIEW, AGENTIC CODING, PROJECT CHAT) -->
+        <aside id="ws-pane-workbench" class="ws-pane ws-workbench-pane" aria-label="Live Preview &amp; Agentic Coding">
+          <div class="ws-subtabs" role="tablist">
+            <button type="button" class="ws-subtab active" data-ws-wb="preview">Live Preview</button>
+            <button type="button" class="ws-subtab" data-ws-wb="agent">Agentic Coding</button>
+            <button type="button" class="ws-subtab" data-ws-wb="chat">Project Chat</button>
+          </div>
+
+          <!-- Live Code Preview Panel -->
+          <div id="ws-wb-preview" class="ws-wb-panel">
+            <div class="ws-preview-toolbar">
+              <select id="ws-preview-entry" class="ws-preview-entry" aria-label="File Entry Preview"></select>
+              <div class="ws-viewport-group" role="group" aria-label="Ukuran Layar Preview">
+                <button type="button" class="ws-vp-btn active" data-vp="desktop">Desktop</button>
+                <button type="button" class="ws-vp-btn" data-vp="mobile">Mobile 375px</button>
+                <button type="button" class="ws-vp-btn" data-vp="responsive">Responsive</button>
+              </div>
+              <button type="button" id="ws-preview-refresh-btn" class="btn-secondary small">Refresh</button>
+              <button type="button" id="ws-enter-preview-only-btn" class="btn-secondary small" title="Preview Only Layar Penuh">Fullscreen</button>
+            </div>
+            <div id="ws-php-query-wrap" class="ws-php-query-wrap hidden">
+              <span class="ws-php-badge">PHP Server</span>
+              <input type="text" id="ws-php-query" class="ws-php-query-input" placeholder="Query GET (mis. nama=Ocong&page=2)" aria-label="Query GET PHP" />
+              <button type="button" id="ws-php-run-btn" class="btn-primary small">Jalankan</button>
+            </div>
+            <div class="ws-preview-stage" data-viewport="desktop">
+              <div id="ws-preview-frame-wrap" class="ws-preview-frame-wrap">
+                <iframe id="live-preview-iframe" sandbox="allow-scripts allow-forms" title="Live Code Preview"></iframe>
+              </div>
+            </div>
+            <div id="ws-resizer-console" class="ws-resizer ws-resizer-row" role="separator" aria-orientation="horizontal" aria-label="Geser tinggi Terminal &amp; Console" tabindex="0"></div>
+            <div id="ws-preview-console-panel" class="ws-preview-console-panel ws-terminal-panel">
+              <div class="ws-console-head ws-terminal-head">
+                <div class="ws-console-tabs" role="tablist" aria-label="Panel Terminal dan Runtime Errors">
+                  <button type="button" id="ws-console-tab-terminal" class="ws-console-tab active" data-ws-console-tab="terminal" role="tab" aria-selected="true">Terminal</button>
+                  <button type="button" id="ws-console-tab-errors" class="ws-console-tab" data-ws-console-tab="errors" role="tab" aria-selected="false">
+                    Runtime Errors <span id="ws-runtime-err-count" class="ws-runtime-err-count hidden">0</span>
+                  </button>
+                </div>
+                <div class="ws-terminal-meta">
+                  <span id="ws-terminal-cwd" class="ws-terminal-cwd" title="Direktori kerja sandbox">~/project</span>
+                  <span id="ws-terminal-exit" class="ws-terminal-exit" title="Exit code perintah terakhir">exit 0</span>
+                </div>
+                <div class="ws-terminal-actions">
+                  <button type="button" id="ws-terminal-stop-btn" class="mini-text-btn hidden" title="Hentikan proses berjalan (Ctrl+C)">Stop</button>
+                  <button type="button" id="ws-terminal-clear-btn" class="mini-text-btn" title="Bersihkan layar terminal (Ctrl+L)">Clear</button>
+                  <button type="button" id="ws-terminal-restart-btn" class="mini-text-btn" title="Restart sesi Bash">Restart</button>
+                  <button type="button" id="ws-terminal-max-btn" class="mini-text-btn" title="Perbesar / perkecil panel terminal">Max</button>
+                  <button type="button" id="ws-preview-console-clear" class="mini-text-btn hidden" title="Bersihkan log error">Bersihkan</button>
+                </div>
+              </div>
+              <div id="ws-terminal-pane" class="ws-terminal-pane">
+                <div id="ws-terminal-output" class="ws-terminal-output" role="log" aria-live="polite" tabindex="0"></div>
+                <form id="ws-terminal-form" class="ws-terminal-prompt-line" autocomplete="off">
+                  <span id="ws-terminal-prompt-label" class="ws-terminal-prompt-label">ocong:~/project$</span>
+                  <input type="text" id="ws-terminal-input" class="ws-terminal-input" placeholder="Ketik perintah Bash / Python (mis. ls -la, python3 --version)..." spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Input perintah terminal Linux" />
+                </form>
+              </div>
+              <div id="ws-runtime-errors-pane" class="ws-runtime-errors-pane hidden">
+                <div id="ws-preview-console" class="ws-preview-console"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Agentic Coding Panel -->
+          <div id="ws-wb-agent" class="ws-wb-panel hidden">
+            <div class="ws-agent-compose">
+              <textarea id="ws-agent-input" rows="3" placeholder="Instruksikan Agentic Coding bertahap (mis. Buat halaman portfolio responsif, tambahkan validasi form, atau refactor modul)..."></textarea>
+              <div class="ws-agent-controls">
+                <button type="button" id="ws-agent-start-btn" class="btn-primary small">Jalankan Agent</button>
+                <button type="button" id="ws-agent-stop-btn" class="btn-danger small hidden">Stop</button>
+                <button type="button" id="ws-agent-retry-btn" class="btn-secondary small hidden">Coba Lagi</button>
+                <button type="button" id="ws-agent-rollback-btn" class="btn-secondary small">Rollback</button>
+                <span id="ws-agent-usage" class="ws-agent-usage">0 token · 0/6 iter</span>
+              </div>
+            </div>
+            <div id="ws-agent-steps" class="ws-agent-steps"></div>
+            <div id="ws-agent-plan" class="ws-agent-plan hidden"></div>
+            <div id="ws-agent-review" class="ws-agent-review hidden"></div>
+            <div class="ws-agent-log-wrap">
+              <div class="ws-console-head">
+                <span>Live Logs Agent</span>
+              </div>
+              <div id="ws-agent-logs" class="ws-agent-logs"></div>
+            </div>
+            <div id="ws-agent-runs-history" class="ws-agent-runs-history"></div>
+          </div>
+
+          <!-- Project Chat Panel -->
+          <div id="ws-wb-chat" class="ws-wb-panel hidden">
+            <div class="ws-project-chat-box">
+              <p class="setting-desc">Chat Utama akan otomatis membaca Project Memory &amp; indeks file proyek aktif ini.</p>
+              <textarea id="ws-chat-prompt" rows="3" placeholder="Tanyakan sesuatu atau minta perbaikan kode untuk proyek ini..."></textarea>
+              <div class="ws-project-chat-actions">
+                <button type="button" id="ws-chat-open-main-btn" class="btn-primary small">Buka Chat Proyek di Utama</button>
+              </div>
+            </div>
+            <div class="ws-history-block">
+              <div class="ws-history-head">
+                <strong>Riwayat Chat Proyek Ini</strong>
+              </div>
+              <div id="ws-project-convs-list" class="ws-history-list"></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </div>
+
+  <!-- CONTEXT MENU FOR CONVERSATION ITEMS -->
+  <div id="conv-context-menu" class="context-menu hidden" role="menu">
+    <button type="button" class="context-item" data-action="rename">Ubah Nama</button>
+    <button type="button" class="context-item" data-action="pin">Sematkan / Lepas</button>
+    <button type="button" class="context-item" data-action="project">Atur Proyek</button>
+    <button type="button" class="context-item" data-action="archive">Arsipkan / Pulihkan</button>
+    <button type="button" class="context-item" data-action="share">Bagikan Tautan</button>
+    <button type="button" class="context-item" data-action="export">Export Markdown</button>
+    <div class="context-divider"></div>
+    <button type="button" class="context-item danger" data-action="delete">Hapus</button>
+  </div>
+
+  <!-- SEARCH MODAL (Ctrl+K) -->
+  <div id="search-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="search-modal-title">
+    <div class="modal-dialog medium">
+      <div class="modal-header">
+        <h3 id="search-modal-title">Cari Riwayat Obrolan</h3>
+        <button type="button" class="icon-btn modal-close" data-close="search-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body">
+        <input type="text" id="search-modal-input" class="search-input" placeholder="Ketik judul obrolan atau topik debugging..." />
+        <ul id="search-results-list" class="search-results-list"></ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- CODE FIX ENGINE MODAL (Single-Pair & Multi-File Diff + Checkpoint Rollback) -->
+  <div id="diff-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="diff-modal-title">
+    <div class="modal-dialog xlarge">
+      <div class="modal-header">
+        <div>
+          <h3 id="diff-modal-title">Code Fix Engine</h3>
+          <p id="diff-modal-subtitle" class="modal-subtitle">Perbandingan kode asli vs hasil perbaikan Ocong AI</p>
+        </div>
+        <div class="modal-header-actions">
+          <button type="button" id="diff-copy-fixed-btn" class="btn-secondary small">Salin Kode Perbaikan</button>
+          <button type="button" id="diff-download-fixed-btn" class="btn-primary small">Unduh File Perbaikan</button>
+          <button type="button" class="icon-btn modal-close" data-close="diff-modal" aria-label="Tutup">&times;</button>
+        </div>
+      </div>
+      <div id="diff-multifile-bar" class="diff-multifile-bar hidden">
+        <span id="diff-multifile-summary" class="diff-multifile-summary"></span>
+        <div class="diff-multifile-actions">
+          <button type="button" id="diff-reject-btn" class="btn-danger small">Reject Changes</button>
+          <button type="button" id="diff-rollback-btn" class="btn-secondary small hidden">Rollback</button>
+          <button type="button" id="diff-apply-selected-btn" class="btn-secondary small">Apply Selected</button>
+          <button type="button" id="diff-apply-all-btn" class="btn-primary small">Apply All</button>
+        </div>
+      </div>
+      <div class="diff-tabs" role="tablist">
+        <button type="button" class="diff-tab active" data-diff-tab="side-by-side">Before / After</button>
+        <button type="button" class="diff-tab" data-diff-tab="unified">Unified Diff</button>
+        <button type="button" class="diff-tab" data-diff-tab="changelog">Changelog</button>
+      </div>
+      <div class="modal-body diff-body">
+        <aside id="diff-file-sidebar" class="diff-file-sidebar hidden" aria-label="Daftar File Perubahan"></aside>
+        <div class="diff-main-col">
+          <div id="diff-view-side" class="diff-side-by-side">
+            <div class="diff-pane">
+              <div class="diff-pane-header">Kode Asli (Before)</div>
+              <pre class="diff-code-box" id="diff-before-code"></pre>
+            </div>
+            <div class="diff-pane">
+              <div class="diff-pane-header">Kode Perbaikan (After)</div>
+              <pre class="diff-code-box" id="diff-after-code"></pre>
+            </div>
+          </div>
+          <div id="diff-view-unified" class="diff-unified hidden"></div>
+          <div id="diff-view-changelog" class="diff-changelog hidden"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SETTINGS MODAL -->
+  <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="modal-dialog large">
+      <div class="modal-header">
+        <h3 id="settings-modal-title">Pengaturan</h3>
+        <button type="button" class="icon-btn modal-close" data-close="settings-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="settings-layout">
+        <div class="settings-nav" role="tablist">
+          <button type="button" class="settings-nav-btn active" data-settings-tab="account">Akun</button>
+          <button type="button" class="settings-nav-btn" data-settings-tab="appearance">Tampilan</button>
+          <button type="button" class="settings-nav-btn" data-settings-tab="chat">Chat</button>
+          <button type="button" class="settings-nav-btn" data-settings-tab="privacy">Privasi</button>
+        </div>
+        <div class="settings-content">
+          <!-- ACCOUNT TAB -->
+          <div id="settings-tab-account" class="settings-panel">
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">Email</div>
+                <div id="settings-email" class="setting-desc">-</div>
+                <div id="settings-auth-provider" class="setting-desc"></div>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">Paket Langganan</div>
+                <div id="settings-plan-desc" class="setting-desc">Paket Gratis · Hanya debugging &amp; perbaikan kode</div>
+              </div>
+              <div class="inline-form">
+                <span id="settings-plan-badge" class="plan-pill free">Gratis</span>
+                <button type="button" id="settings-upgrade-btn" class="btn-primary small">Upgrade QR</button>
+              </div>
+            </div>
+            <div class="setting-row column">
+              <label for="settings-username" class="setting-label">Username</label>
+              <div class="inline-form">
+                <input type="text" id="settings-username" placeholder="Username lu" />
+                <button type="button" id="save-username-btn" class="btn-primary small">Simpan</button>
+              </div>
+            </div>
+            <div class="setting-row column">
+              <div id="settings-pw-label" class="setting-label">Ubah Password</div>
+              <div class="stack-form">
+                <input type="password" id="pw-current" placeholder="Password saat ini" />
+                <input type="password" id="pw-new" placeholder="Password baru (min. 8 karakter, huruf &amp; angka)" />
+                <button type="button" id="change-password-btn" class="btn-secondary small">Perbarui Password</button>
+              </div>
+            </div>
+            <div class="setting-row column">
+              <div class="byok-card" id="ai-language-card">
+                <div class="byok-header">
+                  <div>
+                    <div class="setting-label">Bahasa AI</div>
+                    <div class="setting-desc">Atur bahasa respons Chat Ocong AI (Default: Otomatis mengikuti bahasa pengguna). Kode, CLI, dan istilah teknis tetap akurat.</div>
+                  </div>
+                </div>
+                <div class="byok-grid">
+                  <div class="byok-field">
+                    <label for="settings-ai-lang-mode">Mode Bahasa</label>
+                    <select id="settings-ai-lang-mode">
+                      <option value="auto">Otomatis — ikuti bahasa pengguna</option>
+                      <option value="fixed">Tetap — selalu gunakan bahasa pilihan</option>
+                    </select>
+                  </div>
+                  <div class="byok-field">
+                    <label for="settings-ai-lang-select">Pilihan Bahasa</label>
+                    <select id="settings-ai-lang-select">
+                      <option value="automatic">Otomatis (Ikuti Pengguna)</option>
+                      <option value="id">Bahasa Indonesia (id)</option>
+                      <option value="en">English (en)</option>
+                      <option value="jv">Basa Jawa (jv)</option>
+                      <option value="su">Basa Sunda (su)</option>
+                      <option value="ms">Bahasa Melayu (ms)</option>
+                      <option value="ar">العربية / Arabic (ar)</option>
+                      <option value="zh">中文 / Chinese (zh)</option>
+                      <option value="ja">日本語 / Japanese (ja)</option>
+                      <option value="ko">한국어 / Korean (ko)</option>
+                      <option value="es">Español / Spanish (es)</option>
+                      <option value="fr">Français / French (fr)</option>
+                      <option value="de">Deutsch / German (de)</option>
+                      <option value="pt">Português / Portuguese (pt)</option>
+                      <option value="ru">Русский / Russian (ru)</option>
+                      <option value="hi">हिन्दी / Hindi (hi)</option>
+                      <option value="th">ไทย / Thai (th)</option>
+                      <option value="vi">Tiếng Việt / Vietnamese (vi)</option>
+                      <option value="__custom__">Bahasa Lainnya (Kode Kustom)...</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="inline-form">
+                  <input type="text" id="settings-ai-lang-custom" class="hidden" placeholder="Kode bahasa (mis: nl, it, min, ban)" maxlength="24" />
+                  <button type="button" id="save-ai-lang-btn" class="btn-primary small">Simpan Bahasa</button>
+                </div>
+              </div>
+            </div>
+            <div class="setting-row column">
+              <div class="byok-card" id="byok-settings-card">
+                <div class="byok-header">
+                  <div>
+                    <div class="setting-label">Custom AI / API Key</div>
+                    <div class="setting-desc">Opsional — gunakan API key, model, dan Base URL pribadi untuk Chat &amp; Coding Agent Anda.</div>
+                  </div>
+                  <div class="byok-header-controls">
+                    <span id="byok-status-badge" class="byok-status-badge status-not_configured">Belum dikonfigurasi</span>
+                    <label class="switch" title="Aktifkan atau nonaktifkan Custom AI">
+                      <input type="checkbox" id="byok-enabled-toggle" />
+                      <span class="slider"></span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="byok-field">
+                  <label for="byok-provider-select">Provider AI</label>
+                  <select id="byok-provider-select">
+                    <option value="openai">OpenAI</option>
+                    <option value="gemini">Google Gemini</option>
+                    <option value="anthropic">Anthropic Claude</option>
+                    <option value="openrouter">OpenRouter</option>
+                    <option value="groq">Groq</option>
+                    <option value="cerebras">Cerebras</option>
+                    <option value="deepseek">DeepSeek</option>
+                    <option value="moonshot">Moonshot AI (Kimi)</option>
+                    <option value="mistral">Mistral AI</option>
+                    <option value="together">Together AI</option>
+                    <option value="nvidia">NVIDIA NIM</option>
+                    <option value="fireworks">Fireworks AI</option>
+                    <option value="custom_openai">Custom OpenAI-Compatible Endpoint</option>
+                  </select>
+                </div>
+
+                <div id="byok-base-url-group" class="byok-field hidden">
+                  <label for="byok-base-url-input">Base URL (Wajib HTTPS)</label>
+                  <input type="url" id="byok-base-url-input" placeholder="https://api.example.com/v1" autocomplete="off" />
+                </div>
+
+                <div class="byok-field">
+                  <label for="byok-api-key-input">API Key</label>
+                  <div class="inline-form">
+                    <input type="password" id="byok-api-key-input" placeholder="Tempel API key Anda (atau biarkan kosong jika tetap memakai key tersimpan)" autocomplete="new-password" />
+                    <button type="button" id="byok-toggle-key-vis" class="btn-secondary small">Lihat</button>
+                  </div>
+                  <div id="byok-key-saved-hint" class="setting-desc">Belum ada API key tersimpan.</div>
+                </div>
+
+                <div class="byok-field">
+                  <label for="byok-model-input">Model ID</label>
+                  <div class="inline-form">
+                    <select id="byok-model-select" class="hidden"></select>
+                    <button type="button" id="byok-fetch-models-btn" class="btn-secondary small">Ambil Daftar Model</button>
+                  </div>
+                  <input type="text" id="byok-model-input" placeholder="Pilih dari daftar atau ketik Model ID manual (mis: gpt-4o-mini, claude-sonnet-4-20250514)" autocomplete="off" />
+                </div>
+
+                <div id="byok-capabilities-row" class="byok-cap-row hidden"></div>
+                <div id="byok-status-message" class="setting-desc"></div>
+
+                <div class="byok-actions">
+                  <button type="button" id="byok-test-btn" class="btn-secondary small">Test Connection</button>
+                  <button type="button" id="byok-save-btn" class="btn-primary small">Simpan Pengaturan</button>
+                  <button type="button" id="byok-delete-btn" class="btn-danger small hidden">Hapus Key</button>
+                </div>
+                <p class="byok-privacy-note">API key dienkripsi AES-256-GCM di server dan hanya berlaku untuk akun Anda sendiri. Tidak pernah dikembalikan dalam bentuk plaintext.</p>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">Keluar Sesi</div>
+                <div class="setting-desc">Logout dari perangkat ini</div>
+              </div>
+              <button type="button" id="settings-logout-btn" class="btn-secondary small">Logout</button>
+            </div>
+            <div class="setting-row danger-zone">
+              <div>
+                <div class="setting-label">Hapus Akun</div>
+                <div class="setting-desc">Menghapus permanen akun, riwayat chat, dan memory</div>
+              </div>
+              <button type="button" id="delete-account-btn" class="btn-danger small">Hapus Akun</button>
+            </div>
+          </div>
+
+          <!-- APPEARANCE TAB -->
+          <div id="settings-tab-appearance" class="settings-panel hidden">
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">Tema Aplikasi</div>
+                <div class="setting-desc">Pilih Dark Mode (default) atau Light Mode</div>
+              </div>
+              <select id="settings-theme-select">
+                <option value="dark">Dark Mode</option>
+                <option value="light">Light Mode</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">Ukuran Font Chat</div>
+                <div class="setting-desc">Atur kenyamanan membaca respons Ocong AI</div>
+              </div>
+              <select id="settings-font-size">
+                <option value="small">Kecil (14px)</option>
+                <option value="medium">Normal (15px)</option>
+                <option value="large">Besar (16.5px)</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">Ukuran Font Kode</div>
+                <div class="setting-desc">Ukuran huruf di blok kode &amp; diff viewer</div>
+              </div>
+              <select id="settings-code-font-size">
+                <option value="12px">12px</option>
+                <option value="13px">13px</option>
+                <option value="14px">14px</option>
+                <option value="15px">15px</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- CHAT TAB -->
+          <div id="settings-tab-chat" class="settings-panel hidden">
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">Enter untuk Mengirim</div>
+                <div class="setting-desc">Matikan jika ingin Enter membuat baris baru (Ctrl+Enter tetap mengirim)</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="settings-enter-send" checked />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">Export Semua Percakapan</div>
+                <div class="setting-desc">Unduh seluruh riwayat obrolan sebagai file JSON</div>
+              </div>
+              <button type="button" id="export-all-btn" class="btn-secondary small">Export JSON</button>
+            </div>
+            <div class="setting-row danger-zone">
+              <div>
+                <div class="setting-label">Bersihkan Riwayat Chat</div>
+                <div class="setting-desc">Hapus semua percakapan dari akun lu</div>
+              </div>
+              <button type="button" id="clear-history-btn" class="btn-danger small">Clear History</button>
+            </div>
+          </div>
+
+          <!-- PRIVACY TAB -->
+          <div id="settings-tab-privacy" class="settings-panel hidden">
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">Memory Ocong AI</div>
+                <div class="setting-desc">Kelola preferensi bahasa &amp; konteks project yang diingat AI</div>
+              </div>
+              <button type="button" id="privacy-open-memory-btn" class="btn-secondary small">Kelola Memory</button>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">Hapus Semua Percakapan</div>
+                <div class="setting-desc">Kosongkan seluruh riwayat percakapan di D1</div>
+              </div>
+              <button type="button" id="privacy-delete-convs-btn" class="btn-danger small">Hapus Semua</button>
+            </div>
+            <div class="setting-row danger-zone">
+              <div>
+                <div class="setting-label">Hapus Akun Permanen</div>
+                <div class="setting-desc">Semua data tidak dapat dikembalikan</div>
+              </div>
+              <button type="button" id="privacy-delete-account-btn" class="btn-danger small">Hapus Akun</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MEMORY MODAL -->
+  <div id="memory-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="memory-modal-title">
+    <div class="modal-dialog medium">
+      <div class="modal-header">
+        <div>
+          <h3 id="memory-modal-title">Memory Ocong AI</h3>
+          <p class="modal-subtitle">Preferensi coding &amp; konteks teknis project (jangan simpan password/API key)</p>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close="memory-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="memory-form" class="memory-add-form">
+          <select id="memory-category">
+            <option value="language">Bahasa</option>
+            <option value="format">Format</option>
+            <option value="project">Project</option>
+          </select>
+          <input type="text" id="memory-input" placeholder="Contoh: Gw pake TypeScript + strict mode, kasih diff singkat aja" maxlength="500" />
+          <button type="submit" class="btn-primary small">Tambah</button>
+        </form>
+        <ul id="memory-list" class="memory-list"></ul>
+        <div class="modal-footer-row">
+          <button type="button" id="clear-memory-btn" class="btn-danger small">Hapus Semua Memory</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SHARE MODAL -->
+  <div id="share-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
+    <div class="modal-dialog small">
+      <div class="modal-header">
+        <h3 id="share-modal-title">Bagikan Percakapan</h3>
+        <button type="button" class="icon-btn modal-close" data-close="share-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">Siapa pun dengan tautan acak ini hanya bisa membaca percakapan ini (read-only).</p>
+        <div class="inline-form">
+          <input type="text" id="share-url-input" placeholder="Tautan bagikan akan muncul di sini" readonly />
+          <button type="button" id="copy-share-url-btn" class="btn-primary small">Salin</button>
+        </div>
+        <div class="modal-footer-row">
+          <button type="button" id="revoke-share-btn" class="btn-danger small">Cabut Tautan</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FEATURE DRAWER / MODAL (Gambar, Terjadwal, Pustaka, Plugin, Jelajahi, Penawaran) -->
+  <div id="feature-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="feature-modal-title">
+    <div class="modal-dialog large">
+      <div class="modal-header">
+        <div>
+          <h3 id="feature-modal-title">Fitur</h3>
+          <p id="feature-modal-subtitle" class="modal-subtitle"></p>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close="feature-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div id="feature-modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- CONFIRMATION MODAL -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+    <div class="modal-dialog small">
+      <div class="modal-header">
+        <h3 id="confirm-modal-title">Konfirmasi</h3>
+        <button type="button" class="icon-btn modal-close" data-close="confirm-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-modal-message" class="modal-desc"></p>
+        <div class="modal-footer-actions">
+          <button type="button" class="btn-secondary small modal-close" data-close="confirm-modal">Batal</button>
+          <button type="button" id="confirm-modal-ok" class="btn-danger small">Lanjutkan</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- INPUT PROMPT MODAL (Rename / Project) -->
+  <div id="prompt-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="prompt-modal-title">
+    <div class="modal-dialog small">
+      <div class="modal-header">
+        <h3 id="prompt-modal-title">Ubah</h3>
+        <button type="button" class="icon-btn modal-close" data-close="prompt-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="prompt-modal-form">
+          <input type="text" id="prompt-modal-input" class="search-input" placeholder="Masukkan nilai..." maxlength="120" />
+          <div class="modal-footer-actions">
+            <button type="button" class="btn-secondary small modal-close" data-close="prompt-modal">Batal</button>
+            <button type="submit" class="btn-primary small">Simpan</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- CAMERA CAPTURE MODAL (Photo / Video) -->
+  <div id="camera-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="camera-modal-title">
+    <div class="modal-dialog medium">
+      <div class="modal-header">
+        <div>
+          <h3 id="camera-modal-title">Kamera Ocong AI</h3>
+          <p class="modal-subtitle">Ambil foto error di layar atau rekam video bug langsung (maks 15 MB)</p>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close="camera-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="camera-tabs" role="tablist">
+        <button type="button" class="camera-tab active" data-cam-mode="photo">Foto</button>
+        <button type="button" class="camera-tab" data-cam-mode="video">Video</button>
+      </div>
+      <div class="modal-body camera-body">
+        <div class="camera-stage">
+          <video id="camera-preview-video" autoplay playsinline muted></video>
+          <img id="camera-captured-img" class="hidden" alt="Hasil foto kamera" />
+          <video id="camera-recorded-video" class="hidden" controls playsinline></video>
+          <div id="camera-rec-badge" class="camera-rec-badge hidden">
+            <span class="rec-dot"></span>
+            <span id="camera-rec-timer">00:00</span>
+          </div>
+          <div id="camera-error-box" class="camera-error-box hidden">
+            <p id="camera-error-text">Kamera tidak tersedia atau izin ditolak.</p>
+            <button type="button" id="camera-native-fallback-btn" class="btn-primary small">Buka Kamera Perangkat</button>
+          </div>
+        </div>
+        <div class="camera-footer">
+          <button type="button" id="camera-switch-btn" class="btn-secondary small">Ganti Kamera</button>
+          <div class="camera-primary-controls">
+            <button type="button" id="camera-shutter-btn" class="btn-primary small">Ambil Foto</button>
+            <button type="button" id="camera-rec-start-btn" class="btn-primary small hidden">Mulai Rekam</button>
+            <button type="button" id="camera-rec-stop-btn" class="btn-danger small hidden">Stop Rekam</button>
+            <button type="button" id="camera-retake-btn" class="btn-secondary small hidden">Ulangi</button>
+            <button type="button" id="camera-use-btn" class="btn-primary small hidden">Gunakan Media</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PREMIUM SCAN QR MODAL -->
+  <div id="premium-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="premium-modal-title">
+    <div class="modal-dialog medium">
+      <div class="modal-header">
+        <div>
+          <h3 id="premium-modal-title">Ocong AI Premium (Pro)</h3>
+          <p class="modal-subtitle">Unlock fitur bikin kode, script, website &amp; aplikasi dari nol</p>
+        </div>
+        <div class="modal-header-actions">
+          <button type="button" class="icon-btn modal-close" data-close="premium-modal" aria-label="Tutup">&times;</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="premium-perks-grid">
+          <div class="premium-perk-card">
+            <h4>Paket Gratis (Default)</h4>
+            <p>Debugging, review, optimasi &amp; perbaiki kode yang sudah ada. Dilarang minta buatin kode dari nol.</p>
+          </div>
+          <div class="premium-perk-card pro">
+            <h4>Paket Premium Pro</h4>
+            <p>Bebas minta Ocong AI buatin website, script, function, API &amp; aplikasi lengkap dari nol + semua mode debug.</p>
+          </div>
+        </div>
+
+        <div id="premium-qr-section" class="qr-payment-card">
+          <div class="qr-payment-head">
+            <div>
+              <span class="qr-merchant-label" id="qr-merchant-label">OCONG AI PRO · DANA</span>
+              <div class="qr-price-row">
+                <span id="qr-amount-label" class="qr-price">Rp 49.000</span>
+                <span class="qr-price-note">Bayar persis sesuai nominal (termasuk kode unik)</span>
+              </div>
+            </div>
+            <span id="qr-status-pill" class="qr-status-pill pending">Menunggu Scan</span>
+          </div>
+
+          <div class="qr-stage-wrap">
+            <div id="qr-svg-container" class="qr-svg-container" aria-label="QR Code Pembayaran DANA"></div>
+            <div class="qr-meta-col">
+              <div class="qr-meta-item">
+                <span class="qr-meta-key">Kode Invoice</span>
+                <strong id="qr-invoice-code" class="qr-meta-val">-</strong>
+              </div>
+              <div class="qr-meta-item">
+                <span class="qr-meta-key">Batas Waktu QR</span>
+                <strong id="qr-countdown" class="qr-meta-val">15:00</strong>
+              </div>
+              <p class="qr-instruction">
+                Scan QR di samping langsung pakai aplikasi <strong>DANA</strong> (atau QRIS e-wallet lain). Pastikan nominal transfer persis hingga 3 digit terakhir.
+              </p>
+              <div class="qr-meta-actions">
+                <button type="button" id="qr-copy-payload-btn" class="btn-secondary small">Salin Kode QRIS</button>
+                <a id="qr-open-dana-btn" class="btn-primary small hidden" href="#" target="_blank" rel="noopener noreferrer">Buka Aplikasi DANA</a>
+              </div>
+            </div>
+          </div>
+
+          <form id="qr-proof-form" class="qr-proof-form hidden">
+            <label for="qr-proof-input" class="qr-proof-label">Sudah transfer ke DANA? Kirim info pengirim:</label>
+            <div class="inline-form">
+              <input type="text" id="qr-proof-input" placeholder="Nama akun DANA pengirim / catatan transfer" maxlength="160" />
+              <button type="submit" id="qr-proof-btn" class="btn-secondary small">Kirim Info</button>
+            </div>
+            <p id="qr-proof-status" class="qr-proof-status hidden"></p>
+          </form>
+
+          <div id="qr-gateway-notice" class="qr-gateway-notice hidden" role="note"></div>
+          <div id="qr-error-box" class="auth-error hidden" role="alert"></div>
+
+          <div class="qr-actions-row">
+            <button type="button" id="qr-refresh-btn" class="btn-secondary small">Buat QR Baru</button>
+            <button type="button" id="qr-confirm-btn" class="btn-primary small">
+              <span class="btn-label">Cek Status Pembayaran</span>
+              <span class="spinner hidden" aria-hidden="true"></span>
+            </button>
+          </div>
+        </div>
+
+        <div id="premium-active-section" class="premium-active-card hidden">
+          <div class="premium-active-badge">PREMIUM PRO AKTIF</div>
+          <h4>Akun lu udah Premium, bebas minta bikinin kode!</h4>
+          <p>Semua fitur Ocong AI sekarang terbuka penuh: bikin website, script, function, API, sekaligus debugging, review, dan foto/video analyzer.</p>
+          <button type="button" id="premium-start-coding-btn" class="btn-primary small">Mulai Ngoding Sekarang</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ADMIN CUSTOM BLOCK REASON MODAL -->
+  <div id="admin-block-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="admin-block-modal-title">
+    <div class="modal-dialog small">
+      <div class="modal-header">
+        <div>
+          <h3 id="admin-block-modal-title">Blokir Akses User</h3>
+          <p id="admin-block-target-email" class="modal-subtitle">User tidak akan bisa membuka website maupun memakai AI.</p>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close="admin-block-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="admin-block-modal-form" class="admin-block-form" novalidate>
+          <div class="admin-block-presets" role="group" aria-label="Contoh alasan blokir">
+            <button type="button" class="admin-preset-chip" data-block-preset="Spam permintaan upgrade Premium">Spam upgrade</button>
+            <button type="button" class="admin-preset-chip" data-block-preset="Spam permintaan kode OTP">Spam OTP</button>
+            <button type="button" class="admin-preset-chip" data-block-preset="Penyalahgunaan fitur AI / API">Penyalahgunaan AI</button>
+            <button type="button" class="admin-preset-chip" data-block-preset="Melanggar aturan penggunaan website">Pelanggaran aturan</button>
+          </div>
+          <div class="field-group">
+            <label for="admin-block-reason-input">Alasan Pemblokiran (ditampilkan ke user)</label>
+            <textarea id="admin-block-reason-input" class="admin-block-textarea" rows="3" maxlength="240" placeholder="Tulis alasan pemblokiran..." required></textarea>
+          </div>
+          <div class="modal-footer-actions">
+            <button type="button" class="btn-secondary small modal-close" data-close="admin-block-modal">Batal</button>
+            <button type="submit" id="admin-block-submit-btn" class="btn-danger small">Blokir User Sekarang</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- DEDICATED ADMIN PORTAL (CONNECTED TO CLOUDFLARE D1 DATABASE) -->
+  <section id="admin-shell" class="admin-shell hidden" aria-label="Admin Portal Database Cloudflare">
+    <header class="admin-topbar">
+      <div class="admin-topbar-brand">
+        <img src="assets/images/ocong-logo.png" data-ocong-logo="main" alt="Chat Ocong" width="32" height="32" />
+        <div>
+          <h1 class="admin-topbar-title">Admin Panel · Database Cloudflare D1</h1>
+          <p class="admin-topbar-sub">
+            <span id="admin-db-engine-label">Cloudflare D1</span> · <span id="admin-email-badge">-</span>
+          </p>
+        </div>
+      </div>
+      <div class="admin-topbar-actions">
+        <button type="button" id="admin-refresh-btn" class="btn-secondary small">Refresh D1</button>
+        <button type="button" id="admin-open-chat-btn" class="btn-secondary small">Buka Chat AI</button>
+        <button type="button" id="admin-logout-btn" class="btn-danger small">Logout Admin</button>
+      </div>
+    </header>
+
+    <main class="admin-main">
+      <div class="admin-stats-grid">
+        <div class="admin-stat-card">
+          <span class="admin-stat-label">Total Akun Terdaftar</span>
+          <strong id="admin-stat-users" class="admin-stat-value">0</strong>
+          <span id="admin-stat-users-sub" class="admin-stat-sub">0 Pro · 0 Gratis</span>
+        </div>
+        <div class="admin-stat-card">
+          <span class="admin-stat-label">Invoice Menunggu ACC</span>
+          <strong id="admin-stat-pending" class="admin-stat-value">0</strong>
+          <span class="admin-stat-sub">Status pending di D1</span>
+        </div>
+        <div class="admin-stat-card">
+          <span class="admin-stat-label">Total Pembayaran Lunas</span>
+          <strong id="admin-stat-revenue" class="admin-stat-value">Rp 0</strong>
+          <span id="admin-stat-paid-sub" class="admin-stat-sub">0 invoice lunas</span>
+        </div>
+        <div class="admin-stat-card">
+          <span class="admin-stat-label">Total Obrolan &amp; Pesan</span>
+          <strong id="admin-stat-chats" class="admin-stat-value">0</strong>
+          <span id="admin-stat-msgs-sub" class="admin-stat-sub">0 pesan tersimpan</span>
+        </div>
+      </div>
+
+      <div class="admin-tabs" role="tablist">
+        <button type="button" class="admin-tab active" data-admin-tab="payments" role="tab" aria-selected="true">Verifikasi Pembayaran DANA</button>
+        <button type="button" class="admin-tab" data-admin-tab="users" role="tab" aria-selected="false">
+          <span>Database Users (D1)</span>
+          <span id="admin-appeal-badge" class="admin-appeal-badge hidden">0</span>
+        </button>
+      </div>
+
+      <div id="admin-tab-payments" class="admin-tab-panel">
+        <details class="admin-webhook-box">
+          <summary>Cara Auto-Konfirmasi DANA via Android Webhook (MacroDroid / Tasker)</summary>
+          <div class="admin-webhook-details">
+            <p>Untuk QRIS DANA Bisnis / DANA Profil biasa, DANA tidak mengirim webhook sendiri. Pakai MacroDroid di HP penerima DANA untuk forward notifikasi DANA masuk ke:</p>
+            <code id="admin-webhook-url" class="admin-webhook-code">-</code>
+            <p>Header: <code>X-Webhook-Secret: &lt;BILLING_WEBHOOK_SECRET&gt;</code> · Body JSON: <code>{"text": "{notifikasi_dana}"}</code></p>
+            <p id="admin-webhook-secret-status" class="setting-desc"></p>
+          </div>
+        </details>
+        <div id="admin-payments-list" class="admin-payments-list"></div>
+      </div>
+
+      <div id="admin-tab-users" class="admin-tab-panel hidden">
+        <div class="admin-users-toolbar">
+          <input type="text" id="admin-users-search" class="search-input" placeholder="Cari email atau username user di database Cloudflare..." />
+          <select id="admin-users-sort" class="admin-sort-select" aria-label="Urutkan users">
+            <option value="newest">Terbaru Daftar</option>
+            <option value="oldest">Terlama Daftar</option>
+            <option value="email">Email (A-Z)</option>
+            <option value="plan">Paket (Pro dulu)</option>
+            <option value="conversations">Obrolan Terbanyak</option>
+          </select>
+          <button type="button" id="admin-reset-filters-btn" class="btn-secondary small">Reset Filter</button>
+        </div>
+        <div id="admin-quick-filters" class="admin-quick-filters" role="group" aria-label="Filter Cepat Users">
+          <button type="button" class="admin-filter-chip active" data-admin-filter="all">All Users <span class="admin-filter-count" data-filter-count="all">0</span></button>
+          <button type="button" class="admin-filter-chip" data-admin-filter="free">Free <span class="admin-filter-count" data-filter-count="free">0</span></button>
+          <button type="button" class="admin-filter-chip" data-admin-filter="pro">Pro <span class="admin-filter-count" data-filter-count="pro">0</span></button>
+          <button type="button" class="admin-filter-chip" data-admin-filter="blocked">Blocked <span class="admin-filter-count" data-filter-count="blocked">0</span></button>
+          <button type="button" class="admin-filter-chip" data-admin-filter="pending_appeal">Pending Appeal <span class="admin-filter-count" data-filter-count="pending_appeal">0</span></button>
+          <button type="button" class="admin-filter-chip" data-admin-filter="permanent_blocked">Permanently Blocked <span class="admin-filter-count" data-filter-count="permanent_blocked">0</span></button>
+          <button type="button" class="admin-filter-chip" data-admin-filter="pending_invoice">Pending Invoice <span class="admin-filter-count" data-filter-count="pending_invoice">0</span></button>
+        </div>
+        <div id="admin-users-result-meta" class="admin-users-result-meta"></div>
+        <div id="admin-users-list" class="admin-users-list"></div>
+        <div id="admin-users-pagination" class="admin-users-pagination hidden">
+          <button type="button" id="admin-users-prev-btn" class="btn-secondary small">Sebelumnya</button>
+          <span id="admin-users-page-info" class="admin-users-page-info">Halaman 1 / 1</span>
+          <button type="button" id="admin-users-next-btn" class="btn-secondary small">Berikutnya</button>
+        </div>
+      </div>
+    </main>
+  </section>
+
+  <!-- GOOGLE ACCOUNT LINKING VERIFICATION MODAL -->
+  <div id="google-link-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="google-link-title">
+    <div class="modal-dialog small">
+      <div class="modal-header">
+        <h3 id="google-link-title">Hubungkan Akun Google</h3>
+        <button type="button" class="icon-btn modal-close" data-close="google-link-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <form id="google-link-form" class="modal-body" novalidate>
+        <div class="google-link-profile">
+          <img id="google-link-avatar" class="google-link-avatar hidden" alt="Foto Profil Google" referrerpolicy="no-referrer" />
+          <div class="google-link-meta">
+            <strong id="google-link-name">Akun Google</strong>
+            <span id="google-link-email">-</span>
+          </div>
+        </div>
+        <p class="google-link-desc">
+          Email ini sudah terdaftar menggunakan password di Chat Ocong. Masukkan password akun Chat Ocong lu untuk memverifikasi kepemilikan sebelum menghubungkan login Google.
+        </p>
+        <div id="google-link-error" class="auth-error hidden" role="alert"></div>
+        <div class="field-group">
+          <label for="google-link-password">Password Akun Chat Ocong</label>
+          <div class="password-wrap">
+            <input id="google-link-password" type="password" autocomplete="current-password" placeholder="Masukkan password akun lu" required />
+            <button type="button" class="toggle-pw-btn" data-target="google-link-password" aria-label="Tampilkan password">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="modal-footer-actions">
+          <button type="button" id="google-link-cancel-btn" class="btn-secondary">Batal</button>
+          <button type="submit" id="google-link-submit-btn" class="btn-primary">
+            <span class="btn-label">Verifikasi &amp; Hubungkan</span>
+            <span class="spinner hidden" aria-hidden="true"></span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- COMMAND PALETTE MODAL (Ctrl+Shift+P) -->
+  <div id="command-palette-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cmd-palette-title">
+    <div class="modal-dialog medium cmd-palette-dialog">
+      <div class="modal-header">
+        <h3 id="cmd-palette-title">Command Palette</h3>
+        <button type="button" class="icon-btn modal-close" data-close="command-palette-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body">
+        <input type="text" id="cmd-palette-input" class="search-input" placeholder="Ketik perintah, navigasi, atau nama file proyek..." autocomplete="off" />
+        <ul id="cmd-palette-list" class="cmd-palette-list"></ul>
+        <div class="cmd-palette-footer">
+          <span>Ketik @ simbol · : baris · ↑↓ Navigasi · Enter · Esc</span>
+          <span>Shortcut: Ctrl+Shift+P</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- WORKSPACE CONTEXT MENUS -->
+  <div id="ws-editor-context-menu" class="context-menu ws-context-menu hidden" role="menu" aria-label="Menu Konteks Editor">
+    <button type="button" class="context-item" data-ws-ctx="goto-def">Go to Definition (F12)</button>
+    <button type="button" class="context-item" data-ws-ctx="rename-symbol">Rename Symbol (F2)</button>
+    <button type="button" class="context-item" data-ws-ctx="color-picker">Buka Color Picker CSS</button>
+    <div class="context-divider"></div>
+    <button type="button" class="context-item" data-ws-ctx="format">Format Document (Shift+Alt+F)</button>
+    <button type="button" class="context-item" data-ws-ctx="toggle-comment">Toggle Comment (Ctrl+/)</button>
+    <button type="button" class="context-item" data-ws-ctx="find-replace">Find / Replace (Ctrl+F)</button>
+    <div class="context-divider"></div>
+    <button type="button" class="context-item" data-ws-ctx="fold-all">Fold All</button>
+    <button type="button" class="context-item" data-ws-ctx="unfold-all">Unfold All</button>
+  </div>
+
+  <div id="ws-tab-context-menu" class="context-menu ws-context-menu hidden" role="menu" aria-label="Menu Konteks Tab">
+    <button type="button" class="context-item" data-ws-tab-ctx="close">Tutup Tab</button>
+    <button type="button" class="context-item" data-ws-tab-ctx="close-others">Tutup Tab Lainnya</button>
+    <button type="button" class="context-item" data-ws-tab-ctx="close-all">Tutup Semua Tab</button>
+    <div class="context-divider"></div>
+    <button type="button" class="context-item" data-ws-tab-ctx="copy-path">Salin Path File</button>
+    <button type="button" class="context-item" data-ws-tab-ctx="set-entry">Jadikan Entry Preview</button>
+  </div>
+
+  <div id="ws-explorer-context-menu" class="context-menu ws-context-menu hidden" role="menu" aria-label="Menu Konteks Explorer">
+    <button type="button" class="context-item" data-ws-ex-ctx="new-file">+ File Baru</button>
+    <button type="button" class="context-item" data-ws-ex-ctx="new-folder">+ Folder Baru</button>
+    <div class="context-divider"></div>
+    <button type="button" class="context-item" data-ws-ex-ctx="rename">Rename</button>
+    <button type="button" class="context-item" data-ws-ex-ctx="duplicate">Duplikat File</button>
+    <button type="button" class="context-item" data-ws-ex-ctx="copy">Salin File</button>
+    <button type="button" class="context-item" data-ws-ex-ctx="paste">Tempel File</button>
+    <button type="button" class="context-item" data-ws-ex-ctx="copy-path">Salin Path</button>
+    <button type="button" class="context-item" data-ws-ex-ctx="set-entry">Jadikan Entry Preview</button>
+    <div class="context-divider"></div>
+    <button type="button" class="context-item danger" data-ws-ex-ctx="delete">Hapus</button>
+  </div>
+
+  <!-- WORKSPACE EDITOR SETTINGS MODAL (Ctrl+,) -->
+  <div id="ws-settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ws-settings-modal-title">
+    <div class="modal-dialog medium">
+      <div class="modal-header">
+        <div>
+          <h3 id="ws-settings-modal-title">Pengaturan Editor Workspace</h3>
+          <p class="modal-subtitle">Sesuaikan tampilan &amp; fitur produktivitas CodeMirror tanpa memenuhi toolbar</p>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close="ws-settings-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body ws-settings-body">
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Show Line Numbers</div>
+            <div class="setting-desc">Tampilkan nomor baris di sisi kiri editor untuk navigasi dan debugging</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="ws-pref-line-numbers" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Highlight Active Line</div>
+            <div class="setting-desc">Sorot baris kode dan nomor baris yang sedang aktif</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="ws-pref-active-line" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Indentation Guides</div>
+            <div class="setting-desc">Tampilkan garis bantu vertikal pada setiap tingkat indentasi</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="ws-pref-indent-guides" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Minimap Kode</div>
+            <div class="setting-desc">Peta kode tipis di sisi kanan editor (otomatis tersembunyi di layar sempit)</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="ws-pref-minimap" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Sticky Scroll</div>
+            <div class="setting-desc">Menampilkan header fungsi, class, atau selector CSS yang sedang dibaca saat scroll</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="ws-pref-sticky-scroll" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Word Wrap</div>
+            <div class="setting-desc">Bungkus baris panjang agar tidak perlu scroll horizontal</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="ws-pref-word-wrap" />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Diagnostics &amp; Linting Real-Time</div>
+            <div class="setting-desc">Tandai error sintaks HTML/CSS/JSON/JS serta peringatan kualitas kode secara langsung</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="ws-pref-diagnostics" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Lebar Tab / Indentasi</div>
+            <div class="setting-desc">Jumlah spasi saat Tab atau Format Document</div>
+          </div>
+          <select id="ws-pref-tab-size">
+            <option value="2">2 Spaces</option>
+            <option value="4">4 Spaces</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Ukuran Font Editor</div>
+            <div class="setting-desc">Sinkron dengan preferensi ukuran font kode</div>
+          </div>
+          <select id="ws-pref-font-size">
+            <option value="12">12px</option>
+            <option value="13" selected>13px</option>
+            <option value="14">14px</option>
+            <option value="15">15px</option>
+            <option value="16">16px</option>
+          </select>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- WORKSPACE KEYBOARD SHORTCUTS MODAL -->
+  <div id="ws-shortcuts-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ws-shortcuts-modal-title">
+    <div class="modal-dialog medium">
+      <div class="modal-header">
+        <div>
+          <h3 id="ws-shortcuts-modal-title">Pintasan Keyboard Workspace</h3>
+          <p class="modal-subtitle">Navigasi cepat gaya VS Code untuk editor, pencarian, dan pratinjau</p>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close="ws-shortcuts-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="ws-shortcuts-grid">
+          <div class="ws-shortcut-row"><span>Command Palette</span><kbd>Ctrl+Shift+P</kbd></div>
+          <div class="ws-shortcut-row"><span>Simpan File Aktif</span><kbd>Ctrl+S</kbd></div>
+          <div class="ws-shortcut-row"><span>Cari &amp; Ganti di File</span><kbd>Ctrl+F</kbd></div>
+          <div class="ws-shortcut-row"><span>Go to Line / Baris</span><kbd>Ctrl+G</kbd></div>
+          <div class="ws-shortcut-row"><span>Go to Symbol</span><kbd>Ctrl+Shift+O</kbd></div>
+          <div class="ws-shortcut-row"><span>Go to Definition</span><kbd>F12 / Ctrl+Klik</kbd></div>
+          <div class="ws-shortcut-row"><span>Rename Symbol Multi-File</span><kbd>F2</kbd></div>
+          <div class="ws-shortcut-row"><span>Format Document</span><kbd>Shift+Alt+F</kbd></div>
+          <div class="ws-shortcut-row"><span>Toggle Komentar</span><kbd>Ctrl+/</kbd></div>
+          <div class="ws-shortcut-row"><span>Multi-Cursor (Pilih Berikutnya)</span><kbd>Ctrl+D</kbd></div>
+          <div class="ws-shortcut-row"><span>Pindah Baris Naik / Turun</span><kbd>Alt+↑ / ↓</kbd></div>
+          <div class="ws-shortcut-row"><span>Duplicate Line</span><kbd>Shift+Alt+↓</kbd></div>
+          <div class="ws-shortcut-row"><span>Buka Tab Terakhir Ditutup</span><kbd>Ctrl+Shift+T</kbd></div>
+          <div class="ws-shortcut-row"><span>Tutup Tab Aktif</span><kbd>Ctrl+W</kbd></div>
+          <div class="ws-shortcut-row"><span>Navigasi Mundur / Maju</span><kbd>Alt+← / →</kbd></div>
+          <div class="ws-shortcut-row"><span>Pengaturan Editor Workspace</span><kbd>Ctrl+,</kbd></div>
+          <div class="ws-shortcut-row"><span>Tutup Layar Penuh / Focus Mode</span><kbd>Esc</kbd></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- GO TO LINE MODAL (Ctrl+G) -->
+  <div id="ws-gotoline-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ws-gotoline-modal-title">
+    <div class="modal-dialog small">
+      <div class="modal-header">
+        <h3 id="ws-gotoline-modal-title">Lompat ke Baris (Go to Line)</h3>
+        <button type="button" class="icon-btn modal-close" data-close="ws-gotoline-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="ws-gotoline-form">
+          <input type="text" id="ws-gotoline-input" class="search-input" placeholder="Nomor baris atau baris:kolom (mis. 42 atau 42:10)" autocomplete="off" />
+          <p id="ws-gotoline-hint" class="modal-desc"></p>
+          <div class="modal-footer-actions">
+            <button type="button" class="btn-secondary small modal-close" data-close="ws-gotoline-modal">Batal</button>
+            <button type="submit" class="btn-primary small">Lompat</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- RENAME SYMBOL ACROSS FILES MODAL (F2) -->
+  <div id="ws-rename-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ws-rename-modal-title">
+    <div class="modal-dialog medium">
+      <div class="modal-header">
+        <div>
+          <h3 id="ws-rename-modal-title">Rename Symbol Multi-File</h3>
+          <p id="ws-rename-modal-subtitle" class="modal-subtitle">Ganti nama simbol secara aman di seluruh file proyek</p>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close="ws-rename-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="ws-rename-form">
+          <input type="text" id="ws-rename-symbol-input" class="search-input" placeholder="Masukkan nama simbol baru..." autocomplete="off" />
+          <div id="ws-rename-preview" class="ws-rename-preview"></div>
+          <div class="modal-footer-actions">
+            <button type="button" class="btn-secondary small modal-close" data-close="ws-rename-modal">Batal</button>
+            <button type="submit" id="ws-rename-apply-btn" class="btn-primary small">Terapkan Rename</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="assets/vendor/marked.umd.js" defer></script>
+  <script src="assets/vendor/purify.min.js" defer></script>
+  <script src="assets/vendor/highlight.min.js" defer></script>
+  <script src="assets/vendor/fflate.umd.js" defer></script>
+  <script src="assets/vendor/codemirror.bundle.js" defer></script>
+  <script src="config.js" defer></script>
+  <script src="placeholders-i18n.js" defer></script>
+  <script src="script.js" defer></script>
+  <script src="workspace.js" defer></script>
+</body>
+</html>

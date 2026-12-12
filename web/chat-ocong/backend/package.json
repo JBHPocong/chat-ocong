@@ -1,0 +1,16 @@
+{
+  "name": "chat-ocong-worker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloudflare Worker backend for Chat Ocong (Ocong AI Coding Assistant)",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init:local": "wrangler d1 execute chat-ocong-db --local --file=./schema.sql",
+    "db:init:remote": "wrangler d1 execute chat-ocong-db --remote --file=./schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

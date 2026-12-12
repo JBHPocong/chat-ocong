@@ -1,0 +1,114 @@
+
+name = "chat-ocong-worker"
+main = "worker.js"
+compatibility_date = "2026-03-01"
+workers_dev = true
+
+[vars]
+ALLOWED_ORIGIN = "https://chat-ocongai.netlify.app"
+GOOGLE_WEB_CLIENT_ID = "490492976996-lfjolc5n6j0u1ftq18k28oefgondu8j7.apps.googleusercontent.com"
+GOOGLE_ANDROID_CLIENT_ID = "490492976996-f9j2cdltlghl5bvrm582qb870c8tacm9.apps.googleusercontent.com"
+
+# AI Models
+NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
+NVIDIA_MODEL_PRIMARY = "nvidia/nemotron-3-ultra-550b-a55b"
+NVIDIA_MODEL_IMAGE = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+NVIDIA_MODEL_FALLBACK = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+NVIDIA_MODEL_FALLBACK_2 = "z-ai/glm-5.3-flash"
+OPENAI_MODEL = "gpt-6-luna"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+GEMINI_MODEL_FALLBACK = "gemini-3.5-flash-lite"
+GROQ_MODEL = "qwen/qwen3.8-27b"
+GROQ_MODEL_PRIMARY = "qwen/qwen3.8-27b"
+
+# Web Search Tool - SerpApi Google Search (Primary) + LangSearch (Fallback) + Optional Multi-Provider Fallbacks
+WEB_SEARCH_PROVIDER = "serpapi"
+WEB_SEARCH_FALLBACK_PROVIDER = "langsearch"
+WEB_SEARCH_MAX_RESULTS = "10"
+WEB_SEARCH_MAX_QUERIES = "4"
+WEB_SEARCH_CONCURRENCY = "2"
+WEB_SEARCH_TEXT_MAX_CHARS = "2000"
+WEB_SEARCH_MIN_RELEVANCE = "0.45"
+WEB_SEARCH_TIMEOUT_MS = "12000"
+SEARCH_PROVIDER_TIMEOUT_MS = "12000"
+WEB_SEARCH_CACHE_TTL = "300"
+
+# Unified Deep Research & Document Reader Limits
+RESEARCH_MAX_ITERATIONS = "2"
+RESEARCH_MAX_QUERIES = "6"
+RESEARCH_MAX_SOURCES_TO_READ = "4"
+RESEARCH_CONCURRENCY = "2"
+RESEARCH_TIMEOUT_MS = "18000"
+RESEARCH_MAX_PAGE_BYTES = "1500000"
+RESEARCH_MAX_PDF_BYTES = "4194304"
+RESEARCH_MAX_CONTEXT_CHARS = "9500"
+
+# Workspace Real Linux Terminal Limits (when TERMINAL_SERVICE_URL is attached)
+TERMINAL_RUNTIME = "auto"
+TERMINAL_MAX_SESSIONS = "4"
+TERMINAL_SESSION_TIMEOUT = "900000"
+TERMINAL_COMMAND_TIMEOUT = "30000"
+TERMINAL_MAX_OUTPUT_BYTES = "524288"
+TERMINAL_MAX_MEMORY_MB = "512"
+TERMINAL_MAX_CPU = "15"
+TERMINAL_MAX_DISK_MB = "128"
+TERMINAL_MAX_PROCESSES = "32"
+
+# Premium & Billing
+PREMIUM_PRICE_IDR = "49000"
+QRIS_MERCHANT_NAME = "OCONG AI PRO"
+STRICT_PAYMENT_VERIFICATION = "true"
+
+# Admin
+ADMIN_EMAILS = "fadlan29fadillah@gmail.com"
+
+# D1 Database
+[[d1_databases]]
+binding = "DB"
+database_name = "chat-ocong-db"
+database_id = "4e596898-f4c7-4564-90d1-9ec5db843279"
+
+# Cloudflare Workers AI - External RAG
+[ai]
+binding = "AI"
+
+# Cloudflare Vectorize - External RAG
+[[vectorize]]
+binding = "VECTORIZE"
+index_name = "chat-ocong-rag-index"
+
+# Optional R2 Storage
+# [[r2_buckets]]
+# binding = "FILES"
+# bucket_name = "chat-ocong-files"
+
+# Secrets - Configure separately using wrangler secret put:
+# NVIDIA_API_KEY
+# NVIDIA_FALLBACK_PROVIDER (optional explicit fallback policy for Pro/Admin, e.g. gemini)
+# OPENAI_API_KEY
+# GEMINI_API_KEY
+# GROQ_API_KEY
+# SERPAPI_API_KEY (primary Google Search via SerpApi)
+# LANGSEARCH_API_KEY (fallback web search provider)
+# BRAVE_SEARCH_API_KEY (optional secondary web search)
+# GOOGLE_CSE_API_KEY (optional secondary Google Programmable Search)
+# GOOGLE_CSE_ID (optional CSE Engine ID)
+# GITHUB_TOKEN (optional, raises GitHub REST API rate limit)
+# JWT_SECRET
+# ADMIN_PASSWORD
+# DANA_QRIS_PAYLOAD
+# DANA_CLIENT_ID
+# DANA_PRIVATE_KEY
+# DANA_MERCHANT_ID
+# BILLING_WEBHOOK_SECRET
+# OTP_EMAIL_WEBHOOK_URL
+# PHP_RUNNER_SECRET
+# PHP_RUNNER_URL
+# TERMINAL_SERVICE_URL
+# TERMINAL_SERVICE_SECRET
+# GOOGLE_WEB_CLIENT_SECRET (or GOOGLE_CLIENT_SECRET for Website Web Client ID)
+# GOOGLE_WEB_REDIRECT_URI (optional explicit callback URI)
+# GOOGLE_ANDROID_CLIENT_ID (optional override; default set in [vars] for Android APK native login)
+# GOOGLE_CLIENT_ID (legacy fallback; never overrides isolated GOOGLE_WEB_CLIENT_ID / GOOGLE_ANDROID_CLIENT_ID)
+

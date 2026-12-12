@@ -1,0 +1,100 @@
+<resources>
+    <string name="app_name" translatable="false">Chat Ocong</string>
+    <string name="app_subtitle" translatable="false">AI Coding Assistant khusus debugging, code fix, &amp; workspace</string>
+    <string name="tab_login" translatable="false">Masuk</string>
+    <string name="tab_register" translatable="false">Daftar</string>
+    <string name="btn_admin_mode" translatable="false">Login sebagai Admin</string>
+    <string name="btn_user_mode" translatable="false">Kembali ke Login User</string>
+    <string name="label_email" translatable="false">Email</string>
+    <string name="label_gmail_email" translatable="false">Gmail / Email</string>
+    <string name="label_password" translatable="false">Password</string>
+    <string name="label_confirm_password" translatable="false">Konfirmasi Password</string>
+    <string name="label_otp" translatable="false">Kode OTP Gmail (6 digit)</string>
+    <string name="btn_send_otp" translatable="false">Kirim OTP</string>
+    <string name="btn_resend_otp" translatable="false">Kirim Ulang</string>
+    <string name="btn_login_submit" translatable="false">Masuk ke Chat Ocong</string>
+    <string name="btn_register_submit" translatable="false">Verifikasi &amp; Daftar</string>
+    <string name="btn_google_continue" translatable="false">Lanjutkan dengan Google</string>
+    <string name="btn_google_register" translatable="false">Daftar dengan Google</string>
+    <string name="btn_local_offline_entry" translatable="false">Buka Local Project (Offline)</string>
+    <string name="blocked_title" translatable="false">Akses Akun Diblokir</string>
+    <string name="blocked_send_appeal" translatable="false">Kirim Banding</string>
+    <string name="blocked_submit_appeal" translatable="false">Kirim Banding ke Admin</string>
+    <string name="cancel" translatable="false">Batal</string>
+    <string name="refresh_status" translatable="false">Periksa Status Terbaru</string>
+    <string name="back_to_login" translatable="false">Kembali ke Login</string>
+    <string name="google_link_title" translatable="false">Hubungkan Akun Google</string>
+    <string name="google_link_submit" translatable="false">Verifikasi &amp; Hubungkan</string>
+    <string name="cd_app_logo" translatable="false">Logo Chat Ocong</string>
+    <string name="cd_toggle_password" translatable="false">Tampilkan atau sembunyikan password</string>
+    <string name="cd_admin_shield" translatable="false">Ikon mode admin</string>
+    <string name="cd_google_icon" translatable="false">Ikon Google</string>
+    <string name="cd_blocked_icon" translatable="false">Ikon akun diblokir</string>
+    <string name="cd_network_status" translatable="false">Status koneksi jaringan</string>
+    <string name="cd_local_project" translatable="false">Ikon project lokal</string>
+
+    <!-- Standard Placeholder Resources (Default: Indonesian) -->
+    <string name="placeholder_auth_google_link_token">Tempel token tautan akun...</string>
+    <string name="placeholder_auth_google_link_password">Masukkan password Chat Ocong...</string>
+    <string name="placeholder_auth_login_email">coder@contoh.com</string>
+    <string name="placeholder_auth_login_password">Masukkan password kamu...</string>
+    <string name="placeholder_auth_reg_email">nama@gmail.com</string>
+    <string name="placeholder_auth_reg_password">Buat password yang kuat...</string>
+    <string name="placeholder_auth_reg_confirm">Ulangi password kamu...</string>
+    <string name="placeholder_auth_reg_otp">123456</string>
+    <string name="placeholder_auth_admin_email">admin@contoh.com</string>
+    <string name="placeholder_auth_admin_password">Masukkan password admin...</string>
+    <string name="placeholder_auth_admin_confirm">Ulangi password admin...</string>
+    <string name="placeholder_blocked_email">nama@gmail.com</string>
+    <string name="placeholder_blocked_appeal">Jelaskan alasan akun kamu layak dibuka blokirnya...</string>
+    <string name="placeholder_admin_user_search">Cari email atau username...</string>
+    <string name="placeholder_admin_block_reason">Contoh: Pelanggaran spam atau penyalahgunaan API</string>
+    <string name="placeholder_qris_dana_proof">Contoh: Budi Santoso / 0812xxxx</string>
+    <string name="placeholder_chat_composer">Tanya Ocong AI</string>
+    <string name="placeholder_chat_composer_tool">Masukkan kode untuk %1$s...</string>
+    <string name="placeholder_chat_edit_message">Perbarui pesan untuk Ocong AI...</string>
+    <string name="placeholder_chat_search">Cari riwayat chat...</string>
+    <string name="placeholder_chat_rename">Contoh: Debugging Auth API</string>
+    <string name="placeholder_workspace_project_id">Contoh: proj_123abc</string>
+    <string name="placeholder_workspace_file_path">Contoh: src/app.js</string>
+    <string name="placeholder_memory_content">Contoh: Pakai Kotlin Compose + M3</string>
+    <string name="placeholder_schedule_title">Judul audit (mis. Cek Security)</string>
+    <string name="placeholder_settings_username">Contoh: ocong_dev</string>
+    <string name="placeholder_settings_current_password">Masukkan password saat ini...</string>
+    <string name="placeholder_settings_new_password">Minimal 8 karakter, huruf &amp; angka</string>
+    <string name="placeholder_settings_custom_language">Contoh: Minang / Banjar / tr</string>
+    <string name="placeholder_byok_generic_key">Tempel API Key provider...</string>
+    <string name="placeholder_byok_custom_key">Token / API Key endpoint kustom...</string>
+    <string name="placeholder_byok_custom_endpoint">https://api.domain-kamu.com/v1</string>
+    <string name="placeholder_project_name">Contoh: Aplikasi Web Ocong</string>
+    <string name="placeholder_project_description">Ringkasan singkat tujuan project...</string>
+    <string name="placeholder_project_rename">Masukkan nama project baru...</string>
+    <string name="placeholder_agent_task">Instruksi perubahan multi-file untuk Ocong AI...</string>
+    <string name="placeholder_agent_task_example">Contoh: Tambahkan validasi form &amp; dark toggle di app.js</string>
+    <string name="placeholder_command_palette">Cari perintah (simpan, preview, focus, zip)...</string>
+    <string name="placeholder_memory_framework">Contoh: PHP, React, Vanilla JS</string>
+    <string name="placeholder_memory_language">Contoh: TypeScript, Kotlin, PHP</string>
+    <string name="placeholder_memory_goal">Jelaskan tujuan utama project ini...</string>
+    <string name="placeholder_memory_summary">Ringkasan folder &amp; modul utama project...</string>
+    <string name="placeholder_memory_conventions">Contoh: 2 spasi, camelCase, strict types</string>
+    <string name="placeholder_memory_architecture">Contoh: Clean Architecture + Repository</string>
+    <string name="placeholder_explorer_search">Cari file, fungsi, atau isi kode...</string>
+    <string name="placeholder_explorer_new_file">Contoh: src/main.js</string>
+    <string name="placeholder_explorer_new_folder">Contoh: src/components</string>
+    <string name="placeholder_explorer_rename_file">Contoh: src/index.ts</string>
+    <string name="placeholder_explorer_duplicate_file">Contoh: src/main.copy.js</string>
+    <string name="placeholder_explorer_rename_folder">Contoh: src/komponen</string>
+    <string name="placeholder_explorer_intel_search">Cari nama file, fungsi, class, atau teks...</string>
+    <string name="placeholder_editor_find">Cari teks di file ini...</string>
+    <string name="placeholder_editor_replace">Ganti dengan...</string>
+    <string name="placeholder_editor_code">Mulai menulis atau tempel kode di sini...</string>
+    <string name="placeholder_preview_php_query">Query (page=home&amp;id=1)</string>
+    <string name="placeholder_preview_php_post">POST body atau JSON (contoh: name=ocong)</string>
+    <string name="placeholder_project_chat">Tanya tentang %1$s...</string>
+    <string name="placeholder_project_chat_default_target">project ini</string>
+    <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
+    <string name="placeholder_editor_goto_line" translatable="false">Contoh: 42 atau 42:8</string>
+    <string name="placeholder_css_hex_input" translatable="false">#6366F1 atau #6366F1FF</string>
+    <string name="placeholder_explorer_move_file" translatable="false">Contoh: src/utils/helper.js</string>
+    <string name="placeholder_saf_project_name" translatable="false">Contoh: Project Android SAF</string>
+</resources>
