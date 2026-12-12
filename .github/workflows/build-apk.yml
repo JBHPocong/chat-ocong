@@ -1,0 +1,280 @@
+name: Build Android APK
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Fahfile APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Verify Android Project & Resolve Gradle
+        run: |
+          for required in "settings.gradle.kts" "build.gradle.kts" "app/build.gradle.kts" "app/src/main/AndroidManifest.xml"; do
+            if [ ! -f "$required" ]; then
+              echo "::error::File wajib proyek Android tidak ditemukan: $required"
+              exit 1
+            fi
+          done
+          if [ -f "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
+            chmod +x ./gradlew
+            echo "GRADLE_CMD=./gradlew" >> "$GITHUB_ENV"
+          else
+            echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Setup Android SDK Environment & Licenses
+        run: |
+          ANDROID_SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          if [ ! -d "$ANDROID_SDK_DIR" ]; then
+            echo "::error::Direktori Android SDK tidak ditemukan di $ANDROID_SDK_DIR"
+            exit 1
+          fi
+          echo "ANDROID_HOME=$ANDROID_SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_DIR" >> "$GITHUB_ENV"
+
+          SDKMANAGER="$(find "$ANDROID_SDK_DIR/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | head -n 1 || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager tidak ditemukan di $ANDROID_SDK_DIR/cmdline-tools"
+            exit 1
+          fi
+
+          mkdir -p "$ANDROID_SDK_DIR/licenses"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          set -o pipefail
+
+          if [ ! -f "$ANDROID_SDK_DIR/licenses/android-sdk-license" ]; then
+            echo "::error::Lisensi android-sdk-license gagal disiapkan."
+            exit 1
+          fi
+
+      - name: Prepare Build Configuration
+        run: |
+          if [ ! -f ".env" ]; then
+            [ -f ".env.example" ] && cp .env.example .env || touch .env
+          fi
+
+      - name: Build, Verify & Collect Debug APK
+        run: |
+          "$GRADLE_CMD" :app:assembleDebug \
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace \
+            -Pandroid.builder.sdkDownload=true
+
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::Tool apksigner tidak ditemukan di $ANDROID_HOME/build-tools"
+            exit 1
+          fi
+
+          DEBUG_APK="$(find app/build/outputs/apk/debug -maxdepth 2 -type f -name "*.apk" | head -n 1 || true)"
+          if [ -z "$DEBUG_APK" ]; then
+            echo "::error::File Debug APK tidak ditemukan setelah assembleDebug."
+            exit 1
+          fi
+
+          echo "=== Verifikasi Debug APK ==="
+          "$APKSIGNER" verify --print-certs "$DEBUG_APK"
+
+          mkdir -p build-apks/debug
+          cp -v "$DEBUG_APK" build-apks/debug/
+
+      - name: Upload Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fahfile-debug-apk
+          path: build-apks/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Prepare Permanent Release Keystore from Secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set +x
+          missing=0
+          for var_name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!var_name:-}" ]; then
+              echo "::error::GitHub Secret '$var_name' belum diisi. Release build dihentikan tanpa membuat fallback keystore baru."
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+
+          if [ "$ANDROID_KEY_ALIAS" = "androiddebugkey" ]; then
+            echo "::error::ANDROID_KEY_ALIAS tidak boleh memakai alias debug 'androiddebugkey' untuk build Release."
+            exit 1
+          fi
+
+          RELEASE_KEYSTORE_FILE="${RUNNER_TEMP}/chatocong-release.jks"
+          if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RELEASE_KEYSTORE_FILE"; then
+            echo "::error::Gagal mendekode ANDROID_KEYSTORE_BASE64. Pastikan secret berisi Base64 valid dari file JKS/PKCS12."
+            exit 1
+          fi
+          chmod 600 "$RELEASE_KEYSTORE_FILE"
+
+          if [ ! -s "$RELEASE_KEYSTORE_FILE" ]; then
+            echo "::error::Hasil decode ANDROID_KEYSTORE_BASE64 kosong atau bukan keystore valid."
+            exit 1
+          fi
+
+          KEYTOOL_INFO="$(LC_ALL=C keytool -list -v -keystore "$RELEASE_KEYSTORE_FILE" -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD 2>/dev/null || true)"
+          if [ -z "$KEYTOOL_INFO" ]; then
+            echo "::error::Keystore permanen tidak valid atau alias '$ANDROID_KEY_ALIAS' / password tidak cocok."
+            exit 1
+          fi
+
+          KEYSTORE_SHA1="$(printf '%s\n' "$KEYTOOL_INFO" | awk -F'SHA1: ' '/SHA1:/ {print $2; exit}' | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+          if [ -z "$KEYSTORE_SHA1" ]; then
+            echo "::error::Gagal membaca SHA-1 sertifikat dari permanent keystore."
+            exit 1
+          fi
+
+          if [ "$KEYSTORE_SHA1" = "E2:E9:34:25:CE:86:88:DB:51:D0:EF:84:5A:D3:F2:5B:EF:B2:27:BA" ]; then
+            echo "::error::Keystore Release terdeteksi menggunakan sertifikat debug.keystore. Gunakan permanent release keystore khusus Chat Ocong."
+            exit 1
+          fi
+
+          echo "KEYSTORE_PATH=$RELEASE_KEYSTORE_FILE" >> "$GITHUB_ENV"
+          echo "RELEASE_SIGNING_SHA1=$KEYSTORE_SHA1" >> "$GITHUB_ENV"
+
+      - name: Build Release APK with Permanent Signing Key
+        env:
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          "$GRADLE_CMD" :app:assembleRelease \
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace \
+            -Pandroid.builder.sdkDownload=true
+
+      - name: Verify Release APK Signature & Collect
+        env:
+          EXPECTED_RELEASE_SHA1: ${{ vars.EXPECTED_RELEASE_SHA1 }}
+        run: |
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::Tool apksigner tidak ditemukan di $ANDROID_HOME/build-tools"
+            exit 1
+          fi
+
+          RELEASE_APK="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name "*.apk" ! -name "*unsigned*" | head -n 1 || true)"
+          if [ -z "$RELEASE_APK" ]; then
+            echo "::error::Signed release APK tidak ditemukan di app/build/outputs/apk/release."
+            exit 1
+          fi
+
+          echo "=== Verifikasi Release APK ==="
+          CERT_OUTPUT="$("$APKSIGNER" verify --print-certs "$RELEASE_APK")"
+          printf '%s\n' "$CERT_OUTPUT"
+
+          SHA1_CANDIDATES="$(printf '%s\n' "$CERT_OUTPUT" | awk '
+            /^(V[123] Signer: |Signer #[0-9]+ )certificate SHA-1 digest:[[:space:]]*/ {
+              val = $NF
+              gsub(/[^0-9a-fA-F]/, "", val)
+              if (length(val) == 40) print tolower(val)
+            }' | sort -u)"
+          SHA256_CANDIDATES="$(printf '%s\n' "$CERT_OUTPUT" | awk '
+            /^(V[123] Signer: |Signer #[0-9]+ )certificate SHA-256 digest:[[:space:]]*/ {
+              val = $NF
+              gsub(/[^0-9a-fA-F]/, "", val)
+              if (length(val) == 64) print tolower(val)
+            }' | sort -u)"
+
+          SHA1_COUNT="$(printf '%s\n' "$SHA1_CANDIDATES" | grep -c . || true)"
+          SHA256_COUNT="$(printf '%s\n' "$SHA256_CANDIDATES" | grep -c . || true)"
+          if [ "$SHA1_COUNT" -ne 1 ] || [ "$SHA256_COUNT" -ne 1 ]; then
+            echo "::error::Gagal mengekstrak fingerprint SHA-1/SHA-256 tunggal yang valid dari output apksigner (SHA1=$SHA1_COUNT, SHA256=$SHA256_COUNT)."
+            exit 1
+          fi
+
+          ACTUAL_SHA1_HEX="$SHA1_CANDIDATES"
+          ACTUAL_SHA256_HEX="$SHA256_CANDIDATES"
+          ACTUAL_SHA1_COLON="$(printf '%s' "$ACTUAL_SHA1_HEX" | sed 's/../&:/g; s/:$//' | tr '[:lower:]' '[:upper:]')"
+          ACTUAL_SHA256_COLON="$(printf '%s' "$ACTUAL_SHA256_HEX" | sed 's/../&:/g; s/:$//' | tr '[:lower:]' '[:upper:]')"
+
+          echo "Release SHA-1   : $ACTUAL_SHA1_COLON"
+          echo "Release SHA-256 : $ACTUAL_SHA256_COLON"
+
+          if [ -z "$ACTUAL_SHA1_HEX" ] || [ -z "$ACTUAL_SHA256_HEX" ]; then
+            echo "::error::Gagal membaca SHA-1 atau SHA-256 sertifikat release APK."
+            exit 1
+          fi
+
+          if [ "$ACTUAL_SHA1_HEX" = "e2e93425ce8688db51d0ef845ad3f25befb227ba" ]; then
+            echo "::error::Release APK tertandatangani dengan sertifikat debug.keystore. Build Release dibatalkan."
+            exit 1
+          fi
+
+          KEYSTORE_HEX="$(printf '%s' "${RELEASE_SIGNING_SHA1:-}" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
+          if [ -n "$KEYSTORE_HEX" ] && [ "$ACTUAL_SHA1_HEX" != "$KEYSTORE_HEX" ]; then
+            echo "::error::SHA-1 release APK ($ACTUAL_SHA1_COLON) tidak cocok dengan sertifikat keystore dari Secrets ($RELEASE_SIGNING_SHA1)."
+            exit 1
+          fi
+          echo "Kecocokan SHA-1 Release APK dengan sertifikat keystore Secrets terverifikasi."
+
+          if [ -n "${EXPECTED_RELEASE_SHA1:-}" ]; then
+            EXPECTED_HEX="$(printf '%s' "$EXPECTED_RELEASE_SHA1" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
+            if [ "$ACTUAL_SHA1_HEX" != "$EXPECTED_HEX" ]; then
+              echo "::error::SHA-1 release APK ($ACTUAL_SHA1_COLON) tidak cocok dengan EXPECTED_RELEASE_SHA1 ($EXPECTED_RELEASE_SHA1)."
+              exit 1
+            fi
+            echo "Kecocokan sertifikat permanen terhadap variabel eksternal EXPECTED_RELEASE_SHA1 terverifikasi."
+          else
+            echo "::notice::Variabel EXPECTED_RELEASE_SHA1 belum diatur; verifikasi fingerprint eksternal tidak dilakukan (hanya kecocokan dengan keystore dari GitHub Secrets yang diverifikasi)."
+          fi
+
+          mkdir -p build-apks/release
+          cp -v "$RELEASE_APK" build-apks/release/
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chat-ocong-release-apk
+          path: build-apks/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Cleanup Temporary Release Keystore
+        if: always()
+        run: |
+          if [ -n "${RUNNER_TEMP:-}" ] && [ -f "${RUNNER_TEMP}/chatocong-release.jks" ]; then
+            shred -u "${RUNNER_TEMP}/chatocong-release.jks" 2>/dev/null || rm -f "${RUNNER_TEMP}/chatocong-release.jks"
+          fi
+
+      - name: Print Build Diagnostics on Failure
+        if: failure()
+        run: |
+          echo "Versi Java:"
+          java -version || true
+          echo "Versi Gradle:"
+          "${GRADLE_CMD:-gradle}" --version || true
+          echo "SDK Platforms & Build-Tools:"
+          ls -la "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" 2>/dev/null || true
