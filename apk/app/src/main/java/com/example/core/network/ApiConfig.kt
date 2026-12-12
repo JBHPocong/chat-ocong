@@ -57,4 +57,12 @@ object ApiConfig {
   const val MAX_LOCAL_ZIP_STREAM_BYTES = 1024L * 1024L * 1024L // 1 GB
   const val MAX_ZIP_FILES = 40
   const val MAX_ATTACHMENT_CHARS = 85_000
+
+  // APK Auto-Update Configuration (GitHub Releases: JBHPocong/chat-ocong)
+  const val GITHUB_OWNER = "JBHPocong"
+  const val GITHUB_REPO = "chat-ocong"
+  const val UPDATE_METADATA_URL =
+    "https://github.com/JBHPocong/chat-ocong/releases/latest/download/update-metadata.json"
+  const val GITHUB_LATEST_RELEASE_API_URL =
+    "https://api.github.com/repos/JBHPocong/chat-ocong/releases/latest"
 }

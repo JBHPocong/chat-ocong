@@ -5,6 +5,8 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.network.UserDto
@@ -37,6 +39,9 @@ data class StoredSessionSnapshot(
   val byokProviderId: String = "openai",
   val byokModelId: String = "",
   val byokCustomEndpoint: String = "",
+  val updateLastCheckedAtMs: Long = 0L,
+  val updateCachedMetadataJson: String? = null,
+  val updateDismissedVersionCode: Int = 0,
 )
 
 class SessionDataStore(
@@ -62,6 +67,9 @@ class SessionDataStore(
     val BYOK_PROVIDER_ID = stringPreferencesKey("byok_provider_id")
     val BYOK_MODEL_ID = stringPreferencesKey("byok_model_id")
     val BYOK_CUSTOM_ENDPOINT = stringPreferencesKey("byok_custom_endpoint")
+    val UPDATE_LAST_CHECKED_AT_MS = longPreferencesKey("update_last_checked_at_ms")
+    val UPDATE_CACHED_METADATA_JSON = stringPreferencesKey("update_cached_metadata_json")
+    val UPDATE_DISMISSED_VERSION_CODE = intPreferencesKey("update_dismissed_version_code")
   }
 
   val snapshotFlow: Flow<StoredSessionSnapshot> =
@@ -97,6 +105,9 @@ class SessionDataStore(
         byokProviderId = prefs[Keys.BYOK_PROVIDER_ID] ?: "openai",
         byokModelId = prefs[Keys.BYOK_MODEL_ID] ?: "",
         byokCustomEndpoint = prefs[Keys.BYOK_CUSTOM_ENDPOINT] ?: "",
+        updateLastCheckedAtMs = prefs[Keys.UPDATE_LAST_CHECKED_AT_MS] ?: 0L,
+        updateCachedMetadataJson = prefs[Keys.UPDATE_CACHED_METADATA_JSON]?.takeIf { it.isNotBlank() },
+        updateDismissedVersionCode = prefs[Keys.UPDATE_DISMISSED_VERSION_CODE] ?: 0,
       )
     }
 
@@ -168,6 +179,26 @@ class SessionDataStore(
 
   suspend fun setOfflineLocalMode(enabled: Boolean) {
     context.chatOcongDataStore.edit { prefs -> prefs[Keys.OFFLINE_LOCAL_MODE] = enabled }
+  }
+
+  suspend fun saveUpdateCheckCache(
+    checkedAtMs: Long,
+    metadataJson: String?,
+  ) {
+    context.chatOcongDataStore.edit { prefs ->
+      prefs[Keys.UPDATE_LAST_CHECKED_AT_MS] = checkedAtMs
+      if (!metadataJson.isNullOrBlank()) {
+        prefs[Keys.UPDATE_CACHED_METADATA_JSON] = metadataJson
+      } else {
+        prefs.remove(Keys.UPDATE_CACHED_METADATA_JSON)
+      }
+    }
+  }
+
+  suspend fun saveDismissedUpdateVersion(versionCode: Int) {
+    context.chatOcongDataStore.edit { prefs ->
+      prefs[Keys.UPDATE_DISMISSED_VERSION_CODE] = versionCode
+    }
   }
 
   suspend fun clearSession() {

@@ -65,10 +65,12 @@ import com.example.core.byok.ByokCatalog
 import com.example.core.byok.ByokUrlValidationResult
 import com.example.core.byok.ByokUrlValidator
 import com.example.core.language.AiLanguageCatalog
+import com.example.core.update.AppUpdateUiState
 import com.example.ui.adaptive.OcongAdaptiveDialog
 import com.example.ui.auth.AuthUiState
 import com.example.ui.theme.LocalOcongColors
 import com.example.ui.theme.OcongPlaceholderText
+import com.example.ui.update.AppUpdateSettingsCard
 
 enum class SettingsTab(val label: String, val tag: String) {
   AKUN("Akun", "settings_tab_akun"),
@@ -108,6 +110,11 @@ fun SettingsAccountScreen(
   onTestByokConnection: (providerId: String, rawApiKeyDraft: String, modelId: String, customEndpoint: String) -> Unit = { _, _, _, _ -> },
   onLinkGoogleAccount: (((Result<String>) -> Unit) -> Unit)? = null,
   isLinkingGoogle: Boolean = false,
+  appUpdateState: AppUpdateUiState = AppUpdateUiState(),
+  onCheckUpdateManual: () -> Unit = {},
+  onUpdateNow: () -> Unit = {},
+  onCancelUpdateDownload: () -> Unit = {},
+  onOpenUpdateReleaseNotes: () -> Unit = {},
 ) {
   val ocongColors = LocalOcongColors.current
   val user = authState.currentUser
@@ -455,6 +462,15 @@ fun SettingsAccountScreen(
           onDeleteByokKey = onDeleteByokKey,
           onFetchByokModels = onFetchByokModels,
           onTestByokConnection = onTestByokConnection,
+        )
+
+        AppUpdateSettingsCard(
+          state = appUpdateState,
+          isOnline = authState.isOnline,
+          onCheckManual = onCheckUpdateManual,
+          onUpdateNow = onUpdateNow,
+          onCancelDownload = onCancelUpdateDownload,
+          onOpenReleaseNotes = onOpenUpdateReleaseNotes,
         )
       }
 

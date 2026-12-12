@@ -2,8 +2,10 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -16,16 +18,21 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -38,10 +45,14 @@ import com.example.core.network.NetworkClient
 import com.example.core.network.NetworkMonitor
 import com.example.core.network.OcongImageLoader
 import com.example.core.security.ByokKeyVault
+import com.example.core.update.ApkInstaller
+import com.example.core.update.AppUpdateUiState
+import com.example.core.update.InstallLaunchPreparation
 import com.example.data.local.LocalProjectFileStore
 import com.example.data.local.SessionDataStore
 import com.example.data.local.db.ChatOcongDatabase
 import com.example.data.repository.AdminRepository
+import com.example.data.repository.AppUpdateRepository
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.BillingRepository
 import com.example.data.repository.ChatRepository
@@ -60,6 +71,10 @@ import com.example.ui.chat.ChatViewModel
 import com.example.ui.home.StageOneShellScreen
 import com.example.ui.theme.ChatOcongTheme
 import com.example.ui.theme.LocalOcongColors
+import com.example.ui.update.AppUpdateViewModel
+import com.example.ui.update.InstallPromptEvent
+import com.example.ui.update.MandatoryUpdateDialog
+import com.example.ui.update.ReleaseNotesDialog
 import com.example.ui.workspace.CloudWorkspaceUiState
 import com.example.ui.workspace.CloudWorkspaceViewModel
 import com.example.ui.workspace.LocalWorkspaceUiState
@@ -109,6 +124,14 @@ class MainActivity : ComponentActivity() {
   private val cloudWorkspaceRepository by lazy { CloudWorkspaceRepository(networkClient = networkClient) }
   private val billingRepository by lazy { BillingRepository(networkClient = networkClient) }
   private val adminRepository by lazy { AdminRepository(networkClient = networkClient) }
+  private val appUpdateRepository by lazy {
+    AppUpdateRepository(
+      context = applicationContext,
+      sessionDataStore = sessionDataStore,
+      networkMonitor = networkMonitor,
+      moshi = networkClient.moshi,
+    )
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     installSplashScreen()
@@ -134,6 +157,8 @@ class MainActivity : ComponentActivity() {
         viewModel(factory = LocalWorkspaceViewModel.Factory(localProjectRepository))
       val cloudWorkspaceViewModel: CloudWorkspaceViewModel =
         viewModel(factory = CloudWorkspaceViewModel.Factory(cloudWorkspaceRepository))
+      val appUpdateViewModel: AppUpdateViewModel =
+        viewModel(factory = AppUpdateViewModel.Factory(appUpdateRepository))
 
       val uiState by authViewModel.uiState.collectAsStateWithLifecycle()
       val chatUiState by chatViewModel.uiState.collectAsStateWithLifecycle()
@@ -141,6 +166,75 @@ class MainActivity : ComponentActivity() {
       val adminUiState by adminViewModel.uiState.collectAsStateWithLifecycle()
       val localUiState by localWorkspaceViewModel.uiState.collectAsStateWithLifecycle()
       val cloudUiState by cloudWorkspaceViewModel.uiState.collectAsStateWithLifecycle()
+      val appUpdateUiState by appUpdateViewModel.uiState.collectAsStateWithLifecycle()
+
+      val context = LocalContext.current
+      val lifecycleOwner = LocalLifecycleOwner.current
+
+      val installApkLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+          appUpdateViewModel.onInstallerReturned()
+        }
+
+      val unknownSourcesLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+          appUpdateViewModel.onAppForegrounded(ApkInstaller.canRequestPackageInstalls(context))
+        }
+
+      DisposableEffect(lifecycleOwner) {
+        val observer =
+          LifecycleEventObserver { _, event ->
+            when (event) {
+              Lifecycle.Event.ON_STOP -> appUpdateViewModel.onAppBackgrounded()
+              Lifecycle.Event.ON_RESUME ->
+                appUpdateViewModel.onAppForegrounded(ApkInstaller.canRequestPackageInstalls(context))
+              else -> Unit
+            }
+          }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+      }
+
+      LaunchedEffect(appUpdateViewModel) {
+        appUpdateViewModel.installEvents.collect { event ->
+          when (event) {
+            is InstallPromptEvent.RequestUnknownSourcesPermission -> {
+              runCatching {
+                unknownSourcesLauncher.launch(ApkInstaller.buildUnknownSourcesSettingsIntent(context))
+              }.onFailure { err ->
+                appUpdateViewModel.onInstallerReturned(
+                  "Gagal membuka pengaturan izin instalasi Android: ${err.message ?: "error"}",
+                )
+              }
+            }
+            is InstallPromptEvent.LaunchInstaller -> {
+              when (val prep = ApkInstaller.prepareInstall(context, event.apkFile)) {
+                is InstallLaunchPreparation.ReadyIntent -> {
+                  runCatching {
+                    installApkLauncher.launch(prep.intent)
+                  }.onFailure { err ->
+                    appUpdateViewModel.onInstallerReturned(
+                      "Gagal membuka Package Installer Android: ${err.message ?: "error"}",
+                    )
+                  }
+                }
+                is InstallLaunchPreparation.PermissionRequired -> {
+                  runCatching {
+                    unknownSourcesLauncher.launch(prep.settingsIntent)
+                  }.onFailure { err ->
+                    appUpdateViewModel.onInstallerReturned(
+                      "Izin instalasi dari sumber aplikasi diperlukan di Pengaturan Android.",
+                    )
+                  }
+                }
+                is InstallLaunchPreparation.InvalidFile -> {
+                  appUpdateViewModel.onInstallerReturned(prep.message)
+                }
+              }
+            }
+          }
+        }
+      }
 
       LaunchedEffect(uiState.currentUser?.id, uiState.currentUser?.plan, uiState.currentUser?.isAdmin) {
         val currentUserId = uiState.currentUser?.id
@@ -163,12 +257,17 @@ class MainActivity : ComponentActivity() {
           adminUiState = adminUiState,
           localUiState = localUiState,
           cloudUiState = cloudUiState,
+          appUpdateUiState = appUpdateUiState,
           viewModel = authViewModel,
           chatViewModel = chatViewModel,
           billingViewModel = billingViewModel,
           adminViewModel = adminViewModel,
           localWorkspaceViewModel = localWorkspaceViewModel,
           cloudWorkspaceViewModel = cloudWorkspaceViewModel,
+          appUpdateViewModel = appUpdateViewModel,
+          onTriggerUpdateNow = {
+            appUpdateViewModel.startUpdateOrInstall(ApkInstaller.canRequestPackageInstalls(context))
+          },
         )
       }
     }
@@ -183,12 +282,15 @@ private fun ChatOcongNavRoot(
   adminUiState: AdminUiState,
   localUiState: LocalWorkspaceUiState,
   cloudUiState: CloudWorkspaceUiState,
+  appUpdateUiState: AppUpdateUiState,
   viewModel: AuthViewModel,
   chatViewModel: ChatViewModel,
   billingViewModel: PremiumQrisViewModel,
   adminViewModel: AdminViewModel,
   localWorkspaceViewModel: LocalWorkspaceViewModel,
   cloudWorkspaceViewModel: CloudWorkspaceViewModel,
+  appUpdateViewModel: AppUpdateViewModel,
+  onTriggerUpdateNow: () -> Unit,
 ) {
   val navController = rememberNavController()
   val targetRoute =
@@ -288,8 +390,32 @@ private fun ChatOcongNavRoot(
         cloudViewModel = cloudWorkspaceViewModel,
         onToggleTheme = viewModel::toggleTheme,
         onLogout = viewModel::logout,
+        appUpdateState = appUpdateUiState,
+        onCheckUpdateManual = appUpdateViewModel::checkForUpdatesManual,
+        onUpdateNow = onTriggerUpdateNow,
+        onCancelUpdateDownload = appUpdateViewModel::cancelDownload,
+        onOpenUpdateReleaseNotes = appUpdateViewModel::openReleaseNotes,
+        onDismissOptionalUpdateBanner = appUpdateViewModel::dismissOptionalUpdateBanner,
+        onAccountSectionOpened = appUpdateViewModel::onSettingsOpened,
       )
     }
+  }
+
+  if (appUpdateUiState.isReleaseNotesVisible) {
+    ReleaseNotesDialog(
+      state = appUpdateUiState,
+      onDismiss = appUpdateViewModel::closeReleaseNotes,
+      onUpdateNow = onTriggerUpdateNow,
+    )
+  }
+
+  if (appUpdateUiState.availableUpdate?.isRequired == true && !appUpdateUiState.isMandatoryPromptDismissedTemporarily) {
+    MandatoryUpdateDialog(
+      state = appUpdateUiState,
+      onUpdateNow = onTriggerUpdateNow,
+      onCancelDownload = appUpdateViewModel::cancelDownload,
+      onMinimizeToBanner = appUpdateViewModel::dismissMandatoryPromptTemporarily,
+    )
   }
 }
 

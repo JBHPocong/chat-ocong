@@ -90,6 +90,7 @@ import com.example.core.chat.ExtractedChatProject
 import com.example.core.network.ApiConfig
 import com.example.core.network.ScheduleDto
 import com.example.core.network.UserDto
+import com.example.core.update.AppUpdateUiState
 import com.example.ui.adaptive.ProvideAdaptiveSpec
 import com.example.ui.adaptive.rememberAdaptiveLayoutSpec
 import com.example.ui.admin.AdminPortalScreen
@@ -109,6 +110,7 @@ import com.example.ui.chat.OcongFeatureModal
 import com.example.ui.chat.OcongTool
 import com.example.ui.settings.SettingsAccountScreen
 import com.example.ui.theme.LocalOcongColors
+import com.example.ui.update.ShellUpdateBanner
 import com.example.ui.workspace.CloudWorkspaceScreen
 import com.example.ui.workspace.CloudWorkspaceUiState
 import com.example.ui.workspace.CloudWorkspaceViewModel
@@ -148,6 +150,13 @@ fun StageOneShellScreen(
   cloudViewModel: CloudWorkspaceViewModel? = null,
   onToggleTheme: () -> Unit,
   onLogout: () -> Unit,
+  appUpdateState: AppUpdateUiState = AppUpdateUiState(),
+  onCheckUpdateManual: () -> Unit = {},
+  onUpdateNow: () -> Unit = {},
+  onCancelUpdateDownload: () -> Unit = {},
+  onOpenUpdateReleaseNotes: () -> Unit = {},
+  onDismissOptionalUpdateBanner: () -> Unit = {},
+  onAccountSectionOpened: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val shellScope = rememberCoroutineScope()
@@ -307,6 +316,11 @@ fun StageOneShellScreen(
           }
         },
         isLinkingGoogle = uiState.isLinkingGoogleFromSettings,
+        appUpdateState = appUpdateState,
+        onCheckUpdateManual = onCheckUpdateManual,
+        onUpdateNow = onUpdateNow,
+        onCancelUpdateDownload = onCancelUpdateDownload,
+        onOpenUpdateReleaseNotes = onOpenUpdateReleaseNotes,
       )
 
       if (uiState.currentUser?.isAdmin == true || uiState.currentUser?.isAdminSession == true) {
@@ -327,6 +341,12 @@ fun StageOneShellScreen(
     },
     onToggleTheme = onToggleTheme,
     onLogout = onLogout,
+    appUpdateState = appUpdateState,
+    onUpdateNow = onUpdateNow,
+    onCancelUpdateDownload = onCancelUpdateDownload,
+    onOpenUpdateReleaseNotes = onOpenUpdateReleaseNotes,
+    onDismissOptionalUpdateBanner = onDismissOptionalUpdateBanner,
+    onAccountSectionOpened = onAccountSectionOpened,
   )
 
   if (billingUiState.isVisible) {
@@ -407,6 +427,12 @@ fun StageOneShellContent(
   localSlot: (@Composable (onAskAi: (String, String) -> Unit, onCloudSynced: () -> Unit) -> Unit)? = null,
   cloudSlot: (@Composable (onOpenLocal: () -> Unit, onAskAi: (String, String) -> Unit) -> Unit)? = null,
   accountExtraSlot: (@Composable () -> Unit)? = null,
+  appUpdateState: AppUpdateUiState = AppUpdateUiState(),
+  onUpdateNow: () -> Unit = {},
+  onCancelUpdateDownload: () -> Unit = {},
+  onOpenUpdateReleaseNotes: () -> Unit = {},
+  onDismissOptionalUpdateBanner: () -> Unit = {},
+  onAccountSectionOpened: () -> Unit = {},
 ) {
   val ocongColors = LocalOcongColors.current
   val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -423,6 +449,11 @@ fun StageOneShellContent(
       isWorkspaceFullscreen = false
       selectedSection = requestedSection
       onConsumeRequestedSection()
+    }
+  }
+  LaunchedEffect(selectedSection) {
+    if (selectedSection == ShellSection.ACCOUNT) {
+      onAccountSectionOpened()
     }
   }
   val activeWorkspaceFullscreen =
@@ -589,7 +620,21 @@ fun StageOneShellContent(
                   NavigationRailItem(
                     selected = selectedSection == section,
                     onClick = { selectedSection = section },
-                    icon = { Icon(section.icon, contentDescription = section.label) },
+                    icon = {
+                      Box {
+                        Icon(section.icon, contentDescription = section.label)
+                        if (section == ShellSection.ACCOUNT && appUpdateState.hasUpdateAvailable) {
+                          Box(
+                            modifier =
+                              Modifier
+                                .align(Alignment.TopEnd)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(ocongColors.accent),
+                          )
+                        }
+                      }
+                    },
                     label = {
                       Text(
                         text = section.label,
@@ -607,7 +652,23 @@ fun StageOneShellContent(
             VerticalDivider(color = ocongColors.borderSubtle)
           }
 
-          when (selectedSection) {
+          Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+            if (appUpdateState.shouldShowShellBanner && !activeWorkspaceFullscreen) {
+              Box(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+              ) {
+                ShellUpdateBanner(
+                  state = appUpdateState,
+                  onUpdateNow = onUpdateNow,
+                  onCancelDownload = onCancelUpdateDownload,
+                  onOpenReleaseNotes = onOpenUpdateReleaseNotes,
+                  onDismissOptional = onDismissOptionalUpdateBanner,
+                )
+              }
+            }
+
+            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+              when (selectedSection) {
             ShellSection.CHAT ->
               ChatScreen(
                 uiState = chatUiState,
@@ -796,6 +857,8 @@ fun StageOneShellContent(
                   }
                 }
               }
+              }
+            }
           }
         }
       }
@@ -836,11 +899,30 @@ fun StageOneShellContent(
                   },
                   icon = { Icon(section.icon, contentDescription = null) },
                   label = {
-                    Text(
-                      text = section.label,
-                      style = MaterialTheme.typography.labelLarge,
-                      fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    )
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                      Text(
+                        text = section.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                      )
+                      if (section == ShellSection.ACCOUNT && appUpdateState.hasUpdateAvailable) {
+                        Surface(
+                          shape = RoundedCornerShape(6.dp),
+                          color = ocongColors.accent,
+                        ) {
+                          Text(
+                            text = "Update Tersedia",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                          )
+                        }
+                      }
+                    }
                   },
                   shape = RoundedCornerShape(12.dp),
                   colors =

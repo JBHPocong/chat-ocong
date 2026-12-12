@@ -4,9 +4,30 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish or update GitHub Release with APK & update-metadata.json'
+        required: false
+        type: boolean
+        default: true
+      release_notes:
+        description: 'Release notes / changelog (optional)'
+        required: false
+        type: string
+        default: ''
+      update_required:
+        description: 'Mark release as mandatory update (updateRequired=true)'
+        required: false
+        type: boolean
+        default: false
+      minimum_supported_version_code:
+        description: 'Minimum supported versionCode (default 1)'
+        required: false
+        type: string
+        default: '1'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -80,6 +101,14 @@ jobs:
           if [ ! -f ".env" ]; then
             [ -f ".env.example" ] && cp .env.example .env || touch .env
           fi
+
+      - name: Run Android Unit & Update Checker Tests
+        run: |
+          "$GRADLE_CMD" :app:testDebugUnitTest \
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace \
+            -Pandroid.builder.sdkDownload=true
 
       - name: Build, Verify & Collect Debug APK
         run: |
@@ -181,13 +210,22 @@ jobs:
             --stacktrace \
             -Pandroid.builder.sdkDownload=true
 
-      - name: Verify Release APK Signature & Collect
+      - name: Verify Release APK Signature, Extract Metadata & Collect
         env:
           EXPECTED_RELEASE_SHA1: ${{ vars.EXPECTED_RELEASE_SHA1 }}
+          INPUT_RELEASE_NOTES: ${{ github.event.inputs.release_notes }}
+          INPUT_UPDATE_REQUIRED: ${{ github.event.inputs.update_required }}
+          INPUT_MIN_SUPPORTED_CODE: ${{ github.event.inputs.minimum_supported_version_code }}
         run: |
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
           if [ -z "$APKSIGNER" ]; then
             echo "::error::Tool apksigner tidak ditemukan di $ANDROID_HOME/build-tools"
+            exit 1
+          fi
+
+          AAPT2="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$AAPT2" ]; then
+            echo "::error::Tool aapt2 tidak ditemukan di $ANDROID_HOME/build-tools"
             exit 1
           fi
 
@@ -257,16 +295,139 @@ jobs:
             echo "::notice::Variabel EXPECTED_RELEASE_SHA1 belum diatur; verifikasi fingerprint eksternal tidak dilakukan (hanya kecocokan dengan keystore dari GitHub Secrets yang diverifikasi)."
           fi
 
-          mkdir -p build-apks/release
-          cp -v "$RELEASE_APK" build-apks/release/
+          BADGING="$("$AAPT2" dump badging "$RELEASE_APK")"
+          APK_PACKAGE_NAME="$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"
+          APK_VERSION_CODE="$(printf '%s\n' "$BADGING" | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1)"
+          APK_VERSION_NAME="$(printf '%s\n' "$BADGING" | sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" | head -n 1)"
 
-      - name: Upload Release APK Artifact
+          if [ -z "$APK_PACKAGE_NAME" ] || [ -z "$APK_VERSION_CODE" ] || [ -z "$APK_VERSION_NAME" ]; then
+            echo "::error::Gagal mengekstrak packageName/versionCode/versionName dari Release APK via aapt2."
+            exit 1
+          fi
+          if [ "$APK_PACKAGE_NAME" != "com.chatocong" ]; then
+            echo "::error::Package name APK ($APK_PACKAGE_NAME) tidak sesuai dengan com.chatocong."
+            exit 1
+          fi
+
+          RELEASE_TAG="v${APK_VERSION_NAME}"
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          fi
+
+          RELEASE_APK_FILENAME="chat-ocong-v${APK_VERSION_NAME}.apk"
+          mkdir -p build-apks/release
+          cp -v "$RELEASE_APK" "build-apks/release/${RELEASE_APK_FILENAME}"
+
+          APK_FILE_SHA256="$(sha256sum "build-apks/release/${RELEASE_APK_FILENAME}" | awk '{print tolower($1)}')"
+          APK_FILE_SIZE="$(wc -c < "build-apks/release/${RELEASE_APK_FILENAME}" | tr -d '[:space:]')"
+          RELEASE_DATE="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${RELEASE_APK_FILENAME}"
+
+          printf '%s  %s\n' "$APK_FILE_SHA256" "$RELEASE_APK_FILENAME" > "build-apks/release/${RELEASE_APK_FILENAME}.sha256"
+
+          COMMIT_NOTES="$(git log -1 --pretty=%B | head -n 10 || true)"
+          FINAL_NOTES="${INPUT_RELEASE_NOTES:-}"
+          if [ -z "$FINAL_NOTES" ]; then
+            FINAL_NOTES="Pembaruan Chat Ocong AI v${APK_VERSION_NAME} (Build ${APK_VERSION_CODE})."$'\n\n'"Perubahan terbaru:"$'\n'"${COMMIT_NOTES}"
+          fi
+
+          export APK_VERSION_CODE APK_VERSION_NAME DOWNLOAD_URL FINAL_NOTES APK_FILE_SIZE APK_FILE_SHA256 RELEASE_DATE APK_PACKAGE_NAME ACTUAL_SHA256_HEX INPUT_UPDATE_REQUIRED INPUT_MIN_SUPPORTED_CODE
+          python3 - <<'PY' > build-apks/release/update-metadata.json
+          import json, os
+
+          min_code_raw = (os.environ.get("INPUT_MIN_SUPPORTED_CODE") or "1").strip()
+          min_code = int(min_code_raw) if min_code_raw.isdigit() else 1
+          update_required = (os.environ.get("INPUT_UPDATE_REQUIRED") or "false").strip().lower() == "true"
+
+          payload = {
+              "versionCode": int(os.environ["APK_VERSION_CODE"]),
+              "versionName": os.environ["APK_VERSION_NAME"],
+              "downloadUrl": os.environ["DOWNLOAD_URL"],
+              "releaseNotes": os.environ["FINAL_NOTES"].strip(),
+              "fileSize": int(os.environ["APK_FILE_SIZE"]),
+              "sha256": os.environ["APK_FILE_SHA256"],
+              "releaseDate": os.environ["RELEASE_DATE"],
+              "minimumSupportedVersionCode": min_code,
+              "updateRequired": update_required,
+              "packageName": os.environ["APK_PACKAGE_NAME"],
+              "signingSha256": os.environ["ACTUAL_SHA256_HEX"],
+          }
+          print(json.dumps(payload, indent=2, ensure_ascii=False))
+          PY
+
+          echo "=== Ringkasan Release Metadata ==="
+          cat build-apks/release/update-metadata.json
+
+          {
+            echo "APK_VERSION_CODE=$APK_VERSION_CODE"
+            echo "APK_VERSION_NAME=$APK_VERSION_NAME"
+            echo "RELEASE_TAG=$RELEASE_TAG"
+            echo "RELEASE_APK_FILENAME=$RELEASE_APK_FILENAME"
+            echo "APK_FILE_SHA256=$APK_FILE_SHA256"
+            echo "APK_FILE_SIZE=$APK_FILE_SIZE"
+          } >> "$GITHUB_ENV"
+
+      - name: Upload Release APK & Update Metadata Artifact
         uses: actions/upload-artifact@v4
         with:
           name: chat-ocong-release-apk
-          path: apk/build-apks/release/*.apk
+          path: apk/build-apks/release/*
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish Signed APK & Update Metadata to GitHub Releases
+        if: |
+          github.event_name != 'pull_request' &&
+          (
+            startsWith(github.ref, 'refs/tags/v') ||
+            github.ref == 'refs/heads/main' ||
+            (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+          )
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RELEASE_DIR="build-apks/release"
+          APK_PATH="${RELEASE_DIR}/${RELEASE_APK_FILENAME}"
+          META_PATH="${RELEASE_DIR}/update-metadata.json"
+          SHA_PATH="${RELEASE_DIR}/${RELEASE_APK_FILENAME}.sha256"
+          NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
+
+          python3 - <<'PY' > "$NOTES_FILE"
+          import json
+          with open("build-apks/release/update-metadata.json", "r", encoding="utf-8") as f:
+              m = json.load(f)
+          print(m["releaseNotes"])
+          print()
+          print(f"- **versionCode**: {m['versionCode']}")
+          print(f"- **versionName**: {m['versionName']}")
+          print(f"- **packageName**: `{m['packageName']}`")
+          print(f"- **fileSize**: {m['fileSize']} bytes")
+          print(f"- **sha256**: `{m['sha256']}`")
+          print(f"- **signingSha256**: `{m['signingSha256']}`")
+          PY
+
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            LATEST_TAG="$(gh release view latest --repo "$GITHUB_REPOSITORY" --json tagName --jq '.tagName' 2>/dev/null || true)"
+            if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/main" ] && [ -n "$LATEST_TAG" ] && [ "$LATEST_TAG" != "$RELEASE_TAG" ]; then
+              echo "::notice::Release '$RELEASE_TAG' sudah ada dan bukan rilis terbaru ('$LATEST_TAG'). Melewati penimpaan otomatis agar tidak menggeser /releases/latest."
+            else
+              gh release upload "$RELEASE_TAG" "$APK_PATH" "$META_PATH" "$SHA_PATH" \
+                --repo "$GITHUB_REPOSITORY" \
+                --clobber
+              gh release edit "$RELEASE_TAG" \
+                --repo "$GITHUB_REPOSITORY" \
+                --title "Chat Ocong AI v${APK_VERSION_NAME}" \
+                --notes-file "$NOTES_FILE" \
+                --latest
+            fi
+          else
+            gh release create "$RELEASE_TAG" "$APK_PATH" "$META_PATH" "$SHA_PATH" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Chat Ocong AI v${APK_VERSION_NAME}" \
+              --notes-file "$NOTES_FILE" \
+              --target "$GITHUB_SHA" \
+              --latest
+          fi
 
       - name: Cleanup Temporary Release Keystore
         if: always()
