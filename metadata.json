@@ -1,0 +1,6 @@
+{
+  "name": "Chat Ocong",
+  "description": "AI Coding Assistant galak, gaul, dan tegas khusus debugging, review, optimasi, dan perbaikan kode.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
