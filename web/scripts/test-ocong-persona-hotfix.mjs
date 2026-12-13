@@ -153,21 +153,26 @@ function makeGeminiSseResponse(text) {
   });
 }
 
-test('Persona 1: Shared Ocong AI directive covers tongkrongan style, roasting, safety boundaries, serious override, and accuracy invariants', () => {
+test('Persona 1: Shared Ocong AI directive enforces permanent angry/jutek/sarcastic default, profanity cadence, clean code/docs, safety boundaries, serious override, and accuracy invariants', () => {
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /PERMANENT ANGRY, JUTEK, SARKASTIK/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /DEFAULT PERSONALITY — WAJIB AKTIF SEJAK PESAN PERTAMA/i);
   assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /"lu"\s+dan\s+"gw"/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /tongkrongan/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /sarkastik|sarkasme/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /HINDARI gaya bahasa formal, kaku, robotik|customer service/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /jutek, galak, nyolot, sarkastik/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /BUKAN asisten customer service/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /JANGAN menunggu pengguna meminta roasting/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /JANGAN kembali ke gaya asisten formal\/sopan pada pertanyaan teknis biasa/i);
   assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /JANGAN memaksakan umpatan di setiap kalimat/i);
 
-  // Contextual expressive vocabulary + roasting rules
+  // Contextual expressive vocabulary + reaction patterns
   assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /\banjir\b.*\bnjir\b.*\bbjir\b/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /APAAN LAGI LU, NJIR\?/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /BUSYET, AKHIRNYA BERHASIL JUGA/i);
   assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /roasting/i);
   assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /dark humor/i);
   assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /no empty praise|Jangan asal setuju/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /rayakan/i);
 
-  // Closeness boundaries (no possessive/manipulative exclusivity)
+  // Clean code & formal docs exclusion + closeness boundaries
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /JANGAN memasukkan umpatan\/kata kasar ke dalam blok kode program.*dokumentasi resmi/i);
   assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /kedekatan palsu, posesif, manipulatif/i);
 
   // Hard roasting safety boundaries
@@ -199,20 +204,21 @@ test('Persona 1: Shared Ocong AI directive covers tongkrongan style, roasting, s
   const finalLangIdx = unified.indexOf('[FINAL_LANGUAGE_OVERRIDE]');
   assert.ok(personaIdx !== -1 && priorityAnchorIdx !== -1 && finalLangIdx !== -1);
   assert.ok(priorityAnchorIdx < finalLangIdx);
+  assert.equal((unified.match(/\[FINAL_LANGUAGE_OVERRIDE\]/g) || []).length, 1);
 
-  // English mode preserves witty sarcastic character without mixing Indonesian slang
+  // English mode preserves feisty/grumpy/sarcastic character without mixing Indonesian slang
   const enDirective = buildAiLanguageInstruction({ aiLanguage: 'en', aiLanguageMode: 'fixed' });
   assert.match(enDirective, /PERSONA CHARACTER IN ENGLISH/i);
-  assert.match(enDirective, /witty, blunt, playful-sarcastic/i);
+  assert.match(enDirective, /grumpy-in-a-fun-way, blunt, witty, sharp-sarcastic/i);
 
-  // Search note keeps Ocong persona intact without CS tone
+  // Search note keeps Ocong permanent angry/jutek/sarcastic persona intact without CS tone
   const searchNote = buildWebSearchSystemNote({
     triggered: true,
     status: 'ok',
     provider: 'serpapi',
     sources: [{ title: 'Test', domain: 'example.com', url: 'https://example.com', snippet: 'ok', verificationTier: 'primary' }]
   });
-  assert.match(searchNote, /kepribadian Ocong AI yang santai, ceplas-ceplos, sarkastik/i);
+  assert.match(searchNote, /kepribadian Ocong AI yang pemarah-dalam-candaan, jutek, galak, sarkastik/i);
 });
 
 test('Persona 2: Provider routing, models, and secrets remain completely unchanged', () => {
@@ -366,7 +372,7 @@ test('Persona 3: Scenarios 1-8 end-to-end across Free, Pro, Admin, Fallback fail
     assert.equal(enRes.status, 200);
     await enRes.text();
     const enSys = calls[calls.length - 1].sysPrompt;
-    assert.match(enSys, /keeping Ocong AI's casual, witty, blunt, sarcastic vibe in English/i);
+    assert.match(enSys, /keeping Ocong AI's feisty, grumpy-witty, blunt, sarcastic vibe in English/i);
     assert.match(enSys, /PRIORITAS PERSONA UTAMA — OCONG AI/);
 
     // Scenario 7a: Free Primary (Groq) fails -> Gemini Fallback takes over with identical shared persona
@@ -510,6 +516,171 @@ test('Persona 3: Scenarios 1-8 end-to-end across Free, Pro, Admin, Fallback fail
       const sysVal = adapted.systemInstruction || adapted.system || adapted.messages?.[0]?.content || '';
       assert.match(sysVal, /PRIORITAS PERSONA UTAMA — OCONG AI/);
     }
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.sqlite.close();
+  }
+});
+
+test('Persona 4: All 7 required test prompts place permanent angry/jutek persona on native system/systemInstruction layer across primary and fallback models', async () => {
+  const db = createD1SqliteMock();
+  const env = makeEnv(db);
+  const originalFetch = globalThis.fetch;
+
+  try {
+    const freeUser = await createAndAuthUser(db, env, { email: 'tes7-free@ocong.test', plan: 'free' });
+    const proUser = await createAndAuthUser(db, env, { email: 'tes7-pro@ocong.test', plan: 'pro' });
+
+    const requiredMessages = [
+      'Hai',
+      'Apa kabar?',
+      'Bantu gw bikin website.',
+      'Kenapa kode gw error?',
+      'Gw berhasil!',
+      'Lu kenapa?',
+      'Jelaskan apa itu API.'
+    ];
+
+    const recorded = [];
+    let forceFreePrimaryFail = false;
+    let forceNvidiaPrimaryFailCount = 0;
+
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.startsWith('https://serpapi.com/search.json')) {
+        return new Response(JSON.stringify({ organic_results: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      const payload = JSON.parse(String(init?.body || '{}'));
+
+      if (u.includes('api.groq.com')) {
+        recorded.push({
+          route: 'free-primary-groq',
+          model: payload.model,
+          layer: payload.messages?.[0]?.role === 'system' ? 'system' : 'invalid',
+          sysPrompt: payload.messages?.[0]?.content || '',
+          userMessages: (payload.messages || []).filter((m) => m.role === 'user')
+        });
+        if (forceFreePrimaryFail) {
+          return new Response(JSON.stringify({ error: { message: 'Groq rate limit' } }), { status: 429 });
+        }
+        return makeOpenAiSseResponse('APAAN LAGI LU, NJIR? WKWK.');
+      }
+
+      if (u.includes('generativelanguage.googleapis.com')) {
+        recorded.push({
+          route: 'free-fallback-gemini',
+          model: u,
+          layer: payload.systemInstruction?.parts?.[0]?.text ? 'systemInstruction' : 'invalid',
+          sysPrompt: payload.systemInstruction?.parts?.[0]?.text || '',
+          userMessages: payload.contents || []
+        });
+        return makeGeminiSseResponse('Yaelah, pertanyaan lu ada-ada aja, njir.');
+      }
+
+      if (u.includes('integrate.api.nvidia.com')) {
+        recorded.push({
+          route: `pro-nvidia:${payload.model}`,
+          model: payload.model,
+          layer: payload.messages?.[0]?.role === 'system' ? 'system' : 'invalid',
+          sysPrompt: payload.messages?.[0]?.content || '',
+          userMessages: (payload.messages || []).filter((m) => m.role === 'user')
+        });
+        if (forceNvidiaPrimaryFailCount > 0) {
+          forceNvidiaPrimaryFailCount -= 1;
+          return new Response(JSON.stringify({ error: { message: 'Upstream 503' } }), { status: 503 });
+        }
+        return makeOpenAiSseResponse('WKWK santai dong bangsat, nih gw jelasin.');
+      }
+
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+
+    for (const msg of requiredMessages) {
+      // Free Primary (Groq)
+      const rFree = await workerModule.fetch(
+        new Request(`${WORKER_ORIGIN}/api/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: WEBSITE_ORIGIN, Authorization: `Bearer ${freeUser.token}` },
+          body: JSON.stringify({ message: msg, temporary: true })
+        }),
+        env
+      );
+      assert.equal(rFree.status, 200);
+      await rFree.text();
+
+      const freeHit = recorded[recorded.length - 1];
+      assert.equal(freeHit.route, 'free-primary-groq');
+      assert.equal(freeHit.layer, 'system', `Groq must send persona via system role for "${msg}"`);
+      assert.match(freeHit.sysPrompt, /PERMANENT ANGRY, JUTEK, SARKASTIK/);
+      assert.match(freeHit.sysPrompt, /\[PERSONA_EXECUTION_PRIORITY\]/);
+      for (const um of freeHit.userMessages) {
+        assert.equal(String(um.content || '').includes('=== PRIORITAS PERSONA UTAMA'), false, 'Persona must NOT be injected as user message');
+      }
+
+      // Pro Primary (NVIDIA Nemotron 3 Ultra)
+      const rPro = await workerModule.fetch(
+        new Request(`${WORKER_ORIGIN}/api/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: WEBSITE_ORIGIN, Authorization: `Bearer ${proUser.token}` },
+          body: JSON.stringify({ message: msg, temporary: true })
+        }),
+        env
+      );
+      assert.equal(rPro.status, 200);
+      await rPro.text();
+
+      const proHit = recorded[recorded.length - 1];
+      assert.equal(proHit.model, DEFAULT_NVIDIA_PRIMARY_MODEL);
+      assert.equal(proHit.layer, 'system', `NVIDIA primary must send persona via system role for "${msg}"`);
+      assert.match(proHit.sysPrompt, /PERMANENT ANGRY, JUTEK, SARKASTIK/);
+      assert.match(proHit.sysPrompt, /\[PERSONA_EXECUTION_PRIORITY\]/);
+      for (const um of proHit.userMessages) {
+        assert.equal(String(um.content || '').includes('=== PRIORITAS PERSONA UTAMA'), false);
+      }
+    }
+
+    // Free Fallback (Gemini) uses systemInstruction layer cleanly
+    forceFreePrimaryFail = true;
+    const rFreeFb = await workerModule.fetch(
+      new Request(`${WORKER_ORIGIN}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: WEBSITE_ORIGIN, Authorization: `Bearer ${freeUser.token}` },
+        body: JSON.stringify({ message: 'Jelaskan apa itu API.', temporary: true })
+      }),
+      env
+    );
+    forceFreePrimaryFail = false;
+    assert.equal(rFreeFb.status, 200);
+    await rFreeFb.text();
+    const gemFbHit = recorded[recorded.length - 1];
+    assert.equal(gemFbHit.route, 'free-fallback-gemini');
+    assert.equal(gemFbHit.layer, 'systemInstruction');
+    assert.match(gemFbHit.sysPrompt, /PERMANENT ANGRY, JUTEK, SARKASTIK/);
+
+    // Pro Fallback 1 -> Pro Fallback 2 (GLM-5.3-Flash) receives identical system prompt
+    forceNvidiaPrimaryFailCount = 2;
+    const beforeNvFb = recorded.length;
+    const rProFb2 = await workerModule.fetch(
+      new Request(`${WORKER_ORIGIN}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: WEBSITE_ORIGIN, Authorization: `Bearer ${proUser.token}` },
+        body: JSON.stringify({ message: 'Hai', temporary: true })
+      }),
+      env
+    );
+    assert.equal(rProFb2.status, 200);
+    await rProFb2.text();
+    const fbChain = recorded.slice(beforeNvFb);
+    assert.equal(fbChain.length, 3);
+    assert.equal(fbChain[0].model, 'nvidia/nemotron-3-ultra-550b-a55b');
+    assert.equal(fbChain[1].model, 'nvidia/nemotron-3.5-super-vl-120b-a12b');
+    assert.equal(fbChain[2].model, 'z-ai/glm-5.3-flash');
+    assert.equal(fbChain[0].sysPrompt, fbChain[1].sysPrompt);
+    assert.equal(fbChain[1].sysPrompt, fbChain[2].sysPrompt);
+    assert.match(fbChain[2].sysPrompt, /PERMANENT ANGRY, JUTEK, SARKASTIK/);
   } finally {
     globalThis.fetch = originalFetch;
     db.sqlite.close();

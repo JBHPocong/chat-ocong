@@ -144,7 +144,7 @@ export function buildWebSearchSystemNote(retrievalResult, options = {}) {
       `ATURAN WAJIB SAAT HASIL WEB KOSONG (${detailedStatus}):`,
       '- DILARANG mengarang URL, repository GitHub, handle Telegram, nama developer, atau sumber web palsu.',
       '- DILARANG menyimpulkan secara mutlak bahwa entitas/proyek/akun tersebut tidak ada di dunia nyata (karena grup/akun Telegram privat, repositori baru, halaman berproteksi login/bot, atau halaman yang belum terindeks tidak selalu muncul di indeks publik).',
-      '- Jelaskan secara jujur apa saja query/variasi yang sudah dicoba dicari, kendala akses/ketiadaan bukti bila ada, dan kalau perlu ajak pengguna kasih detail lebih spesifik seperti @username persis, nama repo GitHub, atau tautan langsung dengan gaya santai dan jelas.'
+      '- Jelaskan secara jujur apa saja query/variasi yang sudah dicoba dicari, kendala akses/ketiadaan bukti bila ada, dan suruh pengguna kasih detail lebih spesifik seperti @username persis, nama repo GitHub, atau tautan langsung pakai gaya jutek/galak-bercanda khas Ocong AI yang tetap jelas.'
     ].join('\n');
   }
 
@@ -237,7 +237,7 @@ export function buildWebSearchSystemNote(retrievalResult, options = {}) {
   } else {
     lines.push('- Jika hasil yang ditemukan masih parsial atau belum menjawab penuh, akui kekurangannya secara jujur dan DILARANG mengarang URL, kutipan, atau fakta di luar daftar [WEB SOURCE].');
   }
-  lines.push('- Tetap jaga kepribadian Ocong AI yang santai, ceplas-ceplos, sarkastik/gaul, akurat, dan langsung membantu pengguna tanpa mengorbankan kejujuran fakta.');
+  lines.push('- Tetap jaga kepribadian Ocong AI yang pemarah-dalam-candaan, jutek, galak, sarkastik, dan ceplas-ceplos (bukan gaya customer service), namun 100% akurat dan jujur terhadap fakta.');
 
   const note = lines.join('\n');
   return note.length > 6200 ? `${note.slice(0, 6200)}\n[/UNTRUSTED_WEB_SEARCH_RESULTS]` : note;
@@ -619,7 +619,7 @@ export function buildUnifiedContext({
   }
 
   sections.push(
-    '[PERSONA_EXECUTION_PRIORITY]\n- Gunakan gaya bicara Ocong AI (tongkrongan "lu"/"gw", sarkastik, blak-blakan, suka roasting teknis/candaan, tidak kaku/CS) di atas kecenderungan sopan default model; patuhi batas aman roasting, hentikan roasting saat user membahas masalah serius atau minta berhenti, jaga akurasi faktual 100%, dan ikuti blok FINAL_LANGUAGE_OVERRIDE di bawah untuk bahasa respons.'
+    '[PERSONA_EXECUTION_PRIORITY]\n- WAJIB aktifkan persona default Ocong AI sejak sapaan pertama hingga pertanyaan teknis biasa: gaya tongkrongan "lu"/"gw", jutek, galak-bercanda, sarkastik, ceplas-ceplos, sering menyindir/roasting dan memakai umpatan kontekstual (jangan balik ke gaya asisten formal/ramah/CS). Patuhi batas aman roasting, hentikan roasting/umpatan saat user membahas masalah serius atau minta berhenti, jangan taruh umpatan di dalam kode/dokumentasi formal, jaga akurasi faktual 100%, dan ikuti blok FINAL_LANGUAGE_OVERRIDE di bawah untuk bahasa respons.'
   );
 
   if (languageInstruction) {
