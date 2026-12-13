@@ -518,19 +518,7 @@ fun LocalWorkspaceScreen(
         isOnline = isOnline,
         isSyncingCloud = state.isSyncingCloud,
         onSyncToCloud = { viewModel.pushActiveProjectToCloud(onSyncedToCloud) },
-        onSwitchToChat = { rightTab = WorkspaceRightTab.CHAT },
         modifier = agMod,
-      )
-    }
-
-    val renderProjectChat: @Composable (Modifier) -> Unit = { chMod ->
-      WorkspaceProjectChatPanel(
-        projectId = state.activeProject?.id.orEmpty(),
-        projectName = state.activeProject?.name.orEmpty(),
-        activeFilePath = activeTab?.path ?: state.activeProject?.entryFile.orEmpty(),
-        activeFileContent = activeTab?.content.orEmpty(),
-        onAskAiFullChat = onAskAiWithFile,
-        modifier = chMod,
       )
     }
 
@@ -538,7 +526,6 @@ fun LocalWorkspaceScreen(
       val activeProj = state.activeProject
       val portraitTabName =
         when {
-          state.activePane == LocalPaneTab.PREVIEW && rightTab == WorkspaceRightTab.CHAT -> "CHAT"
           state.activePane == LocalPaneTab.PREVIEW && rightTab == WorkspaceRightTab.AGENT -> "AGENT"
           state.activePane == LocalPaneTab.PREVIEW && rightTab == WorkspaceRightTab.PROBLEMS -> "PROBLEMS"
           state.activePane == LocalPaneTab.PREVIEW -> "PREVIEW"
@@ -557,10 +544,6 @@ fun LocalWorkspaceScreen(
             }
             "AGENT" -> {
               rightTab = WorkspaceRightTab.AGENT
-              viewModel.selectPane(LocalPaneTab.PREVIEW)
-            }
-            "CHAT" -> {
-              rightTab = WorkspaceRightTab.CHAT
               viewModel.selectPane(LocalPaneTab.PREVIEW)
             }
             "PROBLEMS" -> {
@@ -749,7 +732,6 @@ fun LocalWorkspaceScreen(
           )
         },
         agentContent = { renderLocalAgentPanel(Modifier.fillMaxSize()) },
-        chatContent = { renderProjectChat(Modifier.fillMaxSize()) },
         problemsContent = { renderProblems(Modifier.fillMaxSize()) },
         problemCount = problems.size,
         onOpenCommandPalette = viewModel::openCommandPalette,
@@ -929,7 +911,7 @@ fun LocalWorkspaceScreen(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier.heightIn(min = 36.dp).testTag("workspace_overlay_right_toggle"),
                       ) {
-                        Text("Preview / AI / Chat", style = MaterialTheme.typography.labelSmall)
+                        Text("Preview / AI", style = MaterialTheme.typography.labelSmall)
                       }
                     }
                     HorizontalDivider(color = ocongColors.ideBorder)
@@ -955,7 +937,6 @@ fun LocalWorkspaceScreen(
                         onSelectTab = { rightTab = it },
                         previewContent = { renderPreview(Modifier.fillMaxSize().testTag("local_preview_pane_host")) },
                         agentContent = { renderLocalAgentPanel(Modifier.fillMaxSize()) },
-                        chatContent = { renderProjectChat(Modifier.fillMaxSize()) },
                         problemsContent = { renderProblems(Modifier.fillMaxSize()) },
                         problemCount = problems.size,
                         modifier = Modifier.fillMaxSize(),
@@ -1026,7 +1007,6 @@ fun LocalWorkspaceScreen(
                         onSelectTab = { rightTab = it },
                         previewContent = { renderPreview(Modifier.fillMaxSize().testTag("local_preview_pane_host")) },
                         agentContent = { renderLocalAgentPanel(Modifier.fillMaxSize()) },
-                        chatContent = { renderProjectChat(Modifier.fillMaxSize()) },
                         problemsContent = { renderProblems(Modifier.fillMaxSize()) },
                         problemCount = problems.size,
                         modifier = Modifier.width(clampedRight).fillMaxHeight(),
@@ -1100,7 +1080,6 @@ fun LocalWorkspaceScreen(
                         listOf(
                           Triple(WorkspaceRightTab.PREVIEW, LocalPaneTab.PREVIEW.tag, "Preview"),
                           Triple(WorkspaceRightTab.AGENT, "local_tab_agent", "Agent AI"),
-                          Triple(WorkspaceRightTab.CHAT, WorkspaceRightTab.CHAT.tag, "Project Chat"),
                           Triple(
                             WorkspaceRightTab.PROBLEMS,
                             WorkspaceRightTab.PROBLEMS.tag,
@@ -1164,7 +1143,6 @@ fun LocalWorkspaceScreen(
                             when (rightTab) {
                               WorkspaceRightTab.PREVIEW -> renderPreview(Modifier.fillMaxSize().testTag("local_preview_pane_host"))
                               WorkspaceRightTab.AGENT -> renderLocalAgentPanel(Modifier.fillMaxSize())
-                              WorkspaceRightTab.CHAT -> renderProjectChat(Modifier.fillMaxSize())
                               WorkspaceRightTab.PROBLEMS -> renderProblems(Modifier.fillMaxSize())
                             }
                           }
@@ -1253,23 +1231,6 @@ fun LocalWorkspaceScreen(
                           }
                         }
 
-                        val chatSelected = isRightActive && rightTab == WorkspaceRightTab.CHAT
-                        Surface(
-                          onClick = {
-                            portraitOverlayExplorerOpen = false
-                            rightTab = WorkspaceRightTab.CHAT
-                            viewModel.selectPane(LocalPaneTab.PREVIEW)
-                          },
-                          shape = RoundedCornerShape(8.dp),
-                          color = if (chatSelected) ocongColors.indigoActiveBg else ocongColors.ideBgPanel,
-                          border = BorderStroke(1.dp, if (chatSelected) ocongColors.accent else ocongColors.ideBorder),
-                          modifier = Modifier.heightIn(min = 40.dp).testTag(WorkspaceRightTab.CHAT.tag),
-                        ) {
-                          Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                            Text("Project Chat", style = MaterialTheme.typography.labelMedium, fontWeight = if (chatSelected) FontWeight.Bold else FontWeight.Medium, color = ocongColors.textPrimary)
-                          }
-                        }
-
                         val problemsSelected = isRightActive && rightTab == WorkspaceRightTab.PROBLEMS
                         Surface(
                           onClick = {
@@ -1297,7 +1258,6 @@ fun LocalWorkspaceScreen(
                       Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         when {
                           isRightActive && rightTab == WorkspaceRightTab.AGENT -> renderLocalAgentPanel(Modifier.fillMaxSize())
-                          isRightActive && rightTab == WorkspaceRightTab.CHAT -> renderProjectChat(Modifier.fillMaxSize())
                           isRightActive && rightTab == WorkspaceRightTab.PROBLEMS -> renderProblems(Modifier.fillMaxSize())
                           isRightActive -> renderPreview(Modifier.fillMaxSize().testTag("local_preview_pane_host"))
                           else -> renderEditor(Modifier.fillMaxSize().testTag("local_editor_pane_host"))
@@ -1640,17 +1600,6 @@ fun LocalWorkspaceScreen(
         )
         add(
           WorkspaceCommandAction(
-            id = "local_open_chat",
-            title = "Buka Project Chat",
-            category = "AI",
-            keywords = "chat ai",
-          ) {
-            rightTab = WorkspaceRightTab.CHAT
-            viewModel.selectPane(LocalPaneTab.PREVIEW)
-          },
-        )
-        add(
-          WorkspaceCommandAction(
             id = "local_import_zip",
             title = "Impor Arsip ZIP",
             category = "Arsip",
@@ -1869,7 +1818,6 @@ private fun LocalAgenticInfoPanel(
   isOnline: Boolean,
   isSyncingCloud: Boolean,
   onSyncToCloud: () -> Unit,
-  onSwitchToChat: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val ocongColors = LocalOcongColors.current
@@ -1889,7 +1837,7 @@ private fun LocalAgenticInfoPanel(
           Text("Agentic Coding (Cloud Sync)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ocongColors.textPrimary)
         }
         Text(
-          text = "Agentic Coding multi-file SSE berjalan melalui Cloud Workspace. Sinkronkan project lokal ini ke Cloud untuk memakai AI patch multi-file & checkpoints, atau gunakan Project Chat untuk konsultasi kode langsung.",
+          text = "Agentic Coding multi-file SSE berjalan melalui Cloud Workspace. Sinkronkan project lokal ini ke Cloud untuk memakai AI patch multi-file & checkpoints.",
           style = MaterialTheme.typography.bodySmall,
           color = ocongColors.textSecondary,
         )
@@ -1909,12 +1857,6 @@ private fun LocalAgenticInfoPanel(
               Text("Sinkronkan ke Cloud Workspace")
             }
           }
-        }
-        OutlinedButton(
-          onClick = onSwitchToChat,
-          modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
-        ) {
-          Text("Buka Project Chat")
         }
       }
     }

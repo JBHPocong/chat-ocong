@@ -291,8 +291,7 @@
         loadProjectIndex().catch(() => {}),
         loadProjectMemory().catch(() => {}),
         loadCheckpoints().catch(() => {}),
-        loadAgentRuns().catch(() => {}),
-        loadProjectConversations().catch(() => {})
+        loadAgentRuns().catch(() => {})
       ]);
       scheduleLivePreviewRender(true);
       connectTerminalForProject(ws.activeProject?.id || '', { restart: false }).catch(() => {});
@@ -5542,47 +5541,6 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Project Chat Panel
-  // ---------------------------------------------------------------------------
-
-  async function loadProjectConversations() {
-    const bridge = getBridge();
-    const host = $('ws-project-convs-list');
-    if (!host || !ws.activeProject || !hasWorkspaceAccess()) return;
-    try {
-      const data = await bridge.apiFetch(
-        `/api/conversations?projectId=${encodeURIComponent(ws.activeProject.id)}&limit=20`
-      );
-      const convs = Array.isArray(data.conversations) ? data.conversations : [];
-      host.innerHTML = '';
-      if (convs.length === 0) {
-        host.innerHTML = '<p class="ws-tree-empty">Belum ada obrolan terkait proyek ini.</p>';
-        return;
-      }
-      convs.forEach((c) => {
-        const card = document.createElement('div');
-        card.className = 'ws-history-item';
-        card.innerHTML = `
-          <div class="ws-history-info">
-            <strong>${escapeHtml(c.title || 'Obrolan Proyek')}</strong>
-            <span>${escapeHtml(c.updated_at || c.created_at || '')}</span>
-          </div>
-        `;
-        const openBtn = document.createElement('button');
-        openBtn.type = 'button';
-        openBtn.className = 'btn-secondary small';
-        openBtn.textContent = 'Buka';
-        openBtn.addEventListener('click', () => {
-          bridge.setProjectChatContext(ws.activeProject.id, ws.activeProject.name, ws.activeFilePath);
-          bridge.selectConversation(c.id);
-        });
-        card.appendChild(openBtn);
-        host.appendChild(card);
-      });
-    } catch {}
-  }
-
-  // ---------------------------------------------------------------------------
   // Command Palette (Ctrl+Shift+P)
   // ---------------------------------------------------------------------------
 
@@ -5800,7 +5758,7 @@
     document.querySelectorAll('.ws-subtab[data-ws-wb]').forEach((b) => {
       b.classList.toggle('active', b.dataset.wsWb === tab);
     });
-    ['preview', 'agent', 'chat'].forEach((k) => {
+    ['preview', 'agent'].forEach((k) => {
       $(`ws-wb-${k}`)?.classList.toggle('hidden', k !== tab);
     });
     if (tab === 'preview' && !opts.skipRender) {
@@ -5809,7 +5767,6 @@
         renderLivePreviewNow();
       }
     }
-    if (tab === 'chat') loadProjectConversations();
   }
 
   function setMobilePane(pane) {
@@ -6809,17 +6766,6 @@
         return;
       }
       rollbackToCheckpoint(cpId, 'Checkpoint Terakhir');
-    }, listenerOpts);
-
-    // Project Chat panel
-    $('ws-chat-open-main-btn')?.addEventListener('click', () => {
-      const bridge = getBridge();
-      const prompt = $('ws-chat-prompt')?.value?.trim() || '';
-      if (ws.activeProject) {
-        bridge.setProjectChatContext(ws.activeProject.id, ws.activeProject.name, ws.activeFilePath);
-      }
-      bridge.startNewChat(false);
-      if (prompt) bridge.focusChatInput(prompt);
     }, listenerOpts);
 
     // Command Palette input & keyboard nav

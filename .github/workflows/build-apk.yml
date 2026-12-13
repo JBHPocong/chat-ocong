@@ -29,9 +29,13 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: apk-build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
-    name: Build Fahfile APK
+    name: Build Chat Ocong APK
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -110,6 +114,17 @@ jobs:
             --stacktrace \
             -Pandroid.builder.sdkDownload=true
 
+      - name: Upload Android Unit Test Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chat-ocong-unit-test-reports
+          path: |
+            apk/app/build/reports/tests/testDebugUnitTest/
+            apk/app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Build, Verify & Collect Debug APK
         run: |
           "$GRADLE_CMD" :app:assembleDebug \
@@ -139,12 +154,45 @@ jobs:
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fahfile-debug-apk
+          name: chat-ocong-debug-apk
           path: apk/build-apks/debug/*.apk
           if-no-files-found: error
           retention-days: 30
 
+      - name: Check Release Signing Availability
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set +x
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            echo "::notice::Pull request build: melewati pembuatan & penandatanganan Release APK."
+            echo "RELEASE_BUILD_ENABLED=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
+
+          missing=0
+          for var_name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!var_name:-}" ]; then
+              missing=1
+            fi
+          done
+
+          if [ "$missing" -eq 1 ]; then
+            if [ "${GITHUB_REF}" = "refs/heads/main" ] || [[ "${GITHUB_REF:-}" == refs/tags/v* ]] || [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+              echo "::error::GitHub Secrets release keystore belum lengkap untuk build Release pada ${GITHUB_REF:-$GITHUB_EVENT_NAME}."
+              exit 1
+            fi
+            echo "::notice::Release keystore secrets tidak tersedia pada branch non-release; melewati Release APK."
+            echo "RELEASE_BUILD_ENABLED=false" >> "$GITHUB_ENV"
+          else
+            echo "RELEASE_BUILD_ENABLED=true" >> "$GITHUB_ENV"
+          fi
+
       - name: Prepare Permanent Release Keystore from Secrets
+        if: env.RELEASE_BUILD_ENABLED == 'true'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -199,6 +247,7 @@ jobs:
           echo "RELEASE_SIGNING_SHA1=$KEYSTORE_SHA1" >> "$GITHUB_ENV"
 
       - name: Build Release APK with Permanent Signing Key
+        if: env.RELEASE_BUILD_ENABLED == 'true'
         env:
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -211,6 +260,7 @@ jobs:
             -Pandroid.builder.sdkDownload=true
 
       - name: Verify Release APK Signature, Extract Metadata & Collect
+        if: env.RELEASE_BUILD_ENABLED == 'true'
         env:
           EXPECTED_RELEASE_SHA1: ${{ vars.EXPECTED_RELEASE_SHA1 }}
           INPUT_RELEASE_NOTES: ${{ github.event.inputs.release_notes }}
@@ -368,6 +418,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Upload Release APK & Update Metadata Artifact
+        if: env.RELEASE_BUILD_ENABLED == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: chat-ocong-release-apk
@@ -377,6 +428,7 @@ jobs:
 
       - name: Publish Signed APK & Update Metadata to GitHub Releases
         if: |
+          env.RELEASE_BUILD_ENABLED == 'true' &&
           github.event_name != 'pull_request' &&
           (
             startsWith(github.ref, 'refs/tags/v') ||

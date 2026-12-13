@@ -41,11 +41,13 @@ import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -144,6 +146,7 @@ class AppUpdateTests {
 
   @Before
   fun setUp() {
+    clearFileProviderCache()
     Dispatchers.setMain(mainDispatcher)
     context = ApplicationProvider.getApplicationContext()
     moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
@@ -158,8 +161,32 @@ class AppUpdateTests {
 
   @After
   fun tearDown() {
+    clearFileProviderCache()
     Dispatchers.resetMain()
     tempCacheDir.deleteRecursively()
+  }
+
+  private fun clearFileProviderCache() {
+    runCatching {
+      androidx.core.content.FileProvider::class.java.declaredFields
+        .filter {
+          java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+            MutableMap::class.java.isAssignableFrom(it.type)
+        }
+        .forEach { field ->
+          field.isAccessible = true
+          (field.get(null) as? MutableMap<*, *>)?.clear()
+        }
+    }
+  }
+
+  private suspend fun awaitUntil(timeoutMs: Long = 5_000L, predicate: suspend () -> Boolean) {
+    withTimeout(timeoutMs) {
+      while (!predicate()) {
+        org.robolectric.shadows.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        delay(10L)
+      }
+    }
   }
 
   private fun createTempDirCompat(prefix: String): File {
@@ -641,6 +668,7 @@ class AppUpdateTests {
       )
 
     val vm = AppUpdateViewModel(repository = repo, clockMs = { fakeClockMs })
+    awaitUntil { repo.checkCallCount == 1 && vm.uiState.value.shouldShowShellBanner }
     assertEquals(1, repo.checkCallCount) // startup check
     assertTrue(vm.uiState.value.shouldShowShellBanner)
 
@@ -648,25 +676,33 @@ class AppUpdateTests {
     vm.onAppBackgrounded()
     fakeClockMs += 5 * 60 * 1000L
     vm.onAppForegrounded(canRequestInstalls = true)
+    delay(80L)
     assertEquals(1, repo.checkCallCount)
 
     // Background + long inactivity (>= 30 min) -> triggers automatic re-check
     vm.onAppBackgrounded()
     fakeClockMs += AppUpdateRepository.INACTIVITY_RECHECK_THRESHOLD_MS + 1_000L
     vm.onAppForegrounded(canRequestInstalls = true)
+    awaitUntil { repo.checkCallCount == 2 }
     assertEquals(2, repo.checkCallCount)
 
     // Opening Settings triggers check
     vm.onSettingsOpened()
+    awaitUntil { repo.checkCallCount == 3 }
     assertEquals(3, repo.checkCallCount)
 
     // Manual button check forces refresh and sets manual feedback
     vm.checkForUpdatesManual()
+    awaitUntil { repo.checkCallCount == 4 && vm.uiState.value.showManualFeedback }
     assertEquals(4, repo.checkCallCount)
     assertTrue(vm.uiState.value.showManualFeedback)
 
     // Dismissing optional update hides banner persistently for that versionCode
     vm.dismissOptionalUpdateBanner()
+    awaitUntil {
+      !vm.uiState.value.shouldShowShellBanner &&
+        sessionDataStore.getSnapshot().updateDismissedVersionCode == 2
+    }
     assertFalse(vm.uiState.value.shouldShowShellBanner)
     assertTrue(vm.uiState.value.hasUpdateAvailable)
     assertEquals(2, sessionDataStore.getSnapshot().updateDismissedVersionCode)
@@ -681,8 +717,10 @@ class AppUpdateTests {
       )
     repo.checkHandler = { _, _, now -> UpdateCheckOutcome.UpdateAvailable(mandatoryAvail, checkedAtMs = now) }
     vm.checkForUpdatesManual()
+    awaitUntil { repo.checkCallCount == 5 && vm.uiState.value.availableUpdate?.isRequired == true }
     assertTrue(vm.uiState.value.availableUpdate?.isRequired == true)
     vm.dismissOptionalUpdateBanner()
+    delay(50L)
     assertTrue(vm.uiState.value.shouldShowShellBanner)
   }
 
@@ -773,12 +811,18 @@ class AppUpdateTests {
           vm.installEvents.collect { events += it }
         }
 
+      awaitUntil { vm.uiState.value.availableUpdate != null }
       vm.startUpdateOrInstall(canRequestInstalls = false)
+      awaitUntil {
+        vm.uiState.value.status == AppUpdateStatus.WAITING_INSTALL_PERMISSION &&
+          events.any { it is InstallPromptEvent.RequestUnknownSourcesPermission }
+      }
       assertEquals(AppUpdateStatus.WAITING_INSTALL_PERMISSION, vm.uiState.value.status)
       assertTrue(events.any { it is InstallPromptEvent.RequestUnknownSourcesPermission })
 
       // User returns from Android settings after granting install permission
       vm.onAppForegrounded(canRequestInstalls = true)
+      awaitUntil { events.any { it is InstallPromptEvent.LaunchInstaller } }
       val launchEvent = events.filterIsInstance<InstallPromptEvent.LaunchInstaller>().lastOrNull()
       assertNotNull(launchEvent)
       assertEquals(apkFile.absolutePath, launchEvent!!.apkFile.absolutePath)

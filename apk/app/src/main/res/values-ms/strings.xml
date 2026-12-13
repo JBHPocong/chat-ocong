@@ -55,7 +55,5 @@
     <string name="placeholder_editor_code">Mula menaip atau tampal kod di sini...</string>
     <string name="placeholder_preview_php_query">Query (page=home&amp;id=1)</string>
     <string name="placeholder_preview_php_post">POST body atau JSON (cth. name=ocong)</string>
-    <string name="placeholder_project_chat">Tanya tentang %1$s...</string>
-    <string name="placeholder_project_chat_default_target">projek ini</string>
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
 </resources>

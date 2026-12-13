@@ -55,7 +55,5 @@
     <string name="placeholder_editor_code">ابدأ بالكتابة أو الصق الكود هنا...</string>
     <string name="placeholder_preview_php_query">الاستعلام (page=home&amp;id=1)</string>
     <string name="placeholder_preview_php_post">بيانات POST أو JSON (مثال: name=ocong)</string>
-    <string name="placeholder_project_chat">اسأل عن %1$s...</string>
-    <string name="placeholder_project_chat_default_target">هذا المشروع</string>
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
 </resources>

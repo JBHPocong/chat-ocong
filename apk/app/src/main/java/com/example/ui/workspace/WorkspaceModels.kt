@@ -20,7 +20,6 @@ enum class WorkspaceExplorerTab(val label: String, val tag: String) {
 enum class WorkspaceRightTab(val label: String, val tag: String) {
   PREVIEW("Live Preview", "workspace_right_tab_preview"),
   AGENT("Agentic Coding", "workspace_right_tab_agent"),
-  CHAT("Project Chat", "workspace_right_tab_chat"),
   PROBLEMS("Problems", "workspace_right_tab_problems"),
 }
 

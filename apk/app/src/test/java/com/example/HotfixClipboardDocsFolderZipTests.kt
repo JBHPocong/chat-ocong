@@ -237,6 +237,7 @@ class HotfixClipboardDocsFolderZipTests {
 
     var composerState by mutableStateOf("Halo ")
     var sendCalls = 0
+    val pastedUris = mutableListOf<Uri>()
 
     composeRule.setContent {
       ChatOcongTheme(darkTheme = true) {
@@ -254,6 +255,7 @@ class HotfixClipboardDocsFolderZipTests {
           onOpenFeatureModal = {},
           onToggleVoiceInput = {},
           onSendOrStop = { sendCalls += 1 },
+          onPasteUris = { uris -> pastedUris += uris },
         )
       }
     }
@@ -267,9 +269,10 @@ class HotfixClipboardDocsFolderZipTests {
     }
     composeRule.waitForIdle()
 
-    // No duplicate paste (must not become "Halo duniadunia"), no auto-send, and primary clip retains URI
+    // No duplicate paste (must not become "Halo duniadunia"), no auto-send, and URI callback + primary clip retain URI
     assertEquals("Halo dunia", composerState)
     assertEquals(0, sendCalls)
+    assertEquals(listOf(attachedUri), pastedUris)
     val clipResult = ClipboardPasteHelper.readPrimaryClip(context)
     assertEquals(listOf(attachedUri), clipResult.attachmentUris)
   }

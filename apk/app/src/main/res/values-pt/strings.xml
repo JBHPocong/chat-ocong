@@ -55,7 +55,5 @@
     <string name="placeholder_editor_code">Comece a escrever ou cole o código aqui...</string>
     <string name="placeholder_preview_php_query">Consulta (page=home&amp;id=1)</string>
     <string name="placeholder_preview_php_post">Corpo POST ou JSON (ex.: name=ocong)</string>
-    <string name="placeholder_project_chat">Perguntar sobre %1$s...</string>
-    <string name="placeholder_project_chat_default_target">este projeto</string>
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
 </resources>

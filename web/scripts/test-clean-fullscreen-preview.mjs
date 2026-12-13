@@ -211,7 +211,6 @@ function createWorkspaceTestHarness({ savedLayout = 'split', fetchImpl = null, i
 
   const wbPreview = reg('div', 'ws-wb-preview', ['ws-wb-panel']);
   const wbAgent = reg('div', 'ws-wb-agent', ['ws-wb-panel', 'hidden']);
-  const wbChat = reg('div', 'ws-wb-chat', ['ws-wb-panel', 'hidden']);
   const phpQueryWrap = reg('div', 'ws-php-query-wrap', ['ws-php-query-wrap', 'hidden']);
   const phpQueryInput = reg('input', 'ws-php-query', ['ws-php-query-input']);
   const consolePanel = reg('div', 'ws-preview-console-panel', ['ws-preview-console-panel']);
@@ -225,8 +224,7 @@ function createWorkspaceTestHarness({ savedLayout = 'split', fetchImpl = null, i
   ];
   const wbSubtabs = [
     reg('button', '', ['ws-subtab', 'active'], { 'data-ws-wb': 'preview' }),
-    reg('button', '', ['ws-subtab'], { 'data-ws-wb': 'agent' }),
-    reg('button', '', ['ws-subtab'], { 'data-ws-wb': 'chat' })
+    reg('button', '', ['ws-subtab'], { 'data-ws-wb': 'agent' })
   ];
   const exSubtabs = [
     reg('button', '', ['ws-subtab', 'active'], { 'data-ws-ex': 'files' }),
@@ -261,7 +259,7 @@ function createWorkspaceTestHarness({ savedLayout = 'split', fetchImpl = null, i
     'ws-terminal-stop-btn', 'ws-terminal-clear-btn', 'ws-terminal-restart-btn',
     'ws-terminal-max-btn', 'ws-agent-steps', 'ws-agent-input', 'ws-agent-start-btn',
     'ws-agent-stop-btn', 'ws-agent-retry-btn', 'ws-agent-rollback-btn', 'ws-agent-logs',
-    'ws-agent-usage', 'ws-chat-open-main-btn', 'ws-chat-prompt', 'cmd-palette-input',
+    'ws-agent-usage', 'cmd-palette-input',
     'cmd-palette-list', 'ws-resizer-left', 'ws-resizer-right', 'ws-resizer-console',
     'ws-free-gate', 'ws-ex-files', 'ws-ex-intel', 'ws-ex-memory', 'ws-ex-history',
     'ws-pane-explorer', 'ws-pane-editor', 'ws-pane-workbench'
@@ -434,7 +432,6 @@ function createWorkspaceTestHarness({ savedLayout = 'split', fetchImpl = null, i
     previewWrap,
     wbPreview,
     wbAgent,
-    wbChat,
     phpQueryWrap,
     phpQueryInput,
     consolePanel,
@@ -487,7 +484,6 @@ test('1 & 2. Fullscreen CSS & HTML: 100vw x 100dvh, zero borders/toolbars, and z
     '#ws-resizer-right',
     '#ws-pane-workbench > .ws-subtabs',
     '#ws-wb-agent',
-    '#ws-wb-chat',
     '#ws-wb-preview > .ws-preview-toolbar',
     '#ws-php-query-wrap',
     '#ws-resizer-console',

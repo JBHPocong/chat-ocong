@@ -232,11 +232,10 @@ class IdeRedesignRobolectricTests {
       composeRule.onNodeWithTag("local_editor_pane_host").assertIsDisplayed()
       composeRule.onNodeWithTag("local_preview_pane_host").assertIsDisplayed()
 
-      // Switch Right Panel tab to Project Chat
-      composeRule.onNodeWithTag("workspace_right_tab_chat").performClick()
+      // Switch Right Panel tab to Agentic Coding
+      composeRule.onNodeWithTag("workspace_right_tab_agent").performClick()
       composeRule.waitForIdle()
-      composeRule.onNodeWithTag("workspace_project_chat_panel").assertIsDisplayed()
-      composeRule.onNodeWithTag("project_chat_input").assertIsDisplayed()
+      composeRule.onNodeWithTag("local_agent_sync_cloud_button").assertIsDisplayed()
 
       // Switch to Editor Only via overflow menu + verify overlays toggle cleanly (dismiss explorer drawer before opening right sheet)
       composeRule.onNodeWithTag("workspace_toolbar_menu_button").performClick()
@@ -393,10 +392,10 @@ class IdeRedesignRobolectricTests {
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("preview_clear_console_button").assertIsDisplayed()
 
-    // Switch to Project Chat tab on Portrait
-    composeRule.onNodeWithTag("workspace_right_tab_chat").performClick()
+    // Switch to Agentic Coding tab on Portrait
+    composeRule.onNodeWithTag("cloud_tab_agent").performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("workspace_project_chat_panel").assertIsDisplayed()
+    composeRule.onNodeWithTag("agent_task_input").assertIsDisplayed()
   }
 
   @Test

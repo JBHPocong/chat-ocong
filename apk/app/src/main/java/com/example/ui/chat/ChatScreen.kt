@@ -991,6 +991,7 @@ private fun ChatConversationPane(
       isCompactHeight = isCompactHeight,
       onRetryAttachment = onRetryAttachment,
       onPreviewPendingAttachment = onPreviewPendingAttachment,
+      onPasteUris = { uris -> onUploadUris(context, uris) },
     )
   }
 }

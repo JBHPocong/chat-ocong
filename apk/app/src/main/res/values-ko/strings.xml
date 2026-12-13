@@ -55,7 +55,5 @@
     <string name="placeholder_editor_code">여기에 코드를 입력하거나 붙여넣으세요...</string>
     <string name="placeholder_preview_php_query">쿼리 (page=home&amp;id=1)</string>
     <string name="placeholder_preview_php_post">POST 본문 또는 JSON (예: name=ocong)</string>
-    <string name="placeholder_project_chat">%1$s에 대해 질문하기...</string>
-    <string name="placeholder_project_chat_default_target">이 프로젝트</string>
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
 </resources>

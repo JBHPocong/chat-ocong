@@ -55,7 +55,5 @@
     <string name="placeholder_editor_code">यहाँ कोड लिखना या पेस्ट करना शुरू करें...</string>
     <string name="placeholder_preview_php_query">क्वेरी (page=home&amp;id=1)</string>
     <string name="placeholder_preview_php_post">POST बॉडी या JSON (उदा.: name=ocong)</string>
-    <string name="placeholder_project_chat">%1$s के बारे में पूछें...</string>
-    <string name="placeholder_project_chat_default_target">इस प्रोजेक्ट</string>
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
 </resources>

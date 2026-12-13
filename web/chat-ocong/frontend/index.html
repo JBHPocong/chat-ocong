@@ -906,12 +906,11 @@
 
         <div id="ws-resizer-right" class="ws-resizer ws-resizer-col" role="separator" aria-orientation="vertical" aria-label="Geser lebar Live Preview" tabindex="0"></div>
 
-        <!-- RIGHT WORKBENCH PANE (LIVE PREVIEW, AGENTIC CODING, PROJECT CHAT) -->
+        <!-- RIGHT WORKBENCH PANE (LIVE PREVIEW, AGENTIC CODING) -->
         <aside id="ws-pane-workbench" class="ws-pane ws-workbench-pane" aria-label="Live Preview &amp; Agentic Coding">
           <div class="ws-subtabs" role="tablist">
             <button type="button" class="ws-subtab active" data-ws-wb="preview">Live Preview</button>
             <button type="button" class="ws-subtab" data-ws-wb="agent">Agentic Coding</button>
-            <button type="button" class="ws-subtab" data-ws-wb="chat">Project Chat</button>
           </div>
 
           <!-- Live Code Preview Panel -->
@@ -994,22 +993,6 @@
             <div id="ws-agent-runs-history" class="ws-agent-runs-history"></div>
           </div>
 
-          <!-- Project Chat Panel -->
-          <div id="ws-wb-chat" class="ws-wb-panel hidden">
-            <div class="ws-project-chat-box">
-              <p class="setting-desc">Chat Utama akan otomatis membaca Project Memory &amp; indeks file proyek aktif ini.</p>
-              <textarea id="ws-chat-prompt" rows="3" placeholder="Tanyakan sesuatu atau minta perbaikan kode untuk proyek ini..."></textarea>
-              <div class="ws-project-chat-actions">
-                <button type="button" id="ws-chat-open-main-btn" class="btn-primary small">Buka Chat Proyek di Utama</button>
-              </div>
-            </div>
-            <div class="ws-history-block">
-              <div class="ws-history-head">
-                <strong>Riwayat Chat Proyek Ini</strong>
-              </div>
-              <div id="ws-project-convs-list" class="ws-history-list"></div>
-            </div>
-          </div>
         </aside>
       </div>
     </section>

@@ -57,10 +57,12 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -74,6 +76,30 @@ class ChatScreenRobolectricTest {
 
   @get:Rule
   val composeRule = createComposeRule()
+
+  @Before
+  fun resetFileProviderCacheBefore() {
+    clearFileProviderCache()
+  }
+
+  @After
+  fun resetFileProviderCacheAfter() {
+    clearFileProviderCache()
+  }
+
+  private fun clearFileProviderCache() {
+    runCatching {
+      androidx.core.content.FileProvider::class.java.declaredFields
+        .filter {
+          java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+            MutableMap::class.java.isAssignableFrom(it.type)
+        }
+        .forEach { field ->
+          field.isAccessible = true
+          (field.get(null) as? MutableMap<*, *>)?.clear()
+        }
+    }
+  }
 
   @Test
   fun chatScreen_unauthenticatedOfflineShowsNotice() {

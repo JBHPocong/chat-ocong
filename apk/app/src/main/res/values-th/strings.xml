@@ -55,7 +55,5 @@
     <string name="placeholder_editor_code">เริ่มพิมพ์หรือวางโค้ดที่นี่...</string>
     <string name="placeholder_preview_php_query">คิวรี (page=home&amp;id=1)</string>
     <string name="placeholder_preview_php_post">เนื้อหา POST หรือ JSON (เช่น name=ocong)</string>
-    <string name="placeholder_project_chat">ถามเกี่ยวกับ %1$s...</string>
-    <string name="placeholder_project_chat_default_target">โปรเจกต์นี้</string>
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
 </resources>

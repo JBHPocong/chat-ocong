@@ -403,7 +403,7 @@ class ResponsiveLayoutRobolectricTest {
     }
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("auth_landscape_two_column").assertIsDisplayed()
-    composeRule.onNodeWithTag("login_submit_button").assertIsDisplayed()
+    composeRule.onNodeWithTag("login_submit_button").performScrollTo().assertIsDisplayed()
     composeRule.onNodeWithTag("google_login_button").performScrollTo().assertIsDisplayed()
     composeRule.onNodeWithTag("local_project_offline_button").assertDoesNotExist()
     composeRule.onNodeWithText("Local Project & Mode Offline").assertDoesNotExist()

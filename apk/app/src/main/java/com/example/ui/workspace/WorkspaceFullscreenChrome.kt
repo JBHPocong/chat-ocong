@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.ViewSidebar
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
@@ -88,7 +87,6 @@ fun WorkspaceFullscreenShell(
   previewContent: @Composable () -> Unit,
   terminalContent: @Composable (onClose: () -> Unit) -> Unit,
   agentContent: (@Composable () -> Unit)? = null,
-  chatContent: (@Composable () -> Unit)? = null,
   onOpenCommandPalette: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
   problemsContent: (@Composable () -> Unit)? = null,
@@ -198,19 +196,6 @@ fun WorkspaceFullscreenShell(
                   },
                 )
               }
-              if (chatContent != null) {
-                FullscreenToggleChip(
-                  icon = Icons.AutoMirrored.Filled.Chat,
-                  label = "Chat",
-                  showLabel = showButtonLabels,
-                  selected = landscapeRightPanelMode == "CHAT",
-                  minHeight = buttonSize,
-                  tag = "workspace_toggle_chat",
-                  onClick = {
-                    onSelectLandscapeRightPanel(if (landscapeRightPanelMode == "CHAT") "NONE" else "CHAT")
-                  },
-                )
-              }
               if (problemsContent != null) {
                 FullscreenToggleChip(
                   icon = Icons.Filled.BugReport,
@@ -263,17 +248,6 @@ fun WorkspaceFullscreenShell(
                   minHeight = buttonSize,
                   tag = "fullscreen_tab_agent",
                   onClick = { onSelectPortraitTab("AGENT") },
-                )
-              }
-              if (chatContent != null) {
-                FullscreenToggleChip(
-                  icon = Icons.AutoMirrored.Filled.Chat,
-                  label = "Project Chat",
-                  showLabel = false,
-                  selected = activePortraitTab == "CHAT",
-                  minHeight = buttonSize,
-                  tag = "fullscreen_tab_chat",
-                  onClick = { onSelectPortraitTab("CHAT") },
                 )
               }
               if (problemsContent != null) {
@@ -403,12 +377,6 @@ fun WorkspaceFullscreenShell(
                         agentContent()
                       }
                     }
-                  "CHAT" ->
-                    if (chatContent != null) {
-                      Box(modifier = Modifier.fillMaxSize().testTag("workspace_fullscreen_chat_panel")) {
-                        chatContent()
-                      }
-                    }
                   "PROBLEMS" ->
                     if (problemsContent != null) {
                       Box(modifier = Modifier.fillMaxSize().testTag("workspace_fullscreen_problems_panel")) {
@@ -432,16 +400,6 @@ fun WorkspaceFullscreenShell(
                   if (agentContent != null) {
                     Box(modifier = Modifier.fillMaxSize().testTag("workspace_fullscreen_agent_panel")) {
                       agentContent()
-                    }
-                  } else {
-                    Box(modifier = Modifier.fillMaxSize().testTag("workspace_fullscreen_editor_host")) {
-                      editorContent()
-                    }
-                  }
-                "CHAT" ->
-                  if (chatContent != null) {
-                    Box(modifier = Modifier.fillMaxSize().testTag("workspace_fullscreen_chat_panel")) {
-                      chatContent()
                     }
                   } else {
                     Box(modifier = Modifier.fillMaxSize().testTag("workspace_fullscreen_editor_host")) {

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Visibility
@@ -39,10 +38,8 @@ fun WorkspaceRightPanel(
   onSelectTab: (WorkspaceRightTab) -> Unit,
   previewContent: @Composable () -> Unit,
   agentContent: @Composable () -> Unit,
-  chatContent: @Composable () -> Unit,
   previewTabTag: String = WorkspaceRightTab.PREVIEW.tag,
   agentTabTag: String = WorkspaceRightTab.AGENT.tag,
-  chatTabTag: String = WorkspaceRightTab.CHAT.tag,
   modifier: Modifier = Modifier,
   problemsContent: @Composable () -> Unit = {},
   problemCount: Int = 0,
@@ -78,13 +75,6 @@ fun WorkspaceRightPanel(
         onClick = { onSelectTab(WorkspaceRightTab.AGENT) },
       )
       RightPanelTabChip(
-        icon = Icons.AutoMirrored.Filled.Chat,
-        label = WorkspaceRightTab.CHAT.label,
-        selected = activeTab == WorkspaceRightTab.CHAT,
-        tag = chatTabTag,
-        onClick = { onSelectTab(WorkspaceRightTab.CHAT) },
-      )
-      RightPanelTabChip(
         icon = Icons.Filled.BugReport,
         label = if (problemCount > 0) "Problems ($problemCount)" else WorkspaceRightTab.PROBLEMS.label,
         selected = activeTab == WorkspaceRightTab.PROBLEMS,
@@ -98,7 +88,6 @@ fun WorkspaceRightPanel(
       when (activeTab) {
         WorkspaceRightTab.PREVIEW -> previewContent()
         WorkspaceRightTab.AGENT -> agentContent()
-        WorkspaceRightTab.CHAT -> chatContent()
         WorkspaceRightTab.PROBLEMS -> problemsContent()
       }
     }

@@ -406,7 +406,7 @@ test('6. workspace.js E2E VM: Explorer filter, Nav History, Breadcrumbs, Reopen 
     'ws-pref-minimap', 'ws-pref-sticky-scroll', 'ws-pref-word-wrap', 'ws-pref-diagnostics', 'ws-pref-tab-size', 'ws-pref-font-size',
     'ws-sc-dirty-badge', 'ws-sc-changes-list', 'cmd-palette-input', 'cmd-palette-list',
     'ws-preview-entry', 'ws-preview-stage', 'ws-preview-frame-wrap', 'live-preview-iframe',
-    'ws-wb-preview', 'ws-wb-agent', 'ws-wb-chat', 'ws-project-select', 'ws-php-query-wrap', 'ws-php-query'
+    'ws-wb-preview', 'ws-wb-agent', 'ws-project-select', 'ws-php-query-wrap', 'ws-php-query'
   ]) {
     if (!byId.has(id)) reg('div', id);
   }

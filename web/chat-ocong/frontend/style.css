@@ -4312,7 +4312,6 @@ body[data-theme="light"] .nav-pro-tag {
 .workspace-shell.ws-preview-fullscreen #ws-resizer-right,
 .workspace-shell.ws-preview-fullscreen #ws-pane-workbench > .ws-subtabs,
 .workspace-shell.ws-preview-fullscreen #ws-wb-agent,
-.workspace-shell.ws-preview-fullscreen #ws-wb-chat,
 .workspace-shell.ws-preview-fullscreen #ws-wb-preview > .ws-preview-toolbar,
 .workspace-shell.ws-preview-fullscreen #ws-php-query-wrap,
 .workspace-shell.ws-preview-fullscreen #ws-resizer-console,
@@ -5383,8 +5382,7 @@ body[data-theme="light"] .ws-php-badge {
   gap: 8px;
 }
 
-.ws-agent-compose textarea,
-.ws-project-chat-box textarea {
+.ws-agent-compose textarea {
   width: 100%;
   padding: 9px 10px;
   border-radius: var(--radius-sm);
@@ -5467,17 +5465,6 @@ body[data-theme="light"] .ws-php-badge {
   font-size: 11.5px;
   line-height: 1.45;
   color: var(--text-secondary);
-}
-
-.ws-project-chat-box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ws-project-chat-actions {
-  display: flex;
-  justify-content: flex-end;
 }
 
 @media (max-width: 1080px) {

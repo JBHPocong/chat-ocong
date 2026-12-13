@@ -55,7 +55,5 @@
     <string name="placeholder_editor_code">Начните вводить или вставьте код здесь...</string>
     <string name="placeholder_preview_php_query">Запрос (page=home&amp;id=1)</string>
     <string name="placeholder_preview_php_post">Тело POST или JSON (напр.: name=ocong)</string>
-    <string name="placeholder_project_chat">Спросить о %1$s...</string>
-    <string name="placeholder_project_chat_default_target">этом проекте</string>
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
 </resources>

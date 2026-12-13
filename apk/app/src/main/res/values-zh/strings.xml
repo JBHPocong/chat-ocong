@@ -55,7 +55,5 @@
     <string name="placeholder_editor_code">在此开始编写或粘贴代码...</string>
     <string name="placeholder_preview_php_query">查询参数 (page=home&amp;id=1)</string>
     <string name="placeholder_preview_php_post">POST 正文或 JSON（例如：name=ocong）</string>
-    <string name="placeholder_project_chat">询问关于 %1$s 的问题...</string>
-    <string name="placeholder_project_chat_default_target">此项目</string>
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
 </resources>

@@ -534,22 +534,10 @@ fun CloudWorkspaceScreen(
       )
     }
 
-    val renderProjectChat: @Composable (Modifier) -> Unit = { chMod ->
-      WorkspaceProjectChatPanel(
-        projectId = state.activeProject?.id.orEmpty(),
-        projectName = state.activeProject?.name.orEmpty(),
-        activeFilePath = activeTab?.path ?: state.activeProject?.entry_file.orEmpty(),
-        activeFileContent = activeTab?.content.orEmpty(),
-        onAskAiFullChat = onAskAiWithFile,
-        modifier = chMod,
-      )
-    }
-
     if (effectiveFullscreen && state.activeProject != null) {
       val activeProj = state.activeProject
       val portraitTabName =
         when {
-          rightTab == WorkspaceRightTab.CHAT && state.activePane == CloudPaneTab.PREVIEW -> "CHAT"
           rightTab == WorkspaceRightTab.PROBLEMS && state.activePane == CloudPaneTab.PREVIEW -> "PROBLEMS"
           state.activePane == CloudPaneTab.PREVIEW -> "PREVIEW"
           state.activePane == CloudPaneTab.AGENT -> "AGENT"
@@ -569,10 +557,6 @@ fun CloudWorkspaceScreen(
             "AGENT" -> {
               rightTab = WorkspaceRightTab.AGENT
               viewModel.selectPane(CloudPaneTab.AGENT)
-            }
-            "CHAT" -> {
-              rightTab = WorkspaceRightTab.CHAT
-              viewModel.selectPane(CloudPaneTab.PREVIEW)
             }
             "PROBLEMS" -> {
               rightTab = WorkspaceRightTab.PROBLEMS
@@ -740,7 +724,6 @@ fun CloudWorkspaceScreen(
           )
         },
         agentContent = { renderAgent(Modifier.fillMaxSize()) },
-        chatContent = { renderProjectChat(Modifier.fillMaxSize()) },
         problemsContent = { renderProblems(Modifier.fillMaxSize()) },
         problemCount = problems.size,
         onOpenCommandPalette = viewModel::openCommandPalette,
@@ -1022,7 +1005,7 @@ fun CloudWorkspaceScreen(
                           contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                           modifier = Modifier.heightIn(min = 36.dp).testTag("workspace_overlay_right_toggle"),
                         ) {
-                          Text("Preview / AI / Chat", style = MaterialTheme.typography.labelSmall)
+                          Text("Preview / AI", style = MaterialTheme.typography.labelSmall)
                         }
                       }
                       HorizontalDivider(color = ocongColors.ideBorder)
@@ -1048,7 +1031,6 @@ fun CloudWorkspaceScreen(
                           onSelectTab = { rightTab = it },
                           previewContent = { renderPreview(Modifier.fillMaxSize()) },
                           agentContent = { renderAgent(Modifier.fillMaxSize()) },
-                          chatContent = { renderProjectChat(Modifier.fillMaxSize()) },
                           problemsContent = { renderProblems(Modifier.fillMaxSize()) },
                           problemCount = problems.size,
                           previewTabTag = "cloud_tab_preview",
@@ -1125,7 +1107,6 @@ fun CloudWorkspaceScreen(
                           },
                           previewContent = { renderPreview(Modifier.fillMaxSize()) },
                           agentContent = { renderAgent(Modifier.fillMaxSize()) },
-                          chatContent = { renderProjectChat(Modifier.fillMaxSize()) },
                           problemsContent = { renderProblems(Modifier.fillMaxSize()) },
                           problemCount = problems.size,
                           previewTabTag = "cloud_tab_preview",
@@ -1207,7 +1188,6 @@ fun CloudWorkspaceScreen(
                           listOf(
                             Triple(WorkspaceRightTab.PREVIEW, CloudPaneTab.PREVIEW.tag, "Preview"),
                             Triple(WorkspaceRightTab.AGENT, CloudPaneTab.AGENT.tag, "Agent AI"),
-                            Triple(WorkspaceRightTab.CHAT, WorkspaceRightTab.CHAT.tag, "Project Chat"),
                             Triple(
                               WorkspaceRightTab.PROBLEMS,
                               WorkspaceRightTab.PROBLEMS.tag,
@@ -1280,7 +1260,6 @@ fun CloudWorkspaceScreen(
                               when (rightTab) {
                                 WorkspaceRightTab.PREVIEW -> renderPreview(Modifier.fillMaxSize())
                                 WorkspaceRightTab.AGENT -> renderAgent(Modifier.fillMaxSize())
-                                WorkspaceRightTab.CHAT -> renderProjectChat(Modifier.fillMaxSize())
                                 WorkspaceRightTab.PROBLEMS -> renderProblems(Modifier.fillMaxSize())
                               }
                             }
@@ -1370,23 +1349,6 @@ fun CloudWorkspaceScreen(
                             }
                           }
 
-                          val chatSelected = isRightPaneActive && rightTab == WorkspaceRightTab.CHAT
-                          Surface(
-                            onClick = {
-                              portraitOverlayExplorerOpen = false
-                              rightTab = WorkspaceRightTab.CHAT
-                              viewModel.selectPane(CloudPaneTab.PREVIEW)
-                            },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (chatSelected) ocongColors.indigoActiveBg else ocongColors.ideBgPanel,
-                            border = BorderStroke(1.dp, if (chatSelected) ocongColors.accent else ocongColors.ideBorder),
-                            modifier = Modifier.heightIn(min = 40.dp).testTag(WorkspaceRightTab.CHAT.tag),
-                          ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                              Text("Project Chat", style = MaterialTheme.typography.labelMedium, fontWeight = if (chatSelected) FontWeight.Bold else FontWeight.Medium, color = ocongColors.textPrimary)
-                            }
-                          }
-
                           val problemsSelected = isRightPaneActive && rightTab == WorkspaceRightTab.PROBLEMS
                           Surface(
                             onClick = {
@@ -1415,8 +1377,6 @@ fun CloudWorkspaceScreen(
                           when {
                             state.activePane == CloudPaneTab.AGENT || (isRightPaneActive && rightTab == WorkspaceRightTab.AGENT) ->
                               renderAgent(Modifier.fillMaxSize())
-                            isRightPaneActive && rightTab == WorkspaceRightTab.CHAT ->
-                              renderProjectChat(Modifier.fillMaxSize())
                             isRightPaneActive && rightTab == WorkspaceRightTab.PROBLEMS ->
                               renderProblems(Modifier.fillMaxSize())
                             state.activePane == CloudPaneTab.PREVIEW ->
@@ -1765,15 +1725,6 @@ fun CloudWorkspaceScreen(
         ) {
           rightTab = WorkspaceRightTab.AGENT
           viewModel.selectPane(CloudPaneTab.AGENT)
-        },
-        WorkspaceCommandAction(
-          id = "cloud_open_chat",
-          title = "Buka Project Chat",
-          category = "AI",
-          keywords = "chat ai",
-        ) {
-          rightTab = WorkspaceRightTab.CHAT
-          viewModel.selectPane(CloudPaneTab.PREVIEW)
         },
         WorkspaceCommandAction(
           id = "cloud_import_zip",

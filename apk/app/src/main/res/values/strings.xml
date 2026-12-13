@@ -90,8 +90,6 @@
     <string name="placeholder_editor_code">Mulai menulis atau tempel kode di sini...</string>
     <string name="placeholder_preview_php_query">Query (page=home&amp;id=1)</string>
     <string name="placeholder_preview_php_post">POST body atau JSON (contoh: name=ocong)</string>
-    <string name="placeholder_project_chat">Tanya tentang %1$s...</string>
-    <string name="placeholder_project_chat_default_target">project ini</string>
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
     <string name="placeholder_editor_goto_line" translatable="false">Contoh: 42 atau 42:8</string>
     <string name="placeholder_css_hex_input" translatable="false">#6366F1 atau #6366F1FF</string>

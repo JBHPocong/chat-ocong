@@ -55,7 +55,5 @@
     <string name="placeholder_editor_code">ここにコードを入力または貼り付け...</string>
     <string name="placeholder_preview_php_query">クエリ (page=home&amp;id=1)</string>
     <string name="placeholder_preview_php_post">POST 本文または JSON（例: name=ocong）</string>
-    <string name="placeholder_project_chat">%1$sについて質問する...</string>
-    <string name="placeholder_project_chat_default_target">このプロジェクト</string>
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
 </resources>

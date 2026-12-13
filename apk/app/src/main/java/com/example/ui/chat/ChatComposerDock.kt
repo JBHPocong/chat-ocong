@@ -1,5 +1,6 @@
 package com.example.ui.chat
 
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -55,10 +56,13 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.media.ClipboardPasteHelper
 import com.example.ui.theme.LocalOcongColors
 import com.example.ui.theme.OcongPlaceholderText
 
@@ -89,8 +94,10 @@ fun ChatComposerDock(
   isCompactHeight: Boolean = false,
   onRetryAttachment: (String) -> Unit = {},
   onPreviewPendingAttachment: ((PendingChatAttachment) -> Unit)? = null,
+  onPasteUris: (List<Uri>) -> Unit = {},
 ) {
   val ocongColors = LocalOcongColors.current
+  val context = LocalContext.current
   var toolsMenuExpanded by remember { mutableStateOf(false) }
   var isInputFocused by remember { mutableStateOf(false) }
   val tightIme = isImeVisible && isCompactHeight
@@ -357,16 +364,32 @@ fun ChatComposerDock(
                 .weight(1f)
                 .onFocusChanged { isInputFocused = it.isFocused }
                 .onPreviewKeyEvent { keyEvent ->
-                  if (uiState.enterToSend &&
-                    canTriggerSend &&
+                  when {
                     keyEvent.type == KeyEventType.KeyDown &&
-                    (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
-                    !keyEvent.isShiftPressed
-                  ) {
-                    onSendOrStop()
-                    true
-                  } else {
-                    false
+                      keyEvent.key == Key.V &&
+                      (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) -> {
+                      val clipResult = ClipboardPasteHelper.readPrimaryClip(context)
+                      if (clipResult.hasAnySupportedContent) {
+                        if (!clipResult.pastedText.isNullOrEmpty()) {
+                          onComposerInputChange(uiState.composerInput + clipResult.pastedText)
+                        }
+                        if (clipResult.attachmentUris.isNotEmpty()) {
+                          onPasteUris(clipResult.attachmentUris)
+                        }
+                        true
+                      } else {
+                        false
+                      }
+                    }
+                    uiState.enterToSend &&
+                      canTriggerSend &&
+                      keyEvent.type == KeyEventType.KeyDown &&
+                      (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
+                      !keyEvent.isShiftPressed -> {
+                      onSendOrStop()
+                      true
+                    }
+                    else -> false
                   }
                 }
                 .testTag("chat_composer_input"),

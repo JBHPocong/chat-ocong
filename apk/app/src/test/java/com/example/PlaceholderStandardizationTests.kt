@@ -73,7 +73,6 @@ import com.example.ui.workspace.WorkspaceCommandAction
 import com.example.ui.workspace.WorkspaceEditorPane
 import com.example.ui.workspace.WorkspaceExplorerPane
 import com.example.ui.workspace.WorkspacePreviewPane
-import com.example.ui.workspace.WorkspaceProjectChatPanel
 import com.example.ui.workspace.WorkspaceTerminalPane
 import java.util.Locale
 import kotlin.math.max
@@ -645,14 +644,6 @@ class PlaceholderStandardizationTests {
               onOpenCheckpoints = {},
             )
           }
-          Box(modifier = Modifier.width(420.dp).height(260.dp)) {
-            WorkspaceProjectChatPanel(
-              projectId = "p1",
-              projectName = "Demo",
-              activeFilePath = "app.ts",
-              activeFileContent = "export const ok = true;",
-            )
-          }
           Box(modifier = Modifier.width(420.dp).height(300.dp)) {
             WorkspacePreviewPane(
               files = listOf(WorkspaceFileEntry(path = "index.php", content = "<?php echo 'ok';")),
@@ -704,9 +695,6 @@ class PlaceholderStandardizationTests {
     assertTrue(
       composeRule.onAllNodesWithText("e.g. Add form validation & dark toggle in app.js").fetchSemanticsNodes().isEmpty(),
     )
-
-    composeRule.onNodeWithTag("project_chat_input").performScrollTo()
-    composeRule.onNodeWithText("Ask about app.ts...").assertIsDisplayed()
 
     composeRule.onNodeWithTag("preview_php_query_input").performScrollTo()
     composeRule.onNodeWithText("Query (page=home&id=1)").assertIsDisplayed()
@@ -807,33 +795,22 @@ class PlaceholderStandardizationTests {
             onToggleVoiceInput = {},
             onSendOrStop = {},
           )
-          Box(modifier = Modifier.fillMaxWidth().height(260.dp)) {
-            WorkspaceProjectChatPanel(
-              projectId = "p1",
-              projectName = "Demo",
-              activeFilePath = "",
-              activeFileContent = "",
-            )
-          }
         }
       }
     }
 
     composeRule.waitForIdle()
     composeRule.onNodeWithText("Tanya Ocong AI").assertIsDisplayed()
-    composeRule.onNodeWithText("Tanya tentang project ini...").assertIsDisplayed()
 
     // Switch live to English
     langCode = "en"
     composeRule.waitForIdle()
     composeRule.onNodeWithText("Ask Ocong AI").assertIsDisplayed()
-    composeRule.onNodeWithText("Ask about this project...").assertIsDisplayed()
 
     // Switch live to Japanese
     langCode = "ja"
     composeRule.waitForIdle()
     composeRule.onNodeWithText("Ocong AI に質問する").assertIsDisplayed()
-    composeRule.onNodeWithText("このプロジェクトについて質問する...").assertIsDisplayed()
 
     // Switch live to Javanese
     langCode = "jv"
