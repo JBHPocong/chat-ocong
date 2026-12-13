@@ -389,6 +389,9 @@ fun ChatScreen(
               dataBase64 = p.dataBase64,
             )
         },
+        onPasteUris = { uris ->
+          if (uris.isNotEmpty()) onUploadUris(context, uris)
+        },
         modifier = paneModifier,
       )
     }
@@ -601,6 +604,7 @@ private fun ChatConversationPane(
   onPreviewImage: ((UploadedFileDto) -> Unit)? = null,
   onRetryAttachment: (String) -> Unit = {},
   onPreviewPendingAttachment: ((PendingChatAttachment) -> Unit)? = null,
+  onPasteUris: (List<Uri>) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val ocongColors = LocalOcongColors.current
@@ -991,7 +995,7 @@ private fun ChatConversationPane(
       isCompactHeight = isCompactHeight,
       onRetryAttachment = onRetryAttachment,
       onPreviewPendingAttachment = onPreviewPendingAttachment,
-      onPasteUris = { uris -> onUploadUris(context, uris) },
+      onPasteUris = onPasteUris,
     )
   }
 }
