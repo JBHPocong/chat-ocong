@@ -279,7 +279,7 @@ test('Test B: Fixed English overrides Indonesian persona slang, has single FINAL
     assert.ok(capturedSystemPrompt.includes('CRITICAL GLOBAL LANGUAGE DIRECTIVE — HIGHEST PRIORITY'));
     assert.ok(capturedSystemPrompt.includes('English / en'));
     assert.ok(capturedSystemPrompt.includes('ZERO ACCIDENTAL MANDARIN'));
-    assert.ok(capturedSystemPrompt.includes('gw/lu'));
+    assert.ok(capturedSystemPrompt.includes('Ocong AI PREMIUM'));
     assert.equal((capturedSystemPrompt.match(/\[FINAL_LANGUAGE_OVERRIDE\]/g) || []).length, 1);
 
     assert.equal(visibleText.includes('先检查请求'), false);

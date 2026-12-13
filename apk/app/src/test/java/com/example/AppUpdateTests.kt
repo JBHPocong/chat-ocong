@@ -398,7 +398,6 @@ class AppUpdateTests {
         id = 42L,
         email = "user@chatocong.id",
         username = "ocongdev",
-        displayName = "Ocong Dev",
         plan = "pro",
         authProvider = "email",
       )

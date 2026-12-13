@@ -3131,7 +3131,7 @@
     }
 
     if (!trimmed && atts.length === 0) {
-      showToast('Pesan nggak boleh kosong woy!', 'error');
+      showToast('Pesan tidak boleh kosong.', 'error');
       return;
     }
 
@@ -3249,20 +3249,20 @@
       }
     }
     if (!msg) return 'Gagal menghubungi server.';
-    if (/^(Woy,|API key|Model Gemini|Model Groq|Model NVIDIA|Model AI|Akses ke model|Limit request|Server Gemini|Server Groq|Server NVIDIA|Koneksi ke Gemini|Koneksi ke Groq|Koneksi ke NVIDIA|Koneksi terputus|Koneksi streaming|Request ditolak|Provider AI|Stream respons AI|Koneksi ke server AI)/i.test(msg)) {
+    if (/^(API key|Model Gemini|Model Groq|Model NVIDIA|Model AI|Akses ke model|Limit request|Server Gemini|Server Groq|Server NVIDIA|Koneksi ke Gemini|Koneksi ke Groq|Koneksi ke NVIDIA|Koneksi terputus|Koneksi streaming|Request ditolak|Provider AI|Stream respons AI|Koneksi ke server AI)/i.test(msg)) {
       return msg;
     }
     if (/failed to fetch|networkerror|load failed|network connection|err_network|err_connection/i.test(msg)) {
-      return 'Koneksi jaringan ke server terputus saat memproses respons. Cek internetmu lalu pencet "Coba Lagi".';
+      return 'Koneksi jaringan ke server terputus saat memproses respons. Cek internet Anda lalu pencet "Coba Lagi".';
     }
     if (/429|RESOURCE_EXHAUSTED|Too Many Requests|quota exceeded/i.test(msg)) {
       const delayJsonMatch = msg.match(/"retryDelay"\s*:\s*"([^"]+)"/i);
       const retryInMatch = msg.match(/retry in\s+([0-9hms.]+)/i);
       const retryHuman = formatRetryDelayId((delayJsonMatch && delayJsonMatch[1]) || (retryInMatch && retryInMatch[1]) || '');
       if (retryHuman) {
-        return `Woy, kuota/rate limit AI lagi penuh nih! Coba lagi sekitar ${retryHuman} lagi ya.`;
+        return `Kuota atau rate limit AI sedang penuh. Silakan coba lagi sekitar ${retryHuman} lagi.`;
       }
-      return 'Woy, kuota/rate limit AI lagi penuh nih! Tunggu sebentar sebelum coba lagi.';
+      return 'Kuota atau rate limit AI sedang penuh. Silakan tunggu sebentar sebelum mencoba lagi.';
     }
     if (/PERMISSION_DENIED|API_KEY_INVALID/i.test(msg)) {
       return 'API key AI ditolak atau belum valid nih. Cek konfigurasi Secret server ya.';
@@ -3322,7 +3322,7 @@
     }));
 
     if (!isContinuation && !promptText && attachmentsCopy.length === 0 && !regenerateId && !editMessageId) {
-      showToast('Kirim kode atau pertanyaan dulu woy!', 'error');
+      showToast('Silakan kirim pesan atau potongan kode terlebih dahulu.', 'error');
       return;
     }
 
@@ -3664,6 +3664,9 @@
           tool: state.activeTool,
           thinkingMode: state.thinkingMode,
           temporary: state.temporaryMode,
+          timeZone: (() => {
+            try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch { return undefined; }
+          })(),
           attachments: attachmentsCopy.map((a) => ({
             name: a.name,
             type: a.type,
@@ -6350,7 +6353,7 @@
   function toggleSpeechRecognition() {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
-      showToast('Browser lu belum mendukung input suara (Web Speech API).', 'error');
+      showToast('Browser Anda belum mendukung input suara (Web Speech API).', 'error');
       return;
     }
 

@@ -61,8 +61,10 @@ const CONVERSATIONAL_STOPWORDS = new Set([
   'halo', 'hai', 'hello', 'hi', 'hey', 'pagi', 'siang', 'sore', 'malam', 'selamat',
   'sibuk', 'gak', 'nggak', 'enggak', 'ga', 'yaa', 'thanks', 'makasih', 'terima', 'kasih', 'ok', 'oke', 'sip', 'mantap', 'siap',
   'yang', 'yg', 'dan', 'atau', 'serta', 'juga', 'pun', 'nya',
-  'dong', 'nih', 'sih', 'kah', 'lah', 'ya', 'yah', 'min', 'bro', 'cuy', 'bang', 'cong',
-  'ocong', 'gw', 'gue', 'aku', 'saya', 'lu', 'lo', 'kamu', 'anda', 'kita', 'kami',
+  'dong', 'nih', 'sih', 'kah', 'lah', 'ya', 'yah', 'min', 'bro', 'cuy', 'bang', 'cong', 'deh', 'bgt', 'banget',
+  'ocong', 'gw', 'gue', 'aku', 'saya', 'lu', 'lo', 'kamu', 'anda', 'kita', 'kami', 'ku',
+  'emang', 'memang', 'katanya', 'bener', 'beneran', 'betul', 'btl', 'kok', 'punya', 'beda', 'berbeda', 'bedanya',
+  'berubah', 'sebelumnya', 'ada', 'sudah', 'udah', 'sdh', 'udh', 'keluar', 'mendapat', 'dapat',
   // English
   'what', 'whats', "what's", 'who', 'whos', "who's", 'where', 'when', 'why', 'how', 'which',
   'find', 'search', 'lookup', 'look', 'check', 'tell', 'show', 'explain', 'give', 'discover',
@@ -72,7 +74,7 @@ const CONVERSATIONAL_STOPWORDS = new Set([
   'about', 'regarding', 'for', 'from', 'with', 'into', 'onto', 'upon', 'around',
   'the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been', 'being',
   'in', 'on', 'at', 'of', 'to', 'by', 'and', 'or', 'as', 'if', 'this', 'that', 'these', 'those',
-  'please', 'me', 'my', 'your', 'can', 'could', 'would', 'should', 'do', 'does', 'did'
+  'please', 'me', 'my', 'your', 'mine', 'different', 'changed', 'can', 'could', 'would', 'should', 'do', 'does', 'did'
 ]);
 
 const PLATFORM_GENERIC_WORDS = new Set([
@@ -86,17 +88,18 @@ const ROLE_OR_INTENT_GENERIC_WORDS = new Set([
   'developer', 'developers', 'dev', 'pengembang', 'pembuat', 'creator', 'author',
   'maintainer', 'maintainers', 'pemilik', 'owner', 'founder', 'pendiri',
   'admin', 'contributor', 'contributors', 'kontributor', 'pencipta', 'penulis',
-  'versi', 'version', 'versions', 'terbaru', 'terkini', 'latest', 'newest', 'recent', 'current',
-  'update', 'updates', 'updated', 'rilis', 'release', 'releases', 'changelog', 'changelogs',
+  'versi', 'version', 'versions', 'terbaru', 'terbarunya', 'terkini', 'latest', 'newest', 'recent', 'current',
+  'update', 'updates', 'updated', 'rilis', 'rilisnya', 'release', 'releases', 'released', 'dirilis', 'changelog', 'changelogs', 'perubahan', 'perubahannya',
   'download', 'unduh', 'link', 'repo', 'repository', 'repositories', 'repositori',
   'source', 'code', 'kode', 'sumber', 'sumbernya', 'referensi', 'referensinya', 'tautan', 'dokumentasi', 'docs', 'documentation', 'panduan', 'guide',
-  'resmi', 'official', 'aktif', 'dikembangkan', 'maintained', 'status', 'layanan', 'service', 'beberapa'
+  'resmi', 'official', 'aktif', 'dikembangkan', 'maintained', 'status', 'layanan', 'service', 'beberapa',
+  'benchmark', 'benchmarks', 'leaderboard', 'leaderboards', 'skor', 'score', 'eval', 'evaluasi'
 ]);
 
 const TECH_GENERIC_CONTEXT_WORDS = new Set([
   'kernel', 'rom', 'os', 'firmware', 'aplikasi', 'app', 'apps', 'software', 'program',
   'sistem', 'system', 'proyek', 'project', 'projects', 'library', 'framework', 'package',
-  'tool', 'tools', 'plugin', 'modul', 'module', 'android', 'linux', 'xiaomi', 'device', 'perangkat',
+  'tool', 'tools', 'plugin', 'modul', 'module', 'model', 'fitur', 'android', 'linux', 'xiaomi', 'device', 'perangkat',
   'teknologi', 'technology', 'ekonomi', 'economy', 'politik', 'olahraga', 'sports',
   'bisnis', 'business', 'keuangan', 'finance', 'nasional', 'internasional'
 ]);
@@ -396,12 +399,12 @@ export function analyzeWebSearchRequest(rawInput, options = {}) {
   let intentType = 'general_search';
   const hasDeveloperIntent = /\b(developer|dev|pengembang|pembuat|creator|author|maintainer|pemilik|owner|founder|pendiri|admin|kontributor|contributor|pencipta|penulis|who\s+(?:created|made|maintains|develops)|siapa\s+(?:yang\s+(?:buat|bikin|kembang(?:in|kan)|pegang|urus)))\b/i.test(lower);
   const hasRepoIntent = /\b(repo(?:sitory|sitories|sitori)?|source\s+code|kode\s+sumber|github|gitlab|bitbucket|codeberg|sourceforge)\b/i.test(lower);
-  const hasVersionIntent = /\b(versi\s+(?:terbaru|terkini|paling\s+baru|saat\s+ini|latest|\d+(?:\.\d+)*)|latest\s+version|newest\s+version|rilis\s+(?:baru|terbaru)|release(?:\s+notes)?|changelog|update(?:\s+terbaru)?|v\d+\.\d+)\b/i.test(lower);
+  const hasVersionIntent = /\b(versi\s+(?:[a-z0-9._-]+\s+)?(?:terbaru|terkini|paling\s+baru|saat\s+ini|latest|\d+(?:\.\d+)*)|versi\s+terbaru(?:nya)?|latest\s+(?:[a-z0-9._-]+\s+)?version|newest\s+version|rilis\s+(?:[a-z0-9._-]+\s+)?(?:baru|terbaru)|release(?:\s+notes)?|changelog|perubahan(?:nya)?|apa\s+(?:yang\s+)?berubah|dari\s+versi\s+sebelumnya|update(?:\s+(?:baru|terbaru))?|v\d+\.\d+)\b/i.test(lower);
   const hasDocsIntent = /\b(dokumentasi(?:\s+resmi)?|official\s+docs?|documentation|panduan\s+resmi|where\s+is|di\s*mana|dimana)\b/i.test(lower);
-  const hasStatusIntent = /\b(masih\s+aktif|aktif\s+dikembangkan|masih\s+dikembangkan|masih\s+maintained|masih\s+di-?update|discontinued|deprecated|archived)\b/i.test(lower);
+  const hasStatusIntent = /\b(masih\s+aktif|aktif\s+dikembangkan|masih\s+dikembangkan|masih\s+maintained|masih\s+di-?update|masih\s+berlaku|discontinued|deprecated|archived)\b/i.test(lower);
   const hasIdentityQuestion = /^(?:siapa(?:kah)?|who(?:'s|\s+is|\s+are))\b/i.test(lower);
   const hasDefinitionQuestion = /^(?:apa(?:kah)?\s+(?:itu|pengertian|yang\s+dimaksud\s+dengan)|what\s+is|what\s+are)\b/i.test(lower);
-  const hasNewsOrCurrentFactIntent = /\b(berita(?:\s+(?:terbaru|terkini|hari\s+ini|minggu\s+ini|bulan\s+ini|tahun\s+ini))?|kabar(?:\s+(?:terbaru|terkini))?|news|headlines?|breaking|berapa\s+harga|harga\s+(?:sekarang|terbaru|hari\s+ini|saat\s+ini)|kurs\s+|cuaca\s+|jadwal\s+|siapa\s+(?:juara|pemenang|presiden|ceo)|status\s+(?:layanan|server|api|sistem|jaringan)[\s\S]{0,40}(?:sekarang|saat\s+ini|hari\s+ini|down)|informasi\s+(?:terbaru|terkini)|aktual)\b/i.test(lower);
+  const hasNewsOrCurrentFactIntent = /\b(berita(?:\s+(?:terbaru|terkini|hari\s+ini|minggu\s+ini|bulan\s+ini|tahun\s+ini))?|kabar(?:\s+(?:terbaru|terkini))?|news|headlines?|breaking|berapa\s+harga|harga\s+(?:sekarang|terbaru|hari\s+ini|saat\s+ini)|kurs\s+|cuaca\s+|jadwal\s+|siapa\s+(?:juara|pemenang|presiden|ceo)|status\s+(?:layanan|server|api|sistem|jaringan)[\s\S]{0,40}(?:sekarang|saat\s+ini|hari\s+ini|down)|informasi\s+(?:terbaru|terkini)|benchmark(?:s|nya)?|leaderboard(?:s)?|aktual)\b/i.test(lower);
   const hasCodingOrTechDocsIntent = /\b(bantu(?:in)?\s+(?:gw|aku|saya|gue|kita)?\s*(?:bikin|buat)|bikin(?:in)?\s+kode|buat(?:kan)?\s+kode|kode\s+\w+|coding|ngoding|script|skrip|tutorial|implement(?:asi)?|best\s+practices?|php|javascript|typescript|python|golang|rust|java|kotlin|swift|sql|html|css|react|vue|nextjs|node\.?js|express|laravel|tailwind|password_hash|oauth|jwt)\b/i.test(lower);
   const hasConceptualTechIntent = /\b(jelaskan(?:\s+konsep|\s+cara\s+kerja)?|bagaimana\s+cara\s+kerja|explain(?:\s+how)?|how\s+does|konsep|arsitektur|architecture|overview|perbedaan|difference\s+between|\bvs\b|recursion|rekursi|closure|hoisting|polymorphism|inheritance|algorithm|algoritma)\b/i.test(lower) ||
     /^(?:apa(?:kah)?\s+itu|what\s+is)\s+(?:a\s+)?(?:(?:linux\s+)?kernel|linux|ram|cpu|gpu|html|css|javascript|closure|recursion)\b/i.test(lower);
@@ -832,9 +835,12 @@ export function buildPrimarySearchQuery(analysis) {
   if (!mainEntity) {
     // Fallback: strip leading question words while keeping core meaningful words
     const stripped = analysis.rawQuery
-      .replace(/^(?:apa(?:kah)?\s+itu|siapa(?:kah)?\s+itu|cari(?:kan)?|temukan|tolong\s+cari(?:kan)?)\s+/i, '')
+      .replace(/^(?:apa(?:kah)?\s+itu|siapa(?:kah)?\s+itu|cari(?:kan)?|temukan|tolong\s+cari(?:kan)?|emang|memang|katanya)\s+/i, '')
       .replace(/[?!.]+$/g, '')
       .trim();
+    if (analysis.contextHints.length > 0 && analysis.intentType === 'version_or_release') {
+      return `${analysis.contextHints.join(' ')} latest version release ${temporalTag || dt.currentYear}`.replace(/\s+/g, ' ').trim();
+    }
     if (temporalTag && !/\b20\d{2}\b/.test(stripped)) {
       return `${stripped} ${temporalTag}`.trim();
     }

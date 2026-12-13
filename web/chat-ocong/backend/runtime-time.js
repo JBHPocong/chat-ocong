@@ -62,8 +62,24 @@ function shiftCalendarDate(year, month, day, deltaDays) {
  *   isoTimestamp: string
  * }}
  */
+/**
+ * Validate an IANA timezone string and fall back to DEFAULT_RUNTIME_TIMEZONE if invalid.
+ * @param {string} [timeZone]
+ * @returns {string}
+ */
+export function normalizeRuntimeTimeZone(timeZone) {
+  const candidate = String(timeZone || '').trim();
+  if (!candidate) return DEFAULT_RUNTIME_TIMEZONE;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: candidate });
+    return candidate;
+  } catch {
+    return DEFAULT_RUNTIME_TIMEZONE;
+  }
+}
+
 export function getRuntimeDateTimeContext(now = new Date(), timeZone = DEFAULT_RUNTIME_TIMEZONE) {
-  const safeZone = String(timeZone || DEFAULT_RUNTIME_TIMEZONE).trim() || DEFAULT_RUNTIME_TIMEZONE;
+  let safeZone = normalizeRuntimeTimeZone(timeZone);
   const parsedDate = now instanceof Date ? now : new Date(now ?? Date.now());
   const dateObj = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
 
@@ -102,6 +118,7 @@ export function getRuntimeDateTimeContext(now = new Date(), timeZone = DEFAULT_R
     minute = String(map.minute || '00').padStart(2, '0');
     second = String(map.second || '00').padStart(2, '0');
   } catch {
+    safeZone = DEFAULT_RUNTIME_TIMEZONE;
     // Fallback manual UTC+7 conversion if Intl timezone data is unavailable
     const jakartaMs = dateObj.getTime() + 7 * 60 * 60 * 1000;
     const jDate = new Date(jakartaMs);

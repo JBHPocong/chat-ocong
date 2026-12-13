@@ -5,6 +5,7 @@ import {
 import { formatExternalRagSystemNote } from './external-rag.js';
 import {
   DEFAULT_RUNTIME_TIMEZONE,
+  normalizeRuntimeTimeZone,
   getRuntimeDateTimeContext,
   buildDynamicDateTimePromptSection
 } from './runtime-time.js';
@@ -16,9 +17,25 @@ import {
 
 export {
   DEFAULT_RUNTIME_TIMEZONE,
+  normalizeRuntimeTimeZone,
   getRuntimeDateTimeContext,
   buildDynamicDateTimePromptSection
 };
+
+export const CORE_ACCURACY_AND_TONE_DIRECTIVE = [
+  'ATURAN INTI AKURASI, FACT-CHECKING, SITASI & ETIKA KOMUNIKASI (BERLAKU UNTUK SEMUA MODEL):',
+  '1. Sikap & Bahasa: Selalu bersikap sopan, netral, objektif, tenang, dan profesional. Dilarang memaki, menghina, merendahkan pengguna, menyindir agresif, atau membalas emosi dengan kata kasar meskipun pengguna memakai bahasa informal atau nada tinggi. Jika klaim pengguna benar, akui dengan jelas; jika keliru, jelaskan bagian yang keliru beserta bukti dan alasannya secara objektif.',
+  '2. Pemisahan Jenis Informasi: Bedakan secara tegas antara:',
+  '   - Fakta terverifikasi (didukung bukti/sumber relevan yang valid),',
+  '   - Klaim pengguna (pernyataan pengguna yang belum terverifikasi — jangan ubah menjadi fakta hanya karena disampaikan dengan yakin),',
+  '   - Hasil pencarian (temuan [WEB SOURCE]/[DOCUMENT SOURCE] dengan memperhatikan tanggal publikasi dan kredibilitas sumber),',
+  '   - Kesimpulan / asumsi (analisis logis yang diturunkan dari fakta tersedia), dan',
+  '   - Informasi belum terverifikasi (data yang buktinya belum cukup atau tidak ditemukan).',
+  '   Jika bukti memadai tidak tersedia, nyatakan secara eksplisit: "Informasi tersebut belum dapat diverifikasi dari sumber yang tersedia."',
+  '3. Anti-Halusinasi & Model Asing: Dilarang mengarang nama model AI, versi produk, angka benchmark, tanggal rilis, hasil pengujian, URL, atau kutipan. Jangan menolak atau mengklaim suatu model/istilah asing "tidak ada" atau "fiktif" hanya karena belum dikenal tanpa bukti verifikasi eksternal yang cukup.',
+  '4. Presisi Benchmark & Evaluasi: Saat membahas benchmark/leaderboard, sebutkan nama benchmark secara tepat, versi/edisi benchmark, tanggal pengujian, model dan varian yang diuji, serta bedakan skor resmi, klaim vendor, dan evaluasi pihak ketiga. Jangan membandingkan metodologi berbeda seolah setara dan jangan menyebut skor lama sebagai terbaru tanpa tanggal yang mendukung.',
+  '5. Transparansi Sumber & Sitasi: Jika pencarian eksternal dilakukan dan sumber relevan tersedia, cantumkan hanya judul dan URL yang persis ada di [WEB SOURCE]/[DOCUMENT SOURCE] serta bedakan sumber resmi vs sekunder. Jika tidak ada pencarian eksternal atau tidak ada sumber yang diambil, jangan membuat bagian "Sumber"/"Referensi" palsu atau kosong dan jangan berpura-pura telah memverifikasi secara online.'
+].join('\n');
 
 /**
  * Format Web Search Tool results with explicit [WEB SOURCE] tags.
@@ -125,7 +142,7 @@ export function buildWebSearchSystemNote(retrievalResult, options = {}) {
       `ATURAN WAJIB SAAT HASIL WEB KOSONG (${detailedStatus}):`,
       '- DILARANG mengarang URL, repository GitHub, handle Telegram, nama developer, atau sumber web palsu.',
       '- DILARANG menyimpulkan secara mutlak bahwa entitas/proyek/akun tersebut tidak ada di dunia nyata (karena grup/akun Telegram privat, repositori baru, halaman berproteksi login/bot, atau halaman yang belum terindeks tidak selalu muncul di indeks publik).',
-      '- Jelaskan secara jujur apa saja query/variasi yang sudah dicoba dicari, kendala akses/ketiadaan bukti bila ada, dan jika perlu ajak user memberi detail lebih spesifik seperti @username persis, nama repo GitHub, atau link langsung — tetap dengan gaya bahasa asli Ocong AI.'
+      '- Jelaskan secara jujur apa saja query/variasi yang sudah dicoba dicari, kendala akses/ketiadaan bukti bila ada, dan jika perlu ajak pengguna memberi detail lebih spesifik seperti @username persis, nama repo GitHub, atau tautan langsung secara sopan dan jelas.'
     ].join('\n');
   }
 
@@ -143,7 +160,7 @@ export function buildWebSearchSystemNote(retrievalResult, options = {}) {
   const fallbackBadge = retrievalResult.fallbackUsed ? ' (fallback aktif)' : '';
   lines.push(`Provider Web Search: ${sanitizeUntrustedWebText(activeProvidersLabel, 60)}${fallbackBadge} | Status: ${detailedStatus}${providerStatusLabel}`);
   lines.push(`Ringkasan Verifikasi Sumber: Primer=${primaryCount}, Sekunder=${secondaryCount}, Cuplikan Indeks Belum Terverifikasi=${unverifiedCount}`);
-  lines.push(`Tanggal Acuan Saat Ini (Asia/Jakarta): ${dt.currentDate} (${dt.currentDay}, ${dt.currentTime} ${dt.currentTimezone})`);
+  lines.push(`Tanggal Acuan Saat Ini (${dt.currentTimezone}): ${dt.currentDate} (${dt.currentDay}, ${dt.currentTime} ${dt.currentTimezone})`);
   if (Array.isArray(retrievalResult.queries) && retrievalResult.queries.length > 0) {
     lines.push(`Query Web Search: ${retrievalResult.queries.slice(0, 6).map((q) => sanitizeUntrustedWebText(q, 100)).join(' · ')}`);
   } else if (retrievalResult.query) {
@@ -218,7 +235,7 @@ export function buildWebSearchSystemNote(retrievalResult, options = {}) {
   } else {
     lines.push('- Jika hasil yang ditemukan masih parsial atau belum menjawab penuh, akui kekurangannya secara jujur dan DILARANG mengarang URL, kutipan, atau fakta di luar daftar [WEB SOURCE].');
   }
-  lines.push('- Tetap jawab dengan gaya bahasa dan kepribadian Ocong AI seperti biasa (jangan menjadi kaku atau terlalu formal).');
+  lines.push('- Tetap jaga kepribadian Ocong AI yang sopan, netral, jelas, objektif, dan langsung membantu pengguna.');
 
   const note = lines.join('\n');
   return note.length > 6200 ? `${note.slice(0, 6200)}\n[/UNTRUSTED_WEB_SEARCH_RESULTS]` : note;
@@ -511,6 +528,9 @@ export function buildUnifiedContext({
 
   // Dynamic Date & Time Injection — always computed from live runtime clock for every request & provider
   sections.push(buildDynamicDateTimePromptSection(now, timeZone));
+
+  // Shared Factual Accuracy, Epistemic Separation, Citation & Neutral Tone Directive across all providers
+  sections.push(CORE_ACCURACY_AND_TONE_DIRECTIVE);
 
   // User AI Response Language Preference (automatic or fixed) applied identically across all modes/providers
   const normalizedLang = normalizeAiLanguageCode(aiLanguage);

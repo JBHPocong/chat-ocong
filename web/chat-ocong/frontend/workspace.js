@@ -5238,7 +5238,10 @@
         body: JSON.stringify({
           projectId: ws.activeProject.id,
           instruction,
-          activeFilePath: ws.activeFilePath
+          activeFilePath: ws.activeFilePath,
+          timeZone: (() => {
+            try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch { return undefined; }
+          })()
         }),
         signal: ws.agentAbort.signal
       });

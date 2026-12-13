@@ -1536,7 +1536,9 @@ const CONTEXT_ENTITY_STOPWORDS = new Set([
   'memang', 'tentu', 'jelas', 'sama', 'juga', 'lagi', 'nih', 'sih', 'dong', 'tapi', 'namun', 'karena',
   'sebab', 'bantu', 'bikin', 'maaf', 'waduh', 'anjir', 'bangsat', 'goblok', 'setan', 'cong', 'sibuk',
   'kabar', 'hari', 'sekarang', 'oke', 'sip', 'mantap', 'siap', 'terima', 'kasih', 'makasih', 'thanks',
-  'telegram', 'github', 'gitlab', 'google', 'internet', 'web', 'online', 'dokumen', 'unggah', 'upload', 'file'
+  'telegram', 'github', 'gitlab', 'google', 'internet', 'web', 'online', 'dokumen', 'unggah', 'upload', 'file',
+  'emang', 'memang', 'katanya', 'bener', 'beneran', 'betul', 'kok', 'punya', 'beda', 'bedanya', 'berubah',
+  'perubahan', 'sebelumnya', 'terbarunya', 'nggak', 'gak', 'model', 'fitur', 'benchmark', 'skor', 'score'
 ]);
 
 function extractMessageTextForIntent(msg) {
@@ -1553,6 +1555,8 @@ function extractContextTopicFromHistory(conversationHistory) {
   const recent = conversationHistory.slice(-6).reverse();
   const candidates = [];
 
+  const MODEL_OR_TECH_ENTITY_RE = /\b(?:gpt[-\s]?\d+(?:\.\d+)?(?:\s*(?:turbo|mini|nano|pro|o))?|o[134](?:[-\s](?:mini|pro|preview))?|claude(?:\s+(?:3(?:\.\d+)?|4(?:\.\d+)?|\d+(?:\.\d+)?))?(?:\s+(?:sonnet|opus|haiku))?|gemini(?:\s+\d+(?:\.\d+)?(?:\s+(?:pro|flash|ultra|lite))?)?|llama[-\s]?\d+(?:\.\d+)?(?:\s+[a-z0-9]+)?|qwen[-\s]?\d+(?:\.\d+)?(?:\s+(?:coder|max|plus|turbo))?|deepseek[-\s]?(?:r\d+|v\d+(?:\.\d+)?|coder)?|grok[-\s]?\d*(?:\.\d+)?|mistral(?:\s+[a-z0-9.]+)?|kimi(?:\s+k\d+)?|nemotron(?:\s+[a-z0-9.-]+)?|react(?:\s+\d+(?:\.\d+)?)?|next\.?js(?:\s+\d+(?:\.\d+)?)?|vue(?:\s+\d+(?:\.\d+)?)?|svelte(?:\s+\d+(?:\.\d+)?)?|python(?:\s+\d+(?:\.\d+)?)?|node\.?js(?:\s+\d+(?:\.\d+)?)?|kotlin(?:\s+\d+(?:\.\d+)?)?|android(?:\s+\d+)?|linux\s+kernel(?:\s+\d+(?:\.\d+)?)?|swe[- ]?bench(?:\s+verified)?|mmlu(?:\s+pro)?|gpqa|humaneval|livecodebench|lmsys|chatbot\s+arena)\b/gi;
+
   for (const msg of recent) {
     const raw = extractMessageTextForIntent(msg)
       .replace(/```[\s\S]*?```/g, ' ')
@@ -1561,15 +1565,29 @@ function extractContextTopicFromHistory(conversationHistory) {
       .trim();
     if (!raw) continue;
 
-    // Prioritize explicit owner/repo, @handles, CamelCase/PascalCase names, or codenames
+    const msgCandidates = [];
+    const pushUniqueMsgCandidate = (val) => {
+      const cleanVal = String(val || '').trim();
+      if (!cleanVal) return;
+      if (!msgCandidates.some((c) => c.toLowerCase() === cleanVal.toLowerCase())) {
+        msgCandidates.push(cleanVal);
+      }
+    };
+
+    // Prioritize explicit owner/repo, @handles, known AI models/benchmarks, CamelCase/PascalCase, or versioned tokens
     const slugMatches = raw.match(/\b[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\b/g) || [];
     for (const s of slugMatches) {
-      if (!candidates.includes(s)) candidates.push(s);
+      pushUniqueMsgCandidate(s);
     }
 
     const handleMatches = raw.match(/@[A-Za-z0-9_]{3,40}/g) || [];
     for (const h of handleMatches) {
-      if (!candidates.includes(h)) candidates.push(h);
+      pushUniqueMsgCandidate(h);
+    }
+
+    const modelMatches = raw.match(MODEL_OR_TECH_ENTITY_RE) || [];
+    for (const mm of modelMatches) {
+      pushUniqueMsgCandidate(mm);
     }
 
     const words = raw
@@ -1585,22 +1603,29 @@ function extractContextTopicFromHistory(conversationHistory) {
         /^[A-Z][A-Za-z0-9_-]{2,}$/.test(w) ||
         /\d+\.\d+/.test(w) ||
         /[_-]/.test(w);
-      if (isStrongEntity && !candidates.includes(w)) {
-        candidates.push(w);
+      if (isStrongEntity) {
+        pushUniqueMsgCandidate(w);
       }
-      if (candidates.length >= 4) break;
+      if (msgCandidates.length >= 4) break;
     }
 
-    if (candidates.length === 0 && msg.role === 'user') {
+    if (msgCandidates.length === 0 && msg.role === 'user') {
       const fallbackWords = words
         .filter((w) => w.length >= 4 && !CONTEXT_ENTITY_STOPWORDS.has(w.toLowerCase()))
         .slice(0, 3);
       for (const fw of fallbackWords) {
-        if (!candidates.includes(fw)) candidates.push(fw);
+        pushUniqueMsgCandidate(fw);
       }
     }
 
-    if (candidates.length >= 3) break;
+    for (const mc of msgCandidates) {
+      if (!candidates.some((c) => c.toLowerCase() === mc.toLowerCase())) {
+        candidates.push(mc);
+      }
+    }
+
+    // Stop at the most recent message containing an active entity/topic so topic shifts don't leak stale subjects.
+    if (candidates.length > 0) break;
   }
 
   return candidates.slice(0, 3).join(' ').trim();
@@ -1766,10 +1791,25 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
     });
   }
 
-  // Enrich pronominal follow-up queries ("proyek tersebut", "kernel ini", "pembuatnya", etc.)
+  // Indirect / informal / mixed-language verification cues (must NOT require "cari"/"search"/"cek")
+  const hasIndirectVerificationIntent =
+    /\b(?:(?:emang|memang|bener(?:an)?|btl|betul|katanya)\b[\s\S]{0,60}\b(?:rilis|release[sd]?|keluar|update|ada|tersedia|bener(?:an)?|valid|resmi|official|gratis|berlaku|skor|score|benchmark|bisa|dipakai)|(?:sudah|udah|sdh|udh|has|is)\s+(?:rilis|release[sd]?|keluar|dirilis|tersedia|launched?|ga|nggak|gak|belum)\b|katanya\s+ada\s+(?:update|rilis|versi|fitur|model)|masih\s+(?:berlaku|aktual|valid|relevan|sama|dipakai|aktif|tersedia|gratis|supported|jalan)|(?:still)\s+(?:valid|relevant|up[- ]to[- ]date|available|supported|active)|(?:model|versi|fitur)\s+(?:itu|tersebut|ini|baru)\s+(?:udah|sudah|sdh|udh|beneran|emang)?\s*(?:rilis|keluar|ada|resmi))\b/i.test(cleanQuery);
+  const hasBenchmarkIntent =
+    /\b(?:benchmark(?:s|nya)?|leaderboard(?:s)?|skor|score|eval(?:s|uasi)?|chatbot\s+arena|lmsys|swe[- ]?bench|mmlu|humaneval|gpqa|mathvista|livecodebench)\b/i.test(cleanQuery);
+  const hasChangelogOrDiffIntent =
+    /\b(?:apa\s+(?:yang\s+)?berubah|perubahan(?:nya)?|bedanya\s+(?:sama|dengan)\s+versi|dari\s+versi\s+sebelumnya|what(?:'s|\s+is)\s+(?:new|changed)|changelog|release\s+notes)\b/i.test(cleanQuery);
+  const hasDiscrepancyIntent =
+    /\b(?:kok\s+(?:punya\s+(?:gw|gue|aku|saya|ku|di\s+gw)|di\s+(?:gw|gue|tempat\s+gw)|hasil(?:nya)?|tampilan(?:nya)?|versi(?:nya)?)\s+(?:beda|berbeda|lain|nggak\s+sama|ga\s+sama)|kenapa\s+(?:punya\s+(?:gw|gue|aku|saya)|versi\s+(?:gw|gue|aku|saya))\s+(?:beda|berbeda)|why\s+is\s+mine\s+different)\b/i.test(cleanQuery);
+
+  // Enrich pronominal & contextual follow-up queries ("proyek tersebut", "model itu", "masih berlaku nggak?", etc.)
   // with active topic from conversationHistory BEFORE classifying final search query.
   const contextTopic = conversationHistory.length > 0 ? extractContextTopicFromHistory(conversationHistory) : '';
-  const hasPronominalRef = /\b(?:proyek\s+(?:tersebut|ini|itu)|project\s+(?:tersebut|ini|itu)|kernel\s+(?:tersebut|ini|itu)|repo(?:sitory|sitori)?\s+(?:tersebut|ini|itu|nya|-nya)?|software\s+(?:tersebut|ini|itu)|teknologi\s+(?:tersebut|ini|itu)|aplikasi\s+(?:tersebut|ini|itu)|hal\s+(?:tersebut|itu)|topik\s+(?:tersebut|ini|itu)|referensi(?:nya)?|sumber(?:\s+referensi)?nya|developer(?:nya)?|pembuat(?:nya)?|pengembang(?:nya|annya)?|kontributor(?:nya)?|versi\s+terbaru(?:nya)?|rilis(?:nya)?|dokumentasi(?:\s+resmi)?(?:nya)?|cara\s+kerja(?:nya)?)\b/i.test(cleanQuery);
+  const hasPronominalRef =
+    /\b(?:proyek\s+(?:tersebut|ini|itu)|project\s+(?:tersebut|ini|itu)|kernel\s+(?:tersebut|ini|itu)|repo(?:sitory|sitori)?\s+(?:tersebut|ini|itu|nya|-nya)?|software\s+(?:tersebut|ini|itu)|teknologi\s+(?:tersebut|ini|itu)|aplikasi\s+(?:tersebut|ini|itu)|model\s+(?:tersebut|ini|itu)|versi\s+(?:tersebut|ini|itu|sebelumnya|terbaru(?:nya)?)|benchmark\s+(?:tersebut|ini|itu)|update\s+(?:baru|itu|tersebut)|hal\s+(?:tersebut|itu)|topik\s+(?:tersebut|ini|itu)|punya\s+(?:gw|gue|aku|saya|ku)|masih\s+berlaku|referensi(?:nya)?|sumber(?:\s+referensi)?nya|developer(?:nya)?|pembuat(?:nya)?|pengembang(?:nya|annya)?|kontributor(?:nya)?|rilis(?:nya)?|dokumentasi(?:\s+resmi)?(?:nya)?|cara\s+kerja(?:nya)?)\b/i.test(cleanQuery) ||
+    hasIndirectVerificationIntent ||
+    hasBenchmarkIntent ||
+    hasChangelogOrDiffIntent ||
+    hasDiscrepancyIntent;
   let enrichedRawQuery = cleanQuery || rawPrompt.slice(0, 240).trim();
   if (hasPronominalRef && contextTopic) {
     const topicTokens = contextTopic.split(/\s+/).filter((t) => !enrichedRawQuery.toLowerCase().includes(t.toLowerCase()));
@@ -1779,17 +1819,17 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
   }
 
   // 5. Intent & pattern signals for external verification classification (ID & EN)
-  const hasExplicitSearchVerb = /\b(cari(?:kan|lah)?|temukan|telusuri|riset|deep\s+research|search(?:\s+for)?|find|look\s*up|research|discover)\b/i.test(enrichedRawQuery) ||
-    /\bcek\s+(?:berita|fakta|info(?:rmasi)?|dokumentasi|repo(?:sitory)?|sumber|referensi|kabar)\b/i.test(enrichedRawQuery);
+  const hasExplicitSearchVerb = /\b(cari(?:kan|lah)?|temukan|telusuri|riset|deep\s+research|search(?:\s+for)?|find|look\s*up|research|discover|fact\s*check|cek\s+fakta)\b/i.test(enrichedRawQuery) ||
+    /\bcek\s+(?:berita|fakta|info(?:rmasi)?|dokumentasi|repo(?:sitory)?|sumber|referensi|kabar|benchmark)\b/i.test(enrichedRawQuery);
   const hasComparisonRequest = /\b(bandingkan|komparasi|compare|comparison)\b/i.test(enrichedRawQuery);
   const asksExplicitSourcesOrLinks =
     /\b(sumber(?:\s+referensi)?|referensi(?:nya)?|tautan|daftar\s+situs|kasih\s+link|minta\s+link|mana\s+(?:link|sumber)|berikan\s+(?:link|sumber|referensi)|link\s+(?:resmi|dokumentasi|repo|github)|url\s+(?:resmi|dokumentasi|repo))\b/i.test(enrichedRawQuery) ||
     Boolean(hasExplicitSearchVerb && /\b(link|url|website|situs)\b/i.test(enrichedRawQuery));
   const hasSearchVerb = hasExplicitSearchVerb || hasComparisonRequest;
 
-  const hasFreshnessCue = /\b(terbaru|terkini|saat ini|sekarang|hari ini|minggu ini|bulan ini|tahun ini|update(?:\s+terbaru)?|rilis(?:\s+(?:baru|terbaru))?|latest|newest|recent|current|today|up[- ]to[- ]date|what(?:'s|\s+is)\s+new|changelog|release\s+notes|202[6-9]|203\d)\b/i.test(enrichedRawQuery);
+  const hasFreshnessCue = /\b(terbaru|terbarunya|terkini|saat ini|sekarang|hari ini|minggu ini|bulan ini|tahun ini|update(?:\s+(?:baru|terbaru))?|rilis(?:\s+(?:baru|terbaru))?|latest|newest|recent|current|today|up[- ]to[- ]date|what(?:'s|\s+is)\s+new|changelog|release\s+notes|202[6-9]|203\d)\b/i.test(enrichedRawQuery);
   const hasDocsOrRepoTarget = /\b(repositori|repository|repositories|repo|source\s+code|kode\s+sumber|dokumentasi(?:\s+resmi)?|official\s+docs?|documentation|panduan\s+resmi|github|gitlab|sourceforge|npmjs|pypi|crates\.io|telegram|channel|kanal|grup|cloudflare\s+workers?|lineageos|tissot|xiaomi|gemini\s+api|linux\s+kernel|android\s*\d+|kernel\s*\d+\.\d+|msm\d+)\b/i.test(enrichedRawQuery);
-  const hasVersionQuery = /\b(?:versi\s+(?:terbaru|terkini|paling\s+baru|saat\s+ini|latest|\d+(?:\.\d+)*)|latest\s+version|rilis\s+terbaru|v\d+\.\d+)\b/i.test(enrichedRawQuery);
+  const hasVersionQuery = /\b(?:versi\s+(?:[a-z0-9._-]+\s+)?(?:terbaru|terkini|paling\s+baru|saat\s+ini|latest|\d+(?:\.\d+)*)|versi\s+terbaru(?:nya)?|latest\s+(?:[a-z0-9._-]+\s+)?version|rilis\s+(?:[a-z0-9._-]+\s+)?terbaru|v\d+\.\d+)\b/i.test(enrichedRawQuery);
   const hasVersionComparison = /\b(versi\s+(?:terbaru|\d+(?:\.\d+)*)|v\d+\.\d+|frameworks?|library|libraries)\b/i.test(enrichedRawQuery) && (hasSearchVerb || hasFreshnessCue);
 
   // Developer / maintainer / creator / owner / platform entity questions (ID & EN)
@@ -1829,7 +1869,7 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
     });
   }
 
-  if ((hasAttachments || hasMediaAttachments || hasProjectContext) && (referencesLocalWorkspaceOrAttachment || (hasMediaAttachments && !hasLiveStatusOrPriceQuery && !hasCurrentFactQuestion)) && !asksWebExplicitly && !hasFreshnessCue && !hasExplicitUrls && !hasEntityOrPersonLookup && !hasExplicitSearchVerb) {
+  if ((hasAttachments || hasMediaAttachments || hasProjectContext) && (referencesLocalWorkspaceOrAttachment || (hasMediaAttachments && !hasLiveStatusOrPriceQuery && !hasCurrentFactQuestion && !hasBenchmarkIntent && !hasIndirectVerificationIntent)) && !asksWebExplicitly && !hasFreshnessCue && !hasExplicitUrls && !hasEntityOrPersonLookup && !hasExplicitSearchVerb) {
     return buildIntentPayload({
       shouldSearch: false,
       shouldDisplaySources: false,
@@ -1842,9 +1882,6 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
   }
 
   // 7. Kategori B: General Knowledge & Foundational Tech / Coding Help
-  // e.g. "Apa itu kernel?", "Apa itu Linux?", "Jelaskan cara kerja kernel", "Jelaskan cara kerja RAM",
-  //      "Apa perbedaan HTML dan CSS?", "Kenapa langit berwarna biru?", "Apa itu closure di JavaScript?",
-  //      "Bantu gw bikin kode PHP"
   const GENERAL_KNOWLEDGE_PLATFORM_NAMES = /\b(telegram|github|gitlab|whatsapp|discord|lineageos|mayatsilicon)\b/i;
   const isWellKnownProductDefinition =
     /^(?:apa(?:kah)?\s+(?:itu|pengertian|yang\s+dimaksud\s+dengan)|what\s+is|what\s+are)\b/i.test(cleanQuery) &&
@@ -1867,6 +1904,10 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
     !hasDocsOrLocationQuestion &&
     !hasProjectStatusQuery &&
     !hasCurrentFactQuestion &&
+    !hasIndirectVerificationIntent &&
+    !hasBenchmarkIntent &&
+    !hasChangelogOrDiffIntent &&
+    !hasDiscrepancyIntent &&
     !isWellKnownProductDefinition;
 
   if (isConceptualOrGeneralQuestion) {
@@ -1895,7 +1936,11 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
     !hasEntityOrPersonLookup &&
     !hasDocsOrLocationQuestion &&
     !hasProjectStatusQuery &&
-    !hasCurrentFactQuestion
+    !hasCurrentFactQuestion &&
+    !hasIndirectVerificationIntent &&
+    !hasBenchmarkIntent &&
+    !hasChangelogOrDiffIntent &&
+    !hasDiscrepancyIntent
   ) {
     return buildIntentPayload({
       shouldSearch: false,
@@ -1915,7 +1960,7 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
     .trim()
     .split(/\s+/)
     .filter(Boolean);
-  const GENERIC_LOOKUP_STOP = /^(?:apa|apakah|siapa|siapakah|dimana|di|mana|kapan|kenapa|mengapa|bagaimana|gimana|berapa|cari|carikan|temukan|tolong|bantu|bikin|bikinin|buatkan|buatin|jelaskan|jelasin|konsep|tutorial|contoh|cara|kerja|perbedaan|fungsi|manfaat|halo|hai|hello|hi|ocong|cong|gw|gue|aku|saya|lu|lo|kamu|mau|ngobrol|cerita|curhat|lagi|biasa|aja|php|javascript|typescript|python|golang|rust|java|html|css|sql|react|vue|docker|git|linux|kernel|ram|cpu|gpu|langit|biru|air|matahari|bumi|memori|komputer|laptop|jaringan|closure|recursion|rekursi|hoisting|polymorphism|algorithm|algoritma|telegram|github|gitlab|bitbucket|codeberg|sourceforge|discord|reddit|rom|os|firmware|xiaomi|device|perangkat|proyek|project|aplikasi|app|software|channel|kanal|grup|group|bot|akun|developer|dev|pengembang|pembuat|maintainer|versi|version|terbaru|latest|update|rilis|release|info|informasi|berita|news|dokumentasi|docs|repository|repositori|repo|layanan|hosting|status|harga|sekarang|untuk|yang|yg|dan|atau|dari|ke|pada|ini|itu|beberapa|tentang|mengenai)$/i;
+  const GENERIC_LOOKUP_STOP = /^(?:apa|apakah|siapa|siapakah|dimana|di|mana|kapan|kenapa|mengapa|bagaimana|gimana|berapa|cari|carikan|temukan|tolong|bantu|bikin|bikinin|buatkan|buatin|jelaskan|jelasin|konsep|tutorial|contoh|cara|kerja|perbedaan|fungsi|manfaat|halo|hai|hello|hi|ocong|cong|gw|gue|aku|saya|lu|lo|kamu|mau|ngobrol|cerita|curhat|lagi|biasa|aja|php|javascript|typescript|python|golang|rust|java|html|css|sql|react|vue|docker|git|linux|kernel|ram|cpu|gpu|langit|biru|air|matahari|bumi|memori|komputer|laptop|jaringan|closure|recursion|rekursi|hoisting|polymorphism|algorithm|algoritma|telegram|github|gitlab|bitbucket|codeberg|sourceforge|discord|reddit|rom|os|firmware|xiaomi|device|perangkat|proyek|project|aplikasi|app|software|channel|kanal|grup|group|bot|akun|developer|dev|pengembang|pembuat|maintainer|versi|version|terbaru|terbarunya|latest|update|rilis|release|info|informasi|berita|news|dokumentasi|docs|repository|repositori|repo|layanan|hosting|status|harga|sekarang|untuk|yang|yg|dan|atau|dari|ke|pada|ini|itu|beberapa|tentang|mengenai|emang|memang|katanya|bener|beneran|betul|kok|punya|beda|bedanya|berubah|perubahan|sebelumnya|masih|berlaku|nggak|gak|ga|sudah|udah|belum|model|fitur|benchmark|leaderboard|skor|score|menurut|mana|lebih|bagus|baik|rekomendasi)$/i;
   const distinguishingBareTokens = cleanTokens.filter((tok) => {
     if (tok.startsWith('@') || /^[A-Za-z0-9_.-]{2,40}\/[A-Za-z0-9_.-]{2,60}$/.test(tok)) return true;
     return tok.length >= 3 && !GENERIC_LOOKUP_STOP.test(tok);
@@ -1936,6 +1981,10 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
     );
 
   // Explicit Search vs Current Info Internal routing
+  const isExplicitVerificationClaim =
+    hasBenchmarkIntent ||
+    /\b(?:fact\s*check|cek\s+fakta|beneran|benarkah|katanya[\s\S]{0,50}(?:skor|benchmark|update|rilis|ada|resmi))\b/i.test(cleanQuery);
+
   const isExplicitSearch =
     hasExplicitUrls ||
     hasSearchVerb ||
@@ -1945,6 +1994,7 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
     hasProjectStatusQuery ||
     isWellKnownProductDefinition ||
     hasBareEntityOrPlatformLookup ||
+    isExplicitVerificationClaim ||
     Boolean(GENERAL_KNOWLEDGE_PLATFORM_NAMES.test(enrichedRawQuery) && (hasVersionQuery || hasFreshnessCue));
 
   const isCurrentInfoInternal =
@@ -1953,7 +2003,10 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
       hasCurrentFactQuestion ||
       hasVersionQuery ||
       hasVersionComparison ||
-      (hasFreshnessCue && /\b(proyek|project|software|aplikasi|layanan|service|harga|kurs|status|info(?:rmasi)?|fitur|versi|rilis|android|ios|node|react|python|php|ai|llm|api|sdk|framework|model|lineageos|teknologi|kabar|berita|perusahaan)\b/i.test(enrichedRawQuery))
+      hasIndirectVerificationIntent ||
+      hasChangelogOrDiffIntent ||
+      hasDiscrepancyIntent ||
+      (hasFreshnessCue && /\b(proyek|project|software|aplikasi|layanan|service|harga|kurs|status|info(?:rmasi)?|fitur|versi|rilis|android|ios|node|react|python|php|ai|llm|api|sdk|framework|model|kernel|benchmark|lineageos|teknologi|kabar|berita|perusahaan)\b/i.test(enrichedRawQuery))
     );
 
   if (!isExplicitSearch && !isCurrentInfoInternal) {
@@ -1972,6 +2025,10 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
   if (hasExplicitUrls) reason = 'explicit_url';
   else if (hasEntityOrPersonLookup) reason = 'entity_or_developer_lookup';
   else if (hasProjectStatusQuery) reason = 'project_status_lookup';
+  else if (hasBenchmarkIntent) reason = 'benchmark_verification';
+  else if (hasChangelogOrDiffIntent) reason = 'version_changelog_lookup';
+  else if (hasDiscrepancyIntent) reason = 'discrepancy_verification';
+  else if (hasIndirectVerificationIntent) reason = 'indirect_claim_verification';
   else if (hasDocsOrLocationQuestion || hasDocsOrRepoTarget) reason = 'docs_or_repo_lookup';
   else if (hasBareEntityOrPlatformLookup) reason = 'entity_or_platform_lookup';
   else if (isWellKnownProductDefinition) reason = 'entity_definition_lookup';

@@ -137,7 +137,7 @@ class AgentSseClient(
               close()
             }
           } catch (e: IOException) {
-            if (!isClosedForSend) {
+            if (!call.isCanceled()) {
               trySend(
                 AgentSseEvent.Error(
                   e.message ?: "Koneksi ke Agentic Coding terputus.",
@@ -147,7 +147,7 @@ class AgentSseClient(
             close()
           } catch (t: Throwable) {
             if (t is CancellationException) throw t
-            if (!isClosedForSend) {
+            if (!call.isCanceled()) {
               trySend(AgentSseEvent.Error(t.message ?: "Terjadi kesalahan pada Agentic Coding."))
             }
             close()

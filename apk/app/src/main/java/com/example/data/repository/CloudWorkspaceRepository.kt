@@ -175,7 +175,7 @@ class CloudWorkspaceRepository(
   }
 
   private fun resolveUriSize(context: Context, uri: Uri): Long {
-    runCatching {
+    try {
       context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
         val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
         if (cursor.moveToFirst() && idx >= 0 && !cursor.isNull(idx)) {
@@ -183,12 +183,12 @@ class CloudWorkspaceRepository(
           if (size >= 0L) return size
         }
       }
-    }
-    runCatching {
+    } catch (_: Throwable) {}
+    try {
       context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
         if (afd.length >= 0L) return afd.length
       }
-    }
+    } catch (_: Throwable) {}
     return -1L
   }
 

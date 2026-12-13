@@ -119,7 +119,9 @@ export function getOpenAiToolDefinitions({ allowWebSearch = true, allowRag = tru
  * @param {any} [params.ai]
  * @param {number | string | null} [params.userId]
  * @param {string} [params.projectId]
+ * @param {string} [params.timeZone]
  * @param {AbortSignal} [params.signal]
+ * @param {typeof fetch} [params.fetchImpl]
  * @returns {Promise<{ ok: boolean; content: string; sources: Array<Record<string, any>>; queries: string[] }>}
  */
 export async function executeRegisteredToolCall({
@@ -131,6 +133,7 @@ export async function executeRegisteredToolCall({
   ai = null,
   userId = null,
   projectId = '',
+  timeZone = undefined,
   signal = undefined,
   fetchImpl = globalThis.fetch
 } = {}) {
@@ -161,7 +164,7 @@ export async function executeRegisteredToolCall({
     if (toolName === 'web_search') {
       const query = String(args.query || args.q || '').trim();
       if (!query) return { ok: false, content: JSON.stringify({ error: 'Query pencarian kosong.' }), sources: [], queries: [] };
-      const ws = await executeWebSearch({ query, env, signal, fetchImpl });
+      const ws = await executeWebSearch({ query, env, timeZone, signal, fetchImpl });
       const sources = Array.isArray(ws?.sources) ? ws.sources : [];
       const queries = Array.isArray(ws?.queries) ? ws.queries : [query];
       return {

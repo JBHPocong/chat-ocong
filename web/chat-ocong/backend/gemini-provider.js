@@ -117,22 +117,22 @@ export function parseGeminiErrorResponse(statusCode, rawBody, modelName = DEFAUL
   const combined = `${errStatus} ${safeMsg} ${rawText}`;
 
   if (statusCode === 401 || statusCode === 403 || /PERMISSION_DENIED|API_KEY_INVALID|API key not valid/i.test(combined)) {
-    return 'API key Gemini lu ditolak atau belum valid nih. Cek `GEMINI_API_KEY` di Cloudflare Worker Secrets ya.';
+    return 'API key Gemini ditolak atau belum valid. Silakan periksa `GEMINI_API_KEY` di konfigurasi secret server.';
   }
   if (statusCode === 429 || errStatus.toUpperCase() === 'RESOURCE_EXHAUSTED' || /RESOURCE_EXHAUSTED|Too Many Requests|quota exceeded/i.test(combined)) {
     const retryHuman = formatRetryDelayIndonesian(retryDelay);
     if (retryHuman) {
-      return `Woy, kuota gratis Gemini API lagi habis nih! Coba lagi sekitar ${retryHuman} lagi. Jangan spam, bacot!`;
+      return `Kuota Gemini API sedang tercapai. Silakan coba lagi sekitar ${retryHuman} lagi.`;
     }
-    return 'Woy, kuota Gemini API lagi habis nih! Tunggu sebentar sebelum coba lagi. Jangan spam, bacot!';
+    return 'Kuota Gemini API sedang tercapai. Silakan tunggu beberapa saat sebelum mencoba lagi.';
   }
   if (statusCode === 404 || errStatus.toUpperCase() === 'NOT_FOUND' || /is not found for API version/i.test(combined)) {
-    return `Model Gemini (${modelName || DEFAULT_GEMINI_MODEL_FALLBACK}) belum tersedia atau nggak ketemu di akun API ini. Cek \`GEMINI_MODEL_FALLBACK\` / \`GEMINI_MODEL\`.`;
+    return `Model Gemini (${modelName || DEFAULT_GEMINI_MODEL_FALLBACK}) belum tersedia atau tidak ditemukan pada akun API ini. Periksa \`GEMINI_MODEL_FALLBACK\` / \`GEMINI_MODEL\`.`;
   }
   if (statusCode === 400) {
-    return `Request ditolak Gemini API (${safeMsg || 'format payload atau lampiran tidak didukung model'}). Coba kirim ulang dengan potongan teks/kode langsung.`;
+    return `Permintaan ditolak Gemini API (${safeMsg || 'format payload atau lampiran tidak didukung model'}). Coba kirim ulang dengan potongan teks/kode langsung.`;
   }
-  return 'Server Gemini lagi gangguan atau sibuk nih. Pencet "Coba Lagi" bentar lagi ya.';
+  return 'Server Gemini sedang mengalami gangguan atau sibuk. Silakan coba lagi beberapa saat lagi.';
 }
 
 /**

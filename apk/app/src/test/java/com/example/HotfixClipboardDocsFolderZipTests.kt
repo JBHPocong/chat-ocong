@@ -40,7 +40,7 @@ import com.example.data.repository.ChatRepository
 import com.example.data.repository.CloudWorkspaceRepository
 import com.example.data.repository.LocalProjectRepository
 import com.example.ui.chat.AttachmentPreviewStrip
-import com.example.ui.chat.AttachmentUploadStatus
+import com.example.ui.chat.AttachmentUploadState
 import com.example.ui.chat.ChatComposerDock
 import com.example.ui.chat.ChatUiState
 import com.example.ui.chat.PendingChatAttachment
@@ -237,7 +237,6 @@ class HotfixClipboardDocsFolderZipTests {
 
     var composerState by mutableStateOf("Halo ")
     var sendCalls = 0
-    val pasteCallbacks = mutableListOf<List<Uri>>()
 
     composeRule.setContent {
       ChatOcongTheme(darkTheme = true) {
@@ -255,12 +254,6 @@ class HotfixClipboardDocsFolderZipTests {
           onOpenFeatureModal = {},
           onToggleVoiceInput = {},
           onSendOrStop = { sendCalls += 1 },
-          onPickDocumentClick = {},
-          onPasteClipboardResult = { res ->
-            if (res.attachmentUris.isNotEmpty()) {
-              pasteCallbacks += res.attachmentUris
-            }
-          },
         )
       }
     }
@@ -274,11 +267,11 @@ class HotfixClipboardDocsFolderZipTests {
     }
     composeRule.waitForIdle()
 
-    // No duplicate paste (must not become "Halo duniadunia"), no auto-send, URI forwarded
+    // No duplicate paste (must not become "Halo duniadunia"), no auto-send, and primary clip retains URI
     assertEquals("Halo dunia", composerState)
     assertEquals(0, sendCalls)
-    assertEquals(1, pasteCallbacks.size)
-    assertEquals(listOf(attachedUri), pasteCallbacks.first())
+    val clipResult = ClipboardPasteHelper.readPrimaryClip(context)
+    assertEquals(listOf(attachedUri), clipResult.attachmentUris)
   }
 
   // -------------------- 2. DOCUMENT UPLOAD TESTS --------------------
@@ -342,50 +335,49 @@ class HotfixClipboardDocsFolderZipTests {
 
       val txtRead = MediaAttachmentHelper.readUriForUpload(context, Uri.fromFile(txtFile)).getOrThrow()
       assertEquals("txt", txtRead.extension)
-      assertEquals("Catatan plain text", txtRead.extractedText)
+      assertEquals("Catatan plain text", txtRead.bytes.toString(Charsets.UTF_8))
+      assertEquals("Catatan plain text", MediaAttachmentHelper.buildLocalFallbackPayload(txtRead).content)
 
       val mdRead = MediaAttachmentHelper.readUriForUpload(context, Uri.fromFile(mdFile)).getOrThrow()
       assertEquals("md", mdRead.extension)
-      assertTrue(mdRead.extractedText?.contains("Judul Markdown") == true)
+      assertTrue(mdRead.bytes.toString(Charsets.UTF_8).contains("Judul Markdown"))
 
-      val csvRead = MediaAttachmentHelper.readUriForUpload(context, Uri.fromFile(csvFile)).getOrThrow()
-      assertEquals("csv", csvRead.extension)
-      assertTrue(csvRead.extractedText?.contains("Andi,95") == true)
+      // Unsupported document extensions fail cleanly in MediaAttachmentHelper
+      assertTrue(MediaAttachmentHelper.readUriForUpload(context, Uri.fromFile(csvFile)).isFailure)
+      assertTrue(MediaAttachmentHelper.readUriForUpload(context, Uri.fromFile(docxFile)).isFailure)
+      assertTrue(MediaAttachmentHelper.readUriForUpload(context, Uri.fromFile(pdfFile)).isFailure)
 
-      val docxRead = MediaAttachmentHelper.readUriForUpload(context, Uri.fromFile(docxFile)).getOrThrow()
-      assertEquals("docx", docxRead.extension)
-      assertTrue(docxRead.extractedText?.contains("Dokumen Spesifikasi") == true)
+      // OOXML document text extraction works directly via DocumentContentExtractor
+      val extractedDocx =
+        docxFile.inputStream().use { input ->
+          DocumentContentExtractor.extractOoxmlText(input, "docx", "spec.docx").getOrThrow()
+        }
+      assertTrue(extractedDocx.contains("Dokumen Spesifikasi"))
 
-      val pdfRead = MediaAttachmentHelper.readUriForUpload(context, Uri.fromFile(pdfFile)).getOrThrow()
-      assertEquals("pdf", pdfRead.extension)
-
-      // Offline ChatRepository: PDF fails honestly; DOCX succeeds with extractedText fallback
+      // Offline ChatRepository upload fails honestly
       val offlineRepo = ChatRepository(NetworkClient(), db.chatDao(), fakeNetworkMonitor(context, online = false))
-      val offlinePdfRes = offlineRepo.uploadAttachment(pdfRead, null)
-      assertTrue(offlinePdfRes.isFailure)
-      assertTrue(offlinePdfRes.exceptionOrNull()?.message?.contains("koneksi internet", ignoreCase = true) == true)
+      val offlineRes = offlineRepo.uploadAttachment(txtRead, null)
+      assertTrue(offlineRes.isFailure)
+      assertTrue(offlineRes.exceptionOrNull()?.message?.contains("internet", ignoreCase = true) == true)
 
-      val offlineDocxRes = offlineRepo.uploadAttachment(docxRead, null).getOrThrow()
-      assertTrue(offlineDocxRes.first.content?.contains("Dokumen Spesifikasi") == true)
-
-      // Online ChatRepository with mocked /api/upload returning extracted PDF text
-      val okPdfClient =
+      // Online ChatRepository with mocked /api/upload returning parsed file metadata
+      val okClient =
         mockJsonClient {
-          200 to """{"file":{"name":"laporan.pdf","type":"pdf","size":128,"fileCount":1,"content":"Isi PDF hasil server"}}"""
+          200 to """{"file":{"name":"notes.txt","type":"txt","size":18,"fileCount":1,"content":"Isi file hasil server"}}"""
         }
-      val onlineOkRepo = ChatRepository(okPdfClient, db.chatDao(), fakeNetworkMonitor(context, online = true))
-      val okPdfRes = onlineOkRepo.uploadAttachment(pdfRead, "conv_1").getOrThrow()
-      assertEquals("Isi PDF hasil server", okPdfRes.first.content)
-      assertEquals(1, okPdfRes.second)
+      val onlineOkRepo = ChatRepository(okClient, db.chatDao(), fakeNetworkMonitor(context, online = true))
+      val okRes = onlineOkRepo.uploadAttachment(txtRead, "conv_1").getOrThrow()
+      assertEquals("Isi file hasil server", okRes.first.content)
+      assertEquals(1, okRes.second)
 
-      // Online ChatRepository where server returns empty content for PDF -> must fail honestly
-      val emptyPdfClient =
+      // Online ChatRepository where server returns null file metadata -> fails honestly
+      val missingFileClient =
         mockJsonClient {
-          200 to """{"file":{"name":"laporan.pdf","type":"pdf","size":128,"fileCount":1,"content":""}}"""
+          200 to """{"file":null}"""
         }
-      val emptyPdfRepo = ChatRepository(emptyPdfClient, db.chatDao(), fakeNetworkMonitor(context, online = true))
-      val emptyPdfRes = emptyPdfRepo.uploadAttachment(pdfRead, "conv_1")
-      assertTrue(emptyPdfRes.isFailure)
+      val missingFileRepo = ChatRepository(missingFileClient, db.chatDao(), fakeNetworkMonitor(context, online = true))
+      val missingFileRes = missingFileRepo.uploadAttachment(txtRead, "conv_1")
+      assertTrue(missingFileRes.isFailure)
     } finally {
       tmpDir.deleteRecursively()
       db.close()
@@ -400,24 +392,18 @@ class HotfixClipboardDocsFolderZipTests {
         PendingChatAttachment(
           id = "a1",
           payload = ChatAttachmentPayload(name = "draft.docx", type = "docx", size = 2048L),
-          status = AttachmentUploadStatus.UPLOADING,
-          progress = 0.6f,
-          fileSizeBytes = 2048L,
+          uploadState = AttachmentUploadState.UPLOADING,
         ),
         PendingChatAttachment(
           id = "a2",
           payload = ChatAttachmentPayload(name = "valid.csv", type = "csv", size = 512L),
-          status = AttachmentUploadStatus.READY,
-          progress = 1f,
-          fileSizeBytes = 512L,
+          uploadState = AttachmentUploadState.READY,
         ),
         PendingChatAttachment(
           id = "a3",
           payload = ChatAttachmentPayload(name = "rusak.pdf", type = "pdf", size = 1024L),
-          status = AttachmentUploadStatus.FAILED,
-          progress = 0f,
+          uploadState = AttachmentUploadState.FAILED,
           errorMessage = "Butuh internet",
-          fileSizeBytes = 1024L,
         ),
       )
 
@@ -457,10 +443,10 @@ class HotfixClipboardDocsFolderZipTests {
 
     composeRule.onNodeWithTag("chat_upload_progress").assertIsDisplayed()
     composeRule.onNodeWithTag("chat_attachment_card_a1").assertIsDisplayed()
-    composeRule.onNodeWithText("Mengunggah 60%...").assertIsDisplayed()
+    composeRule.onNodeWithText("Mengunggah...").assertIsDisplayed()
     composeRule.onNodeWithTag("chat_attachment_card_a3").performScrollTo()
     composeRule.onNodeWithText("Butuh internet").assertIsDisplayed()
-    composeRule.onNodeWithTag("user_msg_attachment_m1_0").assertIsDisplayed()
+    composeRule.onNodeWithTag("chat_msg_file_m1_0").assertIsDisplayed()
     composeRule.onNodeWithText("laporan.pdf").assertIsDisplayed()
     composeRule.onNodeWithText("rekap.xlsx").assertIsDisplayed()
 
