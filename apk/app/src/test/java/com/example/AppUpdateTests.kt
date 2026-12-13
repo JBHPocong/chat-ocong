@@ -183,7 +183,7 @@ class AppUpdateTests {
   private suspend fun awaitUntil(timeoutMs: Long = 5_000L, predicate: suspend () -> Boolean) {
     withTimeout(timeoutMs) {
       while (!predicate()) {
-        org.robolectric.shadows.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         delay(10L)
       }
     }
