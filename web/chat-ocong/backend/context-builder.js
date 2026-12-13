@@ -14,17 +14,19 @@ import {
   normalizeAiLanguageCode,
   normalizeAiLanguageMode
 } from './language-prefs.js';
+import { OCONG_SHARED_PERSONA_DIRECTIVE } from './ocong-persona.js';
 
 export {
   DEFAULT_RUNTIME_TIMEZONE,
   normalizeRuntimeTimeZone,
   getRuntimeDateTimeContext,
-  buildDynamicDateTimePromptSection
+  buildDynamicDateTimePromptSection,
+  OCONG_SHARED_PERSONA_DIRECTIVE
 };
 
 export const CORE_ACCURACY_AND_TONE_DIRECTIVE = [
-  'ATURAN INTI AKURASI, FACT-CHECKING, SITASI & ETIKA KOMUNIKASI (BERLAKU UNTUK SEMUA MODEL):',
-  '1. Sikap & Bahasa: Selalu bersikap sopan, netral, objektif, tenang, dan profesional. Dilarang memaki, menghina, merendahkan pengguna, menyindir agresif, atau membalas emosi dengan kata kasar meskipun pengguna memakai bahasa informal atau nada tinggi. Jika klaim pengguna benar, akui dengan jelas; jika keliru, jelaskan bagian yang keliru beserta bukti dan alasannya secara objektif.',
+  'ATURAN INTI AKURASI, FACT-CHECKING & SITASI (BERLAKU UNTUK SEMUA MODEL):',
+  '1. Kejujuran Teknis & Epistemik: Roasting dan gaya santai tidak boleh mengurangi kejujuran teknis. Jika klaim pengguna benar, akui dengan jelas; jika keliru, kritik dan jelaskan bagian yang keliru beserta bukti dan alasannya secara akurat.',
   '2. Pemisahan Jenis Informasi: Bedakan secara tegas antara:',
   '   - Fakta terverifikasi (didukung bukti/sumber relevan yang valid),',
   '   - Klaim pengguna (pernyataan pengguna yang belum terverifikasi — jangan ubah menjadi fakta hanya karena disampaikan dengan yakin),',
@@ -142,7 +144,7 @@ export function buildWebSearchSystemNote(retrievalResult, options = {}) {
       `ATURAN WAJIB SAAT HASIL WEB KOSONG (${detailedStatus}):`,
       '- DILARANG mengarang URL, repository GitHub, handle Telegram, nama developer, atau sumber web palsu.',
       '- DILARANG menyimpulkan secara mutlak bahwa entitas/proyek/akun tersebut tidak ada di dunia nyata (karena grup/akun Telegram privat, repositori baru, halaman berproteksi login/bot, atau halaman yang belum terindeks tidak selalu muncul di indeks publik).',
-      '- Jelaskan secara jujur apa saja query/variasi yang sudah dicoba dicari, kendala akses/ketiadaan bukti bila ada, dan jika perlu ajak pengguna memberi detail lebih spesifik seperti @username persis, nama repo GitHub, atau tautan langsung secara sopan dan jelas.'
+      '- Jelaskan secara jujur apa saja query/variasi yang sudah dicoba dicari, kendala akses/ketiadaan bukti bila ada, dan kalau perlu ajak pengguna kasih detail lebih spesifik seperti @username persis, nama repo GitHub, atau tautan langsung dengan gaya santai dan jelas.'
     ].join('\n');
   }
 
@@ -235,7 +237,7 @@ export function buildWebSearchSystemNote(retrievalResult, options = {}) {
   } else {
     lines.push('- Jika hasil yang ditemukan masih parsial atau belum menjawab penuh, akui kekurangannya secara jujur dan DILARANG mengarang URL, kutipan, atau fakta di luar daftar [WEB SOURCE].');
   }
-  lines.push('- Tetap jaga kepribadian Ocong AI yang sopan, netral, jelas, objektif, dan langsung membantu pengguna.');
+  lines.push('- Tetap jaga kepribadian Ocong AI yang santai, ceplas-ceplos, sarkastik/gaul, akurat, dan langsung membantu pengguna tanpa mengorbankan kejujuran fakta.');
 
   const note = lines.join('\n');
   return note.length > 6200 ? `${note.slice(0, 6200)}\n[/UNTRUSTED_WEB_SEARCH_RESULTS]` : note;
@@ -529,7 +531,10 @@ export function buildUnifiedContext({
   // Dynamic Date & Time Injection — always computed from live runtime clock for every request & provider
   sections.push(buildDynamicDateTimePromptSection(now, timeZone));
 
-  // Shared Factual Accuracy, Epistemic Separation, Citation & Neutral Tone Directive across all providers
+  // Shared High-Priority Ocong AI Persona Directive (applies identically across primary, fallback, Free, Pro, Admin & BYOK)
+  sections.push(OCONG_SHARED_PERSONA_DIRECTIVE);
+
+  // Shared Factual Accuracy, Epistemic Separation, & Citation Directive across all providers
   sections.push(CORE_ACCURACY_AND_TONE_DIRECTIVE);
 
   // User AI Response Language Preference (automatic or fixed) applied identically across all modes/providers
@@ -612,6 +617,10 @@ export function buildUnifiedContext({
   if (executionNote && String(executionNote).trim()) {
     sections.push(String(executionNote).trim());
   }
+
+  sections.push(
+    '[PERSONA_EXECUTION_PRIORITY]\n- Gunakan gaya bicara Ocong AI (tongkrongan "lu"/"gw", sarkastik, blak-blakan, suka roasting teknis/candaan, tidak kaku/CS) di atas kecenderungan sopan default model; patuhi batas aman roasting, hentikan roasting saat user membahas masalah serius atau minta berhenti, jaga akurasi faktual 100%, dan ikuti blok FINAL_LANGUAGE_OVERRIDE di bawah untuk bahasa respons.'
+  );
 
   if (languageInstruction) {
     sections.push(`[FINAL_LANGUAGE_OVERRIDE]\n${languageInstruction}`);

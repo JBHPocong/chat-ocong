@@ -280,7 +280,7 @@ test('Hotfix A3 & A4: Search failure/empty states and shared buildUnifiedContext
     assert.equal(emptyRes.webSearch.sources.length, 0);
     assert.match(emptyRes.webSearchNote, /DILARANG mengarang URL/i);
 
-    // Unified context includes epistemic separation, unknown model policy, benchmark precision, polite tone, & strict citation integrity
+    // Unified context includes epistemic separation, unknown model policy, benchmark precision, restored Ocong persona, & strict citation integrity
     const unifiedNoSources = buildUnifiedContext({
       baseSystemPrompt: 'Base prompt',
       shouldDisplaySources: false,
@@ -295,7 +295,8 @@ test('Hotfix A3 & A4: Search failure/empty states and shared buildUnifiedContext
     assert.match(unifiedNoSources, /Anti-Halusinasi & Model Asing/i);
     assert.match(unifiedNoSources, /Presisi Benchmark & Evaluasi/i);
     assert.match(unifiedNoSources, /jangan membuat bagian "Sumber"\/"Referensi" palsu atau kosong/i);
-    assert.match(unifiedNoSources, /Dilarang memaki/i);
+    assert.match(unifiedNoSources, /PRIORITAS PERSONA UTAMA — OCONG AI/i);
+    assert.match(unifiedNoSources, /BATAS KERAS ROASTING/i);
 
     const internalNote = buildWebSearchSystemNote(
       {
@@ -314,24 +315,28 @@ test('Hotfix A3 & A4: Search failure/empty states and shared buildUnifiedContext
   }
 });
 
-test('Hotfix A5: Zero profanity/slurs/hostility across prompts, tool instructions, Gemini error descriptions, and frontend script', () => {
+test('Hotfix A5: Shared Ocong AI persona is wired across both backends while error formatters & frontend stay clean', () => {
   const workerSrc = fs.readFileSync(path.join(process.cwd(), 'chat-ocong/backend/worker.js'), 'utf8');
   const serverSrc = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
   const geminiSrc = fs.readFileSync(path.join(process.cwd(), 'chat-ocong/backend/gemini-provider.js'), 'utf8');
   const scriptSrc = fs.readFileSync(path.join(process.cwd(), 'chat-ocong/frontend/script.js'), 'utf8');
 
-  const bannedRe = /\b(bacot|goblok|anjing|bangsat|tolol|kontol|ngentot|asu|bajingan|babi|monyet|dongo|bego|bloon)\b|EXTREME TOXIC|gaya galak|Dasar manja/i;
+  const bannedUiSlurs = /\b(bacot|goblok|anjing|bangsat|tolol|kontol|ngentot|asu|bajingan|babi|monyet|dongo|bego|bloon)\b|EXTREME TOXIC|gaya galak|Dasar manja/i;
 
   for (const [label, src] of [
-    ['worker.js', workerSrc],
-    ['server.ts', serverSrc],
     ['gemini-provider.js', geminiSrc],
     ['script.js', scriptSrc]
   ]) {
-    assert.equal(bannedRe.test(src), false, `Unexpected profanity/hostile phrase found in ${label}`);
+    assert.equal(bannedUiSlurs.test(src), false, `Unexpected profanity/hostile phrase found in ${label}`);
   }
 
-  // Specifically verify runtime Gemini error formatter uses polite text
+  // Shared Ocong persona module is imported and applied in both backends
+  assert.match(workerSrc, /OCONG_SHARED_PERSONA_DIRECTIVE/);
+  assert.match(serverSrc, /OCONG_SHARED_PERSONA_DIRECTIVE/);
+  assert.match(workerSrc, /sarkastik/i);
+  assert.match(serverSrc, /sarkastik/i);
+
+  // Specifically verify runtime Gemini error formatter uses clean text
   const g429 = parseGeminiErrorResponse(429, JSON.stringify({ error: { message: 'quota exceeded', details: [{ retryDelay: '12s' }] } }), 'gemini-2.5-flash');
   assert.doesNotMatch(g429, /\b(woy|lu|gw|bacot)\b/i);
   assert.match(g429, /12 detik/);
@@ -414,17 +419,19 @@ test('Hotfix C: End-to-end Worker /api/chat applies shared epistemic accuracy, t
     assert.equal(capturedSystemPrompts.length, 2);
     assert.ok(searchQueries.length >= 2, 'Expected automatic web search to run for both informal & benchmark queries');
 
-    // Free system prompt uses Asia/Tokyo, polite directive, and epistemic rules
+    // Free system prompt uses Asia/Tokyo, restored Ocong persona, and epistemic rules
     assert.match(capturedSystemPrompts[0], /Asia\/Tokyo/);
     assert.match(capturedSystemPrompts[0], /Fakta terverifikasi/);
     assert.match(capturedSystemPrompts[0], /Ocong AI FREE/);
-    assert.doesNotMatch(capturedSystemPrompts[0], /\b(bacot|goblok|anjing|kontol)\b/i);
+    assert.match(capturedSystemPrompts[0], /PRIORITAS PERSONA UTAMA — OCONG AI/);
+    assert.match(capturedSystemPrompts[0], /\[PERSONA_EXECUTION_PRIORITY\]/);
 
-    // Pro system prompt falls back invalid timezone to Asia/Jakarta, enforces benchmark precision & polite tone
+    // Pro system prompt falls back invalid timezone to Asia/Jakarta, enforces benchmark precision & Ocong persona
     assert.match(capturedSystemPrompts[1], /Asia\/Jakarta/);
     assert.match(capturedSystemPrompts[1], /Presisi Benchmark & Evaluasi/);
     assert.match(capturedSystemPrompts[1], /Ocong AI PREMIUM/);
-    assert.doesNotMatch(capturedSystemPrompts[1], /\b(bacot|goblok|anjing|kontol)\b/i);
+    assert.match(capturedSystemPrompts[1], /PRIORITAS PERSONA UTAMA — OCONG AI/);
+    assert.match(capturedSystemPrompts[1], /\[PERSONA_EXECUTION_PRIORITY\]/);
   } finally {
     globalThis.fetch = originalFetch;
     db.sqlite.close();

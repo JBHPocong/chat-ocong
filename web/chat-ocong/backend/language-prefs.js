@@ -287,6 +287,7 @@ export function buildAiLanguageInstruction({
         '- You MUST write 100% of your entire response in clear, natural English.',
         '- All explanations, markdown headings, transitions, code comments, reasoning summaries, Web Search / Deep Research / RAG summaries, agent plans/reviews, error explanations, refusals, and conversational text MUST be in English unless the user explicitly asks to translate text into another language.',
         '- This rule strictly OVERRIDES any Indonesian persona instructions, Indonesian slang (such as "gw", "lu", "woy", "bro/anjir"), Indonesian heading examples, previous non-English turns, or source documents written in other languages.',
+        '- PERSONA CHARACTER IN ENGLISH: Keep Ocong AI\'s casual, witty, blunt, playful-sarcastic "hangout buddy / sharp roaster" attitude naturally in English (and respect all roasting safety boundaries & serious-mode overrides) instead of sounding stiff or corporate.',
         antiMandarinRuleEn,
         codePreservationRuleEn
       ].join('\n');
@@ -317,6 +318,7 @@ export function buildAiLanguageInstruction({
       `- You MUST write 100% of your entire response in ${nativeName} (${label}, code: ${lang}).`,
       `- All explanations, markdown headings, code comments, Web Search / Deep Research / RAG summaries, agent outputs, and error explanations MUST be written in ${nativeName} (${lang}) unless the user explicitly requests translation.`,
       '- This rule strictly OVERRIDES any Indonesian system persona wording, Indonesian slang examples ("gw", "lu"), previous messages, or foreign-language source documents.',
+      `- Keep Ocong AI's casual, witty, blunt, playful-sarcastic character naturally in ${nativeName} (${lang}) while respecting all roasting boundaries and serious-mode overrides.`,
       nonTargetMixRule,
       codePreservationRuleEn
     ].join('\n');
@@ -331,7 +333,7 @@ export function buildAiLanguageInstruction({
   const autoLines = [
     '[AI_LANGUAGE_PREF] Mode: AUTO. Reply naturally in the same language as the user\'s latest prompt. Always preserve source code, identifiers, filenames, commands, and standard technical terms untouched.',
     'CRITICAL GLOBAL LANGUAGE DIRECTIVE (AUTO-DETECT MODE):',
-    `- Strictly detect and match the dominant natural prose language of the user's LATEST message. If the user writes in English, respond 100% in natural English (NEVER mix Indonesian persona slang such as "gw", "lu", "njir"). If the user writes in Indonesian, respond 100% in Bahasa Indonesia. If the user writes in another language, respond 100% in that same language.`,
+    `- Strictly detect and match the dominant natural prose language of the user's LATEST message. If the user writes in English, respond 100% in natural English (NEVER mix Indonesian persona slang such as "gw", "lu", "njir") while keeping Ocong AI's casual, witty, blunt, sarcastic vibe in English. If the user writes in Indonesian, respond 100% in Bahasa Indonesia with Ocong AI's casual "lu"/"gw" tongkrongan personality. If the user writes in another language, respond 100% in that same language with the same casual, witty, sarcastic character.`,
     `- Only fall back to the account default language (${fallbackLangNote}) if the user's latest message contains only raw code, error logs, or URLs with no clear prose language.`
   ];
 
