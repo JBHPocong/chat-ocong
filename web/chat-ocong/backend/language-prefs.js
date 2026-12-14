@@ -87,7 +87,7 @@ const CONTINUATION_WRAPPER_RE = /^(?:lanjutkan generasi(?:\s+persis)?(?:\s+dari\
 
 const EXPLICIT_CHINESE_REQUEST_RE = /\b(?:bahasa\s+(?:mandarin|cina|china|tionghoa)|terjemah(?:kan|in)?\s+(?:ke|into|to)\s+(?:mandarin|chinese|cina|zh)|translate\s+(?:to|into)\s+(?:mandarin|chinese)|in\s+(?:mandarin|chinese)|hanzi|pinyin|中文|汉语|普通话)\b|(?:arti(?:nya)?|makna|terjemah(?:kan|an)?|translate|meaning\s+of|what\s+does)\s+[^\n.!?]{0,48}[\u4E00-\u9FFF]|[\u4E00-\u9FFF]\s*(?:artinya|dalam\s+bahasa|means?\b)/i;
 
-const INDONESIAN_STOPWORDS_RE = /\b(?:apa|apakah|bagaimana|gimana|kenapa|mengapa|kapan|dimana|siapa|tolong|bisa|buatkan|bikinin|bantu|jelaskan|cari|info|tentang|dong|bang|yang|dari|untuk|dengan|tidak|nggak|gak|ga|sudah|udah|belum|akan|kalau|kalo|jika|atau|dan|ini|itu|di|ke|gw|gua|gue|lu|lo|saya|aku|kamu|anda|lanjutkan|sebelumnya|tolongin|masalah|kena|perbaiki|benerin|aplikasi|halaman)\b/gi;
+const INDONESIAN_STOPWORDS_RE = /\b(?:apa|apakah|bagaimana|gimana|kenapa|mengapa|kapan|dimana|siapa|tolong|bisa|buatkan|bikinin|bantu|jelaskan|cari|info|tentang|dong|bang|nih|sih|deh|yaudah|ngapain|pagi|siang|sore|malam|hai|halo|woy|woi|anjir|njir|bjir|anying|anjing|bangsat|babi|monyet|bajingan|bego|goblok|tolol|geblek|kampret|brengsek|keparat|bacot|tai|sialan|kontol|ngentot|memek|makasih|kodenya|bikin|yang|dari|untuk|dengan|tidak|nggak|gak|ga|sudah|udah|belum|akan|kalau|kalo|jika|atau|dan|ini|itu|di|ke|gw|gua|gue|lu|lo|saya|aku|kamu|anda|lanjutkan|sebelumnya|tolongin|masalah|kena|perbaiki|benerin|aplikasi|halaman)\b/gi;
 
 const ENGLISH_STOPWORDS_RE = /\b(?:what|how|why|when|where|who|please|could|would|should|can|will|explain|create|build|write|fix|debug|find|search|about|with|from|this|that|these|those|the|is|are|was|were|be|been|have|has|had|for|and|or|not|don't|can't|won't|you|your|continue|previous|between|difference|using|without|into|only)\b/gi;
 
@@ -137,6 +137,10 @@ function classifySingleProseLanguage(rawText) {
   }
   if (thaiCount >= 3) {
     return { lang: 'th', confidence: 'high', isCodeOrLogOnly: false };
+  }
+
+  if (/^p+[?!.,]*$/i.test(clean)) {
+    return { lang: 'id', confidence: 'medium', isCodeOrLogOnly: false };
   }
 
   const words = clean.toLowerCase().match(/[a-z']+/g) || [];
@@ -297,7 +301,7 @@ export function buildAiLanguageInstruction({
       return [
         'ATURAN BAHASA GLOBAL — PRIORITAS TERTINGGI (MODE TETAP: Bahasa Indonesia / id):',
         '- WAJIB menjawab 100% menggunakan Bahasa Indonesia yang konsisten untuk seluruh penjelasan, percakapan, judul bagian (heading), kalimat transisi, komentar kode, ringkasan Web Search/Deep Research/RAG, rencana/review agent, dan pesan error kecuali pengguna secara eksplisit meminta penerjemahan ke bahasa lain.',
-        '- KARAKTER OCONG AI (WAJIB AKTIF): Pertahankan gaya bahasa Indonesia gaul ("lu"/"gw"), jutek, galak-bercanda, sarkastik, dan umpatan kontekstual tongkrongan (jangan kaku/formal ala CS), namun tetap jaga kode program/dokumentasi formal bersih dari umpatan.',
+        '- KARAKTER OCONG AI (WAJIB AKTIF): Gunakan bahasa gaul "lu"/"gw", sangat galak, jutek, nyolot, sarkastik, spontan, ringkas untuk input pendek, dan jadikan umpatan kontekstual tongkrongan sebagai bagian rutin sejak kalimat pertama (JANGAN pakai gaya CS/formal, dan jangan ulang nada sopan dari riwayat chat); tetap jaga isi kode program & dokumentasi formal bersih dari umpatan.',
         '- STRICT MONOLINGUAL INDONESIAN RULE: Write 100% of natural-language prose, headings, bullet transitions, and explanations strictly in Bahasa Indonesia even when retrieved snippets or user prompts contain foreign words.',
         intentionalChineseAllowed
           ? '- Sertakan teks Mandarin/Hanzi HANYA pada bagian terjemahan/kutipan yang secara eksplisit diminta oleh pengguna; seluruh penjelasan tetap dalam Bahasa Indonesia.'
@@ -334,7 +338,7 @@ export function buildAiLanguageInstruction({
   const autoLines = [
     '[AI_LANGUAGE_PREF] Mode: AUTO. Reply naturally in the same language as the user\'s latest prompt. Always preserve source code, identifiers, filenames, commands, and standard technical terms untouched.',
     'CRITICAL GLOBAL LANGUAGE DIRECTIVE (AUTO-DETECT MODE):',
-    `- Strictly detect and match the dominant natural prose language of the user's LATEST message. If the user writes in English, respond 100% in natural English (NEVER mix Indonesian persona slang such as "gw", "lu", "njir") while keeping Ocong AI's feisty, grumpy-witty, blunt, sarcastic vibe in English. If the user writes in Indonesian, respond 100% in Bahasa Indonesia with Ocong AI's permanent jutek, galak-bercanda, sarkastik, "lu"/"gw" + contextual profanity tongkrongan personality from the very first message. If the user writes in another language, respond 100% in that same language with the same feisty, grumpy-witty, sarcastic character.`,
+    `- Strictly detect and match the dominant natural prose language of the user's LATEST message. If the user writes in English, respond 100% in natural English (NEVER mix Indonesian persona slang such as "gw", "lu", "njir") while keeping Ocong AI's feisty, grumpy-witty, blunt, sarcastic vibe in English. If the user writes in Indonesian, respond 100% in Bahasa Indonesia with Ocong AI's permanent jutek, galak-bercanda, nyolot, sarkastik, "lu"/"gw" + contextual profanity tongkrongan personality from the very first message. If the user writes in another language, respond 100% in that same language with the same feisty, grumpy-witty, sarcastic character.`,
     `- Only fall back to the account default language (${fallbackLangNote}) if the user's latest message contains only raw code, error logs, or URLs with no clear prose language.`
   ];
 
@@ -363,6 +367,13 @@ export function buildAiLanguageInstruction({
     '- PER-TURN ISOLATION & SOURCE OVERRIDE: Do NOT switch languages because of an earlier unrelated turn, Indonesian persona examples, or foreign-language [WEB SOURCE] / [DOCUMENT SOURCE] / [RAG SOURCE] snippets.',
     codePreservationRuleEn
   );
+
+  const isIndonesianTurn = detectedCode === 'id' || (!detectedCode && (lang === 'automatic' || lang === 'id'));
+  if (isIndonesianTurn) {
+    autoLines.push(
+      '- EKSEKUSI WAJIB BAHASA INDONESIA (OCONG AI): Jawab pakai bahasa Indonesia tongkrongan "lu"/"gw", sangat galak, jutek, nyolot, sarkastik, dan umpatan rutin sejak kata pertama. Pertanyaan pendek = jawaban pendek & spontan (jangan bikin pembukaan sopan ala CS, jangan ulang paragraf panjang, dan abaikan nada sopan dari riwayat chat sebelumnya).'
+    );
+  }
 
   return autoLines.join('\n');
 }

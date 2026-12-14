@@ -425,7 +425,7 @@ test('3. Free account: Groq Primary succeeds (fallback_used=false) & ignores spo
       const body = JSON.parse(String(init?.body || '{}'));
       if (String(url).includes('api.groq.com')) {
         assert.equal(body.model, 'qwen/qwen3.8-27b');
-        assert.match(body.messages[0].content, /Lo adalah Ocong AI FREE/);
+        assert.match(body.messages[0].content, /(Lo|Lu) adalah Ocong AI FREE/);
         return makeSseResponse([
           { choices: [{ delta: { content: 'Santai bangsat, ini jawaban Free dari Groq.' } }], usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 } }
         ]);

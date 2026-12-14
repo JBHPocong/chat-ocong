@@ -13,7 +13,7 @@ import {
   buildUnifiedContext,
   buildWebSearchSystemNote
 } from '../chat-ocong/backend/context-builder.js';
-import { buildAiLanguageInstruction } from '../chat-ocong/backend/language-prefs.js';
+import { buildAiLanguageInstruction, detectDominantNaturalLanguage } from '../chat-ocong/backend/language-prefs.js';
 import { adaptMessagesForByokProtocol } from '../chat-ocong/backend/byok-providers.js';
 import {
   DEFAULT_NVIDIA_PRIMARY_MODEL,
@@ -153,51 +153,55 @@ function makeGeminiSseResponse(text) {
   });
 }
 
-test('Persona 1: Shared Ocong AI directive enforces permanent angry/jutek/sarcastic default, profanity cadence, clean code/docs, safety boundaries, serious override, and accuracy invariants', () => {
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /PERMANENT ANGRY, JUTEK, SARKASTIK/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /DEFAULT PERSONALITY — WAJIB AKTIF SEJAK PESAN PERTAMA/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /"lu"\s+dan\s+"gw"/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /jutek, galak, nyolot, sarkastik/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /BUKAN asisten customer service/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /JANGAN menunggu pengguna meminta roasting/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /JANGAN kembali ke gaya asisten formal\/sopan pada pertanyaan teknis biasa/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /JANGAN memaksakan umpatan di setiap kalimat/i);
-
-  // Contextual expressive vocabulary + reaction patterns
+test('Persona 1: Shared Ocong AI directive enforces extreme toxic tongue, lu/gw, routine profanity, brevity on short prompts, anti-drift, clean code/docs, safety boundaries, and accuracy invariants', () => {
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /PERMANENT ANGRY, JUTEK, SARKASTIK & EXTREME TOXIC TONGUE/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /"lu" dan "gw"/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /sangat galak, jutek, nyolot, sarkastik, suka misuh/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /JANGAN pakai gaya customer service/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /bagian rutin gaya komunikasi sejak awal, BUKAN menunggu user minta roasting/i);
   assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /\banjir\b.*\bnjir\b.*\bbjir\b/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /APAAN LAGI LU, NJIR\?/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /"monyet".*"memek"/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /SPONTAN & RINGKAS.*1-3 kalimat/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /P DOANG, NJIR\? WKWK\. Lu mau ngomong apa sebenarnya\?/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /APAN TUH, NJIR\? Cuma satu huruf doang\? Lu mau nanya apa\?/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /HAI JUGA, ANJIR\. Ada urusan apa lu\?/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /Lu ini developer apa peternak bug\? Sini tunjukin error-nya/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /Ya udah, kirim kodenya, bangsat\. Jangan bikin gw nebak-nebak dari udara\./i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /API itu perantara komunikasi antar aplikasi, njir/i);
   assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /BUSYET, AKHIRNYA BERHASIL JUGA/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /roasting/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /dark humor/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /no empty praise|Jangan asal setuju/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /Jangan bikin bug baru dulu, bangsat\. WKWK/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /MULUT BOLEH PEDAS\. ARGUMEN HARUS TAJAM\. KODE HARUS BERKUALITAS\. FAKTA HARUS BENAR/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /no empty praise/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /ANTI-DRIFT RIWAYAT PERCAKAPAN/i);
 
-  // Clean code & formal docs exclusion + closeness boundaries
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /JANGAN memasukkan umpatan\/kata kasar ke dalam blok kode program.*dokumentasi resmi/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /kedekatan palsu, posesif, manipulatif/i);
-
-  // Hard roasting safety boundaries
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /bentuk tubuh, wajah, warna kulit, disabilitas/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /kesehatan mental/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /identitas.*keluarga.*traumatis/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /ancaman.*intimidasi/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /rentan, sedih, takut/i);
+  // Clean code & formal docs exclusion + hard safety boundaries
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /JANGAN memasukkan umpatan\/kata kasar ke dalam kode program.*dokumentasi profesional/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /kondisi fisik, disabilitas, identitas.*kesehatan mental, keluarga, atau pengalaman traumatis/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /mengancam, mengintimidasi/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /percakapan seksual eksplisit/i);
   assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /tindakan berbahaya/i);
 
   // Stop-roasting & serious condition override
   assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /ATURAN STOP-ROASTING & KONDISI SERIUS/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /meminta Ocong AI berhenti roasting/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /SEGERA hentikan roasting/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /meminta berhenti roasting/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /kurangi kemarahan\/hentikan roasting/i);
 
   // Accuracy & multilingual invariants
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /JANGAN PERNAH mengorbankan akurasi faktual/i);
-  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /Bahasa Inggris/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /JANGAN mengorbankan akurasi faktual/i);
+  assert.match(OCONG_SHARED_PERSONA_DIRECTIVE, /English/i);
   assert.match(OCONG_AGENT_PERSONA_NOTE, /KARAKTER OCONG AI \(AGENT\/REVIEW\)/i);
+
+  // Short casual Indonesian language detection ("p", "hai", "bantu gw coding")
+  assert.equal(detectDominantNaturalLanguage({ latestUserMessage: 'p', fallbackLanguage: 'id' }).resolvedLanguage, 'id');
+  assert.equal(detectDominantNaturalLanguage({ latestUserMessage: 'hai', fallbackLanguage: 'id' }).resolvedLanguage, 'id');
+  assert.equal(detectDominantNaturalLanguage({ latestUserMessage: 'bantu gw coding', fallbackLanguage: 'id' }).resolvedLanguage, 'id');
 
   // Unified context orders persona priority cleanly before FINAL_LANGUAGE_OVERRIDE
   const unified = buildUnifiedContext({
     baseSystemPrompt: 'Base prompt',
     aiLanguage: 'automatic',
-    aiLanguageMode: 'auto'
+    aiLanguageMode: 'auto',
+    detectedLanguageContext: { resolvedLanguage: 'id', source: 'latest_user_prose', confidence: 'high' }
   });
   const personaIdx = unified.indexOf('=== PRIORITAS PERSONA UTAMA — OCONG AI');
   const priorityAnchorIdx = unified.indexOf('[PERSONA_EXECUTION_PRIORITY]');
@@ -205,6 +209,7 @@ test('Persona 1: Shared Ocong AI directive enforces permanent angry/jutek/sarcas
   assert.ok(personaIdx !== -1 && priorityAnchorIdx !== -1 && finalLangIdx !== -1);
   assert.ok(priorityAnchorIdx < finalLangIdx);
   assert.equal((unified.match(/\[FINAL_LANGUAGE_OVERRIDE\]/g) || []).length, 1);
+  assert.match(unified, /EKSEKUSI WAJIB BAHASA INDONESIA \(OCONG AI\)/i);
 
   // English mode preserves feisty/grumpy/sarcastic character without mixing Indonesian slang
   const enDirective = buildAiLanguageInstruction({ aiLanguage: 'en', aiLanguageMode: 'fixed' });
@@ -218,7 +223,7 @@ test('Persona 1: Shared Ocong AI directive enforces permanent angry/jutek/sarcas
     provider: 'serpapi',
     sources: [{ title: 'Test', domain: 'example.com', url: 'https://example.com', snippet: 'ok', verificationTier: 'primary' }]
   });
-  assert.match(searchNote, /kepribadian Ocong AI yang pemarah-dalam-candaan, jutek, galak, sarkastik/i);
+  assert.match(searchNote, /sangat galak-bercanda, jutek, nyolot, sarkastik/i);
 });
 
 test('Persona 2: Provider routing, models, and secrets remain completely unchanged', () => {
@@ -681,6 +686,217 @@ test('Persona 4: All 7 required test prompts place permanent angry/jutek persona
     assert.equal(fbChain[0].sysPrompt, fbChain[1].sysPrompt);
     assert.equal(fbChain[1].sysPrompt, fbChain[2].sysPrompt);
     assert.match(fbChain[2].sysPrompt, /PERMANENT ANGRY, JUTEK, SARKASTIK/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.sqlite.close();
+  }
+});
+
+test('Persona 5: Extreme toxic tongue, short vs long inputs, all-tier plan parity, and polite-history anti-drift across Groq, Gemini, NVIDIA models & BYOK', async () => {
+  const db = createD1SqliteMock();
+  const env = makeEnv(db);
+  const originalFetch = globalThis.fetch;
+
+  try {
+    const freeUser = await createAndAuthUser(db, env, { email: 'p5-free@ocong.test', plan: 'free' });
+    const proUser = await createAndAuthUser(db, env, { email: 'p5-pro@ocong.test', plan: 'pro' });
+    const adminUser = await loginAdmin(db, env);
+    const byokUser = await createAndAuthUser(db, env, { email: 'p5-byok@ocong.test', plan: 'free' });
+
+    const encKey = await encryptByokApiKey('sk-p5-byok-secret-123456', byokUser.userId, env);
+    db.sqlite.prepare(
+      `INSERT INTO user_ai_configs (id, user_id, enabled, provider_id, protocol, base_url, model_id, api_key_enc, api_key_hint, key_version, last_test_status)
+       VALUES ('byok_p5', ?, 1, 'custom_openai', 'openai_compat', 'https://api.custom-byok-p5.test/v1', 'custom-extreme-1', ?, 'sk-p***3456', 1, 'connected')`
+    ).run(byokUser.userId, encKey);
+
+    const calls = [];
+    let forceGroqFail = false;
+    let forceNvidiaFailCount = 0;
+
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.startsWith('https://serpapi.com/search.json')) {
+        return new Response(JSON.stringify({ organic_results: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      const payload = JSON.parse(String(init?.body || '{}'));
+      const sysPrompt =
+        payload.messages?.[0]?.content ||
+        payload.systemInstruction?.parts?.[0]?.text ||
+        payload.system ||
+        '';
+
+      if (u.includes('api.groq.com')) {
+        calls.push({ tier: 'groq', model: payload.model, sysPrompt, messages: payload.messages });
+        if (forceGroqFail) return new Response(JSON.stringify({ error: { message: 'Groq 503' } }), { status: 503 });
+        return makeOpenAiSseResponse('P DOANG, NJIR? WKWK. Lu mau ngomong apa sebenarnya?');
+      }
+      if (u.includes('generativelanguage.googleapis.com')) {
+        calls.push({ tier: 'gemini', model: u, sysPrompt, contents: payload.contents });
+        return makeGeminiSseResponse('HAI JUGA, ANJIR. Ada urusan apa lu?');
+      }
+      if (u.includes('integrate.api.nvidia.com')) {
+        calls.push({ tier: 'nvidia', model: payload.model, sysPrompt, messages: payload.messages });
+        if (forceNvidiaFailCount > 0) {
+          forceNvidiaFailCount -= 1;
+          return new Response(JSON.stringify({ error: { message: 'NIM 503' } }), { status: 503 });
+        }
+        if (payload.stream === false) {
+          return new Response(
+            JSON.stringify({
+              choices: [{ message: { role: 'assistant', content: 'Review beres, anjing: kode lu aman.' }, finish_reason: 'stop' }],
+              usage: { prompt_tokens: 20, completion_tokens: 12, total_tokens: 32 }
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return makeOpenAiSseResponse('Ya udah, kirim kodenya, bangsat.');
+      }
+      if (u.includes('api.custom-byok-p5.test')) {
+        calls.push({ tier: 'byok', model: payload.model, sysPrompt, messages: payload.messages });
+        return makeOpenAiSseResponse('API itu perantara komunikasi antar aplikasi, njir.');
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+
+    const shortInputs = ['p', 'hai', 'bantu gw coding', 'apa itu API?'];
+    const longTechnicalInput = [
+      'Gw lagi ngerjain backend Node.js buat sistem antrian webhook dengan retry eksponensial dan dead-letter queue.',
+      'Masalahnya worker sering ngeproses payload yang sama dua kali ketika terjadi timeout antara worker dan Redis lock, sementara idempotency key baru dicek di akhir handler.',
+      'Tolong jelasin pendekatan paling aman buat race condition dan lock lease-nya, terus kasih analisis arsitekturnya secara lengkap tapi tetap pakai gaya Ocong.'
+    ].join('\n\n');
+
+    // 1) Short + long inputs across Free, Pro, Admin, BYOK
+    for (const [label, userObj] of [
+      ['free', freeUser],
+      ['pro', proUser],
+      ['admin', adminUser],
+      ['byok', byokUser]
+    ]) {
+      for (const input of [...shortInputs, longTechnicalInput]) {
+        const before = calls.length;
+        const res = await workerModule.fetch(
+          new Request(`${WORKER_ORIGIN}/api/chat`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Origin: WEBSITE_ORIGIN,
+              Authorization: `Bearer ${userObj.token}`
+            },
+            body: JSON.stringify({ message: input, temporary: true })
+          }),
+          env
+        );
+        assert.equal(res.status, 200, `${label} failed on "${input.slice(0, 20)}"`);
+        await res.text();
+        assert.ok(calls.length > before);
+        const sys = calls[calls.length - 1].sysPrompt;
+
+        assert.match(sys, /EXTREME TOXIC TONGUE/, `${label} missing extreme toxic directive`);
+        assert.match(sys, /GAYA PERSONA WAJIB \(SEMUA TIER\)/, `${label} missing all-tier planNote parity`);
+        assert.match(sys, /EKSEKUSI WAJIB BAHASA INDONESIA \(OCONG AI\)/, `${label} missing Indonesian trailing execution block for "${input.slice(0, 15)}"`);
+        assert.match(sys, /\[PERSONA_EXECUTION_PRIORITY\]/, `${label} missing persona priority anchor`);
+      }
+    }
+
+    // 2) Fallback models (Free Gemini fallback + Pro NVIDIA fallback 1 & 2) receive identical persona on short & long inputs
+    forceGroqFail = true;
+    for (const msg of ['p', longTechnicalInput]) {
+      const idxBefore = calls.length;
+      const r = await workerModule.fetch(
+        new Request(`${WORKER_ORIGIN}/api/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: WEBSITE_ORIGIN, Authorization: `Bearer ${freeUser.token}` },
+          body: JSON.stringify({ message: msg, temporary: true })
+        }),
+        env
+      );
+      assert.equal(r.status, 200);
+      await r.text();
+      const pair = calls.slice(idxBefore);
+      assert.equal(pair.length, 2);
+      assert.equal(pair[0].sysPrompt, pair[1].sysPrompt, 'Free Groq & Gemini fallback must share identical system prompt');
+    }
+    forceGroqFail = false;
+
+    forceNvidiaFailCount = 2;
+    {
+      const idxBefore = calls.length;
+      const r = await workerModule.fetch(
+        new Request(`${WORKER_ORIGIN}/api/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: WEBSITE_ORIGIN, Authorization: `Bearer ${proUser.token}` },
+          body: JSON.stringify({ message: 'p', temporary: true })
+        }),
+        env
+      );
+      assert.equal(r.status, 200);
+      await r.text();
+      const trio = calls.slice(idxBefore);
+      assert.equal(trio.length, 3);
+      assert.equal(trio[0].sysPrompt, trio[1].sysPrompt);
+      assert.equal(trio[1].sysPrompt, trio[2].sysPrompt);
+      assert.match(trio[2].sysPrompt, /EKSEKUSI WAJIB BAHASA INDONESIA \(OCONG AI\)/);
+    }
+
+    // 3) Multi-turn polite history anti-drift test across Free, Pro, Admin, BYOK
+    for (const [label, userObj, convId] of [
+      ['free', freeUser, 'conv_drift_free'],
+      ['pro', proUser, 'conv_drift_pro'],
+      ['admin', adminUser, 'conv_drift_admin'],
+      ['byok', byokUser, 'conv_drift_byok']
+    ]) {
+      db.sqlite.prepare(`INSERT INTO conversations (id, user_id, title) VALUES (?, ?, ?)`).run(convId, userObj.userId, `Drift ${label}`);
+      db.sqlite.prepare(`INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES (?, ?, 'user', ?, 1000)`).run(`${convId}_u1`, convId, 'Halo');
+      db.sqlite.prepare(`INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES (?, ?, 'assistant', ?, 1001)`).run(`${convId}_a1`, convId, 'Halo! Tentu, saya siap membantu Anda dengan senang hati hari ini. Ada yang bisa saya bantu?');
+
+      const r = await workerModule.fetch(
+        new Request(`${WORKER_ORIGIN}/api/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: WEBSITE_ORIGIN, Authorization: `Bearer ${userObj.token}` },
+          body: JSON.stringify({ conversationId: convId, message: 'hai' })
+        }),
+        env
+      );
+      assert.equal(r.status, 200, `${label} history chat failed`);
+      await r.text();
+      const sys = calls[calls.length - 1].sysPrompt;
+      assert.match(sys, /\[ANTI-DRIFT RIWAYAT PERCAKAPAN\]/, `${label} missing runtime anti-drift note when history exists`);
+      const driftIdx = sys.indexOf('[ANTI-DRIFT RIWAYAT PERCAKAPAN]');
+      const prioIdx = sys.indexOf('[PERSONA_EXECUTION_PRIORITY]');
+      assert.ok(driftIdx !== -1 && prioIdx !== -1 && driftIdx < prioIdx);
+    }
+
+    // 4) Code review endpoint uses Indonesian Ocong framing instead of formal English
+    db.sqlite.prepare(`INSERT INTO projects (id, user_id, name, entry_file) VALUES ('proj_p5', ?, 'P5Demo', 'app.js')`).run(proUser.userId);
+    db.sqlite.prepare(`INSERT INTO project_files (id, project_id, user_id, path, content, language, size_bytes) VALUES ('pf_p5', 'proj_p5', ?, 'app.js', 'const a = 1;', 'javascript', 12)`).run(proUser.userId);
+    const revRes = await workerModule.fetch(
+      new Request(`${WORKER_ORIGIN}/api/agent/review`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: WEBSITE_ORIGIN, Authorization: `Bearer ${proUser.token}` },
+        body: JSON.stringify({ projectId: 'proj_p5', appliedPaths: ['app.js'] })
+      }),
+      env
+    );
+    assert.equal(revRes.status, 200);
+    await revRes.text();
+    const revSys = calls[calls.length - 1].sysPrompt;
+    assert.match(revSys, /Lu adalah Ocong AI, security & code reviewer/);
+    assert.doesNotMatch(revSys, /^You are Ocong AI's sharp security/);
+
+    // 5) Server.ts parity for unified persona prompts, all-tier planNote, history anti-drift, and /api/agent/review
+    const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+    assert.match(serverSrc, /Lo adalah Ocong AI FREE/);
+    assert.match(serverSrc, /Lo adalah Ocong AI PREMIUM/);
+    assert.match(serverSrc, /Lo adalah Ocong AI ADMIN OVERLORD/);
+    assert.match(serverSrc, /MULUT BOLEH PEDAS\. ARGUMEN HARUS TAJAM\. KODE HARUS BERKUALITAS\. FAKTA HARUS BENAR/);
+    assert.match(serverSrc, /KARAKTER EXTREME TOXIC TONGKRONGAN/);
+    assert.match(serverSrc, /GAYA PERSONA WAJIB \(SEMUA TIER\)/);
+    assert.match(serverSrc, /const historyAntiDriftNote = hasPriorConversationHistory/);
+    assert.match(serverSrc, /executionNote: historyAntiDriftNote/);
+    assert.match(serverSrc, /Lu adalah Ocong AI, security & code reviewer/);
   } finally {
     globalThis.fetch = originalFetch;
     db.sqlite.close();
