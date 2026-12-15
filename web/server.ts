@@ -38,7 +38,8 @@ import {
   sanitizeWebSourceUrl,
   extractDomainFromUrl,
   sanitizeUntrustedWebText,
-  detectInternetRetrievalIntent
+  detectInternetRetrievalIntent,
+  detectFollowUpSourceReferenceIntent
 } from './chat-ocong/backend/workspace-shared.js';
 import {
   SUPPORTED_DOCUMENT_EXTENSIONS,
@@ -7215,10 +7216,26 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
   const historyContents: Array<{ role: 'user' | 'model'; parts: GeminiPart[] }> = [];
   const textOnlyHistory: Array<{ role: 'user' | 'assistant'; content: string }> = [];
   let hasCodeInHistory = false;
+  let latestAssistantSavedSources: RagSource[] = [];
+  let latestAssistantContextText = '';
+  const parseStoredSourcesArray = (rawJson: unknown): RagSource[] => {
+    if (Array.isArray(rawJson)) return rawJson as RagSource[];
+    if (typeof rawJson !== 'string' || !rawJson.trim()) return [];
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (Array.isArray(parsed)) return parsed as RagSource[];
+      if (parsed && Array.isArray((parsed as { sources?: unknown[] }).sources)) {
+        return (parsed as { sources: RagSource[] }).sources;
+      }
+      return [];
+    } catch {
+      return [];
+    }
+  };
   if (!temporary) {
     const rows = db.prepare(
-      'SELECT id, rowid AS row_id, role, content, original_code, created_at FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 16'
-    ).all(conversationId) as Array<{ id: string; row_id: number; role: string; content: string; original_code?: string; created_at: string }>;
+      'SELECT id, rowid AS row_id, role, content, original_code, sources_json, created_at FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 16'
+    ).all(conversationId) as Array<{ id: string; row_id: number; role: string; content: string; original_code?: string; sources_json?: string; created_at: string }>;
     const ordered = rows.reverse();
     let charBudget = 28000;
     const selected: Array<{ role: 'user' | 'model'; parts: GeminiPart[] }> = [];
@@ -7246,6 +7263,14 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
       if (storedCode || /```[\s\S]+?```/.test(text) || looksLikeRawCode(text)) {
         hasCodeInHistory = true;
       }
+      if (m.role === 'assistant' && latestAssistantSavedSources.length === 0) {
+        const candidateSources = parseStoredSourcesArray(m.sources_json).filter((s) => s && /^https?:\/\//i.test(String(s.url || (s as { uri?: string }).uri || '').trim()));
+        if (candidateSources.length > 0) {
+          latestAssistantSavedSources = candidateSources;
+          const prevUserMsg = i > 0 && ordered[i - 1]?.role === 'user' ? String(ordered[i - 1].content || '') : '';
+          latestAssistantContextText = `${prevUserMsg}\n${text}`;
+        }
+      }
       if (charBudget - text.length < 0 && selected.length > 0) break;
       if (text.length > charBudget && selected.length === 0) {
         text = text.slice(0, charBudget);
@@ -7267,7 +7292,7 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
     const selected: Array<{ role: 'user' | 'model'; parts: GeminiPart[] }> = [];
     const selectedText: Array<{ role: 'user' | 'assistant'; content: string }> = [];
     for (let i = clientHistory.length - 1; i >= 0; i--) {
-      const m = clientHistory[i] as { role?: unknown; content?: unknown; original_code?: unknown };
+      const m = clientHistory[i] as { role?: unknown; content?: unknown; original_code?: unknown; sources?: unknown };
       const role = m?.role === 'assistant' || m?.role === 'model' ? 'model' : 'user';
       if (isContinuationMode && i === clientHistory.length - 1 && role === 'model') continue;
       let text = role === 'model'
@@ -7280,6 +7305,14 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
       if (!text.trim()) continue;
       if (storedCode || /```[\s\S]+?```/.test(text) || looksLikeRawCode(text)) {
         hasCodeInHistory = true;
+      }
+      if (role === 'model' && latestAssistantSavedSources.length === 0) {
+        const candidateSources = parseStoredSourcesArray(m?.sources).filter((s) => s && /^https?:\/\//i.test(String(s.url || (s as { uri?: string }).uri || '').trim()));
+        if (candidateSources.length > 0) {
+          latestAssistantSavedSources = candidateSources;
+          const prevUserMsg = i > 0 ? String((clientHistory[i - 1] as { content?: unknown })?.content || '') : '';
+          latestAssistantContextText = `${prevUserMsg}\n${text}`;
+        }
       }
       if (charBudget - text.length < 0 && selected.length > 0) break;
       charBudget -= text.length;
@@ -7384,6 +7417,16 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
 
   const effectiveToolPrompt = effectivePromptText || (textOnlyHistory[textOnlyHistory.length - 1]?.content || '');
   const priorHistoryForTools = textOnlyHistory.slice(0, -1);
+  const followUpSourceIntent = detectFollowUpSourceReferenceIntent(effectiveToolPrompt, {
+    savedSources: latestAssistantSavedSources,
+    priorContextText: latestAssistantContextText
+  });
+  const reusingSavedSources = Boolean(
+    !isContinuationMode &&
+    followUpSourceIntent.shouldReuseSavedSources &&
+    latestAssistantSavedSources.length > 0
+  );
+  const autoExpandSources = Boolean(followUpSourceIntent.isSourceRequest);
 
   let clientClosed = false;
   const requestAbortController = new AbortController();
@@ -7408,12 +7451,38 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
       hasAttachments: hasAttachments || hasCodeInAttachments,
       hasMediaAttachments,
       hasProjectContext: Boolean(linkedProject),
-      skipWebSearch: Boolean(isContinuationMode && !prompt),
+      skipWebSearch: Boolean((isContinuationMode && !prompt) || reusingSavedSources),
       inlineAttachmentNote,
       conversationHistory: priorHistoryForTools,
       timeZone: userTimeZone,
       signal: requestAbortController.signal
     });
+    if (reusingSavedSources) {
+      const reusedWebResult = {
+        triggered: true,
+        status: 'ok',
+        detailedStatus: 'OK',
+        providerStatus: 'ok',
+        provider: 'saved_history_sources',
+        providersUsed: ['saved_history_sources'],
+        fallbackUsed: false,
+        reusedFromPreviousTurn: true,
+        query: '',
+        queries: [] as string[],
+        sources: latestAssistantSavedSources,
+        optionalContextOnly: false,
+        requiresExternalVerification: false
+      };
+      orchestrated.shouldSearch = true;
+      orchestrated.shouldDisplaySources = true;
+      orchestrated.intentCategory = 'explicit_search';
+      (orchestrated as { webSearch: unknown }).webSearch = reusedWebResult;
+      (orchestrated as { internetRetrieval: unknown }).internetRetrieval = reusedWebResult;
+      orchestrated.webSearchNote = `${buildWebSearchSystemNote(reusedWebResult as unknown as Parameters<typeof buildWebSearchSystemNote>[0], {
+        timeZone: userTimeZone,
+        shouldDisplaySources: true
+      })}\n\n[PERMINTAAN TAUTAN / REFERENSI JAWABAN SEBELUMNYA]: Pengguna meminta link/sumber dari jawaban sebelumnya. Gunakan HANYA daftar sumber [WEB SOURCE] tersimpan di atas secara akurat (sertakan judul dan URL aslinya tanpa mengarang link baru).`;
+    }
   } catch (orchErr: unknown) {
     const orchErrMsg = orchErr instanceof Error ? orchErr.message : String(orchErr || 'Orchestrator riset gagal dijalankan.');
     logNvidiaDiagnosticEvent({
@@ -8280,6 +8349,7 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
       webSearchAlwaysOn: false,
       webSearchTriggered: Boolean(orchestrated.shouldSearch),
       shouldDisplaySources: shouldDisplayWebSources,
+      autoExpandSources,
       intentCategory: orchestrated.intentCategory || 'general_knowledge',
       webSearchStatus: internetRetrieval.status,
       webSearchDetailedStatus: (internetRetrieval as { detailedStatus?: string }).detailedStatus || '',
@@ -9443,6 +9513,7 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
         sources: finalSources,
         queries: finalQueries,
         shouldDisplaySources: shouldDisplayWebSources,
+        autoExpandSources,
         intentCategory: orchestrated.intentCategory || 'general_knowledge',
         ...buildSafeProviderStatus({
           provider: activeProvider,

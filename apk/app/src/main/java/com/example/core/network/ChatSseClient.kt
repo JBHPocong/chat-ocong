@@ -22,6 +22,7 @@ sealed interface ChatStreamEvent {
     val assistantMessageId: String,
     val temporary: Boolean,
     val provider: String,
+    val autoExpandSources: Boolean = false,
   ) : ChatStreamEvent
 
   data class Chunk(val text: String) : ChatStreamEvent
@@ -43,6 +44,7 @@ sealed interface ChatStreamEvent {
     val provider: String,
     val plan: String?,
     val warning: String,
+    val autoExpandSources: Boolean = false,
   ) : ChatStreamEvent
 
   data class Error(
@@ -73,6 +75,7 @@ object SseLineParser {
           assistantMessageId = evt.assistantMessageId.orEmpty(),
           temporary = evt.temporary ?: false,
           provider = evt.provider ?: "groq",
+          autoExpandSources = evt.autoExpandSources == true,
         )
       "chunk" -> {
         val text = evt.text.orEmpty()
@@ -98,6 +101,7 @@ object SseLineParser {
           provider = evt.provider ?: "groq",
           plan = evt.plan,
           warning = evt.warning.orEmpty(),
+          autoExpandSources = evt.autoExpandSources == true,
         )
       "error" ->
         ChatStreamEvent.Error(

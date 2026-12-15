@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.core.chat.SourceReferenceIntentDetector
 import com.example.core.diff.DiffEngine
 import com.example.core.diff.DiffLineType
 import com.example.core.markdown.CodeHighlighter
@@ -8,6 +9,8 @@ import com.example.core.markdown.MarkdownBlock
 import com.example.core.markdown.MarkdownParser
 import com.example.core.network.ChatStreamEvent
 import com.example.core.network.ChatStreamRequest
+import com.example.core.network.ClientHistoryItem
+import com.example.core.network.GroundingSourceDto
 import com.example.core.network.SseLineParser
 import com.example.data.repository.ChatMessageModel
 import com.squareup.moshi.Moshi
@@ -93,6 +96,79 @@ class ChatEnginesUnitTest {
     assertFalse(json.contains("\"rag\"", ignoreCase = true))
     assertTrue(json.contains("\"message\":\"Berita rilis Kotlin terbaru hari ini\""))
     assertTrue(json.contains("\"thinkingMode\":true"))
+  }
+
+  @Test
+  fun sseParser_parsesAutoExpandSourcesAndClientHistoryPreservesSources() {
+    val meta =
+      SseLineParser.parseDataLine(
+        """data: {"type":"meta","conversationId":"c1","userMessageId":"u2","assistantMessageId":"a2","temporary":false,"provider":"gemini","autoExpandSources":true}""",
+        moshi,
+      ) as ChatStreamEvent.Meta
+    assertTrue(meta.autoExpandSources)
+
+    val done =
+      SseLineParser.parseDataLine(
+        """data: {"type":"done","conversationId":"c1","assistantMessageId":"a2","sources":[{"title":"Mi A1 Specs","url":"https://gsmarena.com/xiaomi_mi_a1-8776.php","domain":"gsmarena.com"}],"autoExpandSources":true,"provider":"gemini"}""",
+        moshi,
+      ) as ChatStreamEvent.Done
+    assertTrue(done.autoExpandSources)
+    assertEquals(1, done.sources.size)
+    assertEquals("gsmarena.com", done.sources.first().domain)
+
+    val reqAdapter = moshi.adapter(ChatStreamRequest::class.java)
+    val reqJson =
+      reqAdapter.toJson(
+        ChatStreamRequest(
+          message = "Kasih link sumbernya.",
+          temporary = true,
+          clientHistory =
+            listOf(
+              ClientHistoryItem(
+                role = "assistant",
+                content = "Xiaomi Mi A1 pakai Snapdragon 625.",
+                sources =
+                  listOf(
+                    GroundingSourceDto(
+                      title = "GSMArena",
+                      url = "https://www.gsmarena.com/xiaomi_mi_a1-8776.php",
+                      domain = "gsmarena.com",
+                    ),
+                  ),
+              ),
+            ),
+        ),
+      )
+    assertTrue(reqJson.contains("gsmarena.com"))
+  }
+
+  @Test
+  fun sourceReferenceIntentDetector_detectsExplicitSourcePromptsWithoutHijackingSearches() {
+    val positives =
+      listOf(
+        "kasih linknya",
+        "kasih link sumbernya",
+        "sumbernya mana?",
+        "referensinya?",
+        "mana website aslinya?",
+        "tampilkan sumber",
+        "bagi tautannya",
+        "Dari mana informasi itu?",
+      )
+    positives.forEach { prompt ->
+      assertTrue("Expected true for: $prompt", SourceReferenceIntentDetector.isSourceReferenceRequest(prompt))
+    }
+
+    val negatives =
+      listOf(
+        "",
+        "Cari informasi Xiaomi Mi A1.",
+        "Jelaskan perbedaan Kotlin dan Java",
+        "Tolong cek halaman https://example.com/docs",
+      )
+    negatives.forEach { prompt ->
+      assertFalse("Expected false for: $prompt", SourceReferenceIntentDetector.isSourceReferenceRequest(prompt))
+    }
   }
 
   @Test

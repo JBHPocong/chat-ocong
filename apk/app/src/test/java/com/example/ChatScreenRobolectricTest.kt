@@ -725,12 +725,75 @@ class ChatScreenRobolectricTest {
     assertEquals(0, composeRule.onAllNodesWithText("Cari (Pro)").fetchSemanticsNodes().size)
     composeRule.onNodeWithTag("chat_thinking_toggle").assertIsDisplayed()
 
-    // Automatic internet retrieval sources & search queries render properly
+    // Compact collapsible sources bar starts collapsed by default (no query dump pills)
     composeRule.onNodeWithTag("chat_sources_box_a_latest").performScrollTo().assertIsDisplayed()
-    composeRule.onNodeWithText("Sumber & Referensi Web").assertIsDisplayed()
-    composeRule.onNodeWithTag("chat_sources_queries_a_latest").assertIsDisplayed()
+    composeRule.onNodeWithText("Sumber Referensi (2)").assertIsDisplayed()
+    composeRule.onNodeWithTag("chat_sources_toggle_a_latest").assertIsDisplayed()
+    composeRule.onNodeWithText("Lihat sumber").assertIsDisplayed()
+    assertEquals(0, composeRule.onAllNodesWithTag("chat_sources_queries_a_latest").fetchSemanticsNodes().size)
+    assertEquals(0, composeRule.onAllNodesWithTag("chat_source_chip_a_latest_0").fetchSemanticsNodes().size)
+    assertEquals(0, composeRule.onAllNodesWithTag("chat_source_chip_a_latest_1").fetchSemanticsNodes().size)
+
+    // Clicking toggle expands compact source rows
+    composeRule.onNodeWithTag("chat_sources_toggle_a_latest").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("Sembunyikan").assertIsDisplayed()
     composeRule.onNodeWithTag("chat_source_chip_a_latest_0").assertIsDisplayed()
     composeRule.onNodeWithTag("chat_source_chip_a_latest_1").assertIsDisplayed()
+
+    // Clicking again collapses the list cleanly
+    composeRule.onNodeWithTag("chat_sources_toggle_a_latest").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("Lihat sumber").assertIsDisplayed()
+    assertEquals(0, composeRule.onAllNodesWithTag("chat_source_chip_a_latest_0").fetchSemanticsNodes().size)
+  }
+
+  @Test
+  fun chatScreen_autoExpandsSourcesWhenRequestedByUser() {
+    val messages =
+      listOf(
+        ChatMessageModel(
+          id = "u_req",
+          conversationId = "c_auto",
+          role = "user",
+          content = "Kasih link sumbernya.",
+        ),
+        ChatMessageModel(
+          id = "a_req",
+          conversationId = "c_auto",
+          role = "assistant",
+          content = "Berikut daftar sumber terverifikasi yang digunakan.",
+          autoExpandSources = true,
+          sources =
+            listOf(
+              GroundingSourceDto(
+                title = "Xiaomi Mi A1 Specs",
+                url = "https://www.gsmarena.com/xiaomi_mi_a1-8776.php",
+                domain = "gsmarena.com",
+              ),
+            ),
+        ),
+      )
+
+    composeRule.setContent {
+      ChatOcongTheme(darkTheme = true) {
+        TestChatScreen(
+          uiState =
+            ChatUiState(
+              ownerUserId = 1L,
+              isProOrAdmin = true,
+              activeConversationId = "c_auto",
+              messages = messages,
+            ),
+        )
+      }
+    }
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("chat_sources_box_a_req").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Sumber Referensi (1)").assertIsDisplayed()
+    composeRule.onNodeWithText("Sembunyikan").assertIsDisplayed()
+    composeRule.onNodeWithTag("chat_source_chip_a_req_0").assertIsDisplayed()
   }
 
   @Test
@@ -752,6 +815,13 @@ class ChatScreenRobolectricTest {
 
         val sseBody =
           when {
+            rawJson.contains("Kasih link sumbernya", ignoreCase = true) ->
+              listOf(
+                """data: {"type":"meta","conversationId":"conv_auto_1","userMessageId":"u_4","assistantMessageId":"a_4","temporary":false,"provider":"gemini","autoExpandSources":true}""",
+                """data: {"type":"sources","sources":[{"title":"BMKG Resmi","url":"https://bmkg.go.id"}],"queries":[]}""",
+                """data: {"type":"chunk","text":"Ini link sumbernya: https://bmkg.go.id"}""",
+                """data: {"type":"done","conversationId":"conv_auto_1","assistantMessageId":"a_4","sources":[{"title":"BMKG Resmi","url":"https://bmkg.go.id"}],"queries":[],"autoExpandSources":true,"provider":"gemini"}""",
+              ).joinToString("\n\n", postfix = "\n\n")
             rawJson.contains("Berita terbaru", ignoreCase = true) ->
               listOf(
                 """data: {"type":"meta","conversationId":"conv_auto_1","userMessageId":"u_3","assistantMessageId":"a_3","temporary":false,"provider":"gemini"}""",
@@ -848,9 +918,17 @@ class ChatScreenRobolectricTest {
       assertEquals(1, latestReply.sources.size)
       assertEquals("BMKG Resmi", latestReply.sources.first().title)
       assertEquals(listOf("berita cuaca terbaru"), latestReply.queries)
+      assertFalse(latestReply.autoExpandSources)
+
+      // 4. Follow-up permintaan link sumber (autoExpandSources = true, reuses saved sources)
+      sendAndWait("Kasih link sumbernya.")
+      val followUpReply = vm.uiState.value.messages.last()
+      assertEquals(1, followUpReply.sources.size)
+      assertEquals("BMKG Resmi", followUpReply.sources.first().title)
+      assertTrue(followUpReply.autoExpandSources)
 
       // Verify exact website chat endpoint used & NO manual searchMode/rag flags sent
-      assertEquals(3, capturedUrls.size)
+      assertEquals(4, capturedUrls.size)
       assertTrue(capturedUrls.all { it == "${ApiConfig.BASE_URL}api/chat" })
       assertTrue(capturedBodies.none { it.contains("searchMode", ignoreCase = true) })
       assertTrue(capturedBodies.none { it.contains("useSearch", ignoreCase = true) })

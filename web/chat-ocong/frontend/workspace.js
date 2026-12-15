@@ -5016,20 +5016,36 @@
     if (existing) existing.remove();
     if (validSources.length === 0) return;
 
+    const displaySources = validSources.slice(0, 8);
     const box = document.createElement('div');
-    box.className = 'ai-sources-box ws-agent-sources';
+    box.className = 'ai-sources-box is-compact ws-agent-sources';
 
-    const allSnippetOnly = validSources.every(
+    const allSnippetOnly = displaySources.every(
       (s) => s.verificationTier === 'unverified' || s.contentDepth === 'index_snippet_only'
     );
-    const header = document.createElement('div');
-    header.className = 'ai-sources-header';
-    header.textContent = allSnippetOnly ? 'Sumber Referensi Web (Parsial)' : 'Sumber Referensi Web';
-    box.appendChild(header);
+    let isExpanded = false;
+
+    const bar = document.createElement('div');
+    bar.className = 'ai-sources-bar';
+
+    const titleEl = document.createElement('span');
+    titleEl.className = 'ai-sources-title';
+    titleEl.textContent = allSnippetOnly
+      ? `Sumber Referensi (${displaySources.length}) · Parsial`
+      : `Sumber Referensi (${displaySources.length})`;
+    bar.appendChild(titleEl);
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'ai-sources-toggle-btn';
+    toggleBtn.setAttribute('aria-expanded', 'false');
+    toggleBtn.textContent = 'Lihat sumber';
+    bar.appendChild(toggleBtn);
+    box.appendChild(bar);
 
     const listEl = document.createElement('div');
-    listEl.className = 'ai-sources-list';
-    validSources.slice(0, 8).forEach((src) => {
+    listEl.className = 'ai-sources-list hidden';
+    displaySources.forEach((src) => {
       const cleanUrl = String(src.url).trim();
       let domainText = String(src.domain || '').trim();
       if (!domainText) {
@@ -5040,107 +5056,47 @@
         }
       }
       const a = document.createElement('a');
-      a.className = 'ai-source-chip';
+      a.className = 'ai-source-row';
       a.href = cleanUrl;
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
 
-      const tier = String(src.verificationTier || '').toLowerCase();
-      const tierLabel = tier === 'primary'
-        ? 'Primer'
-        : tier === 'secondary'
-          ? 'Sekunder'
-          : (tier === 'unverified' || src.contentDepth === 'index_snippet_only')
-            ? 'Cuplikan Indeks'
-            : '';
-      const tgTypeMap = {
-        channel: 'Channel Telegram',
-        group: 'Grup Telegram',
-        bot: 'Bot Telegram',
-        account_or_channel: 'Akun/Channel Telegram'
-      };
-      const tgLabel = src.telegramMeta?.isTelegramSource
-        ? (tgTypeMap[src.telegramMeta.telegramType] || 'Telegram')
-        : '';
-
       const tooltipParts = [src.title || cleanUrl];
-      if (tierLabel) {
-        tooltipParts.push(`Verifikasi: ${tierLabel}${src.contentDepth === 'index_snippet_only' ? ' (hanya cuplikan indeks)' : ''}`);
-      }
-      if (tgLabel) {
-        tooltipParts.push(`Sumber: ${tgLabel}${src.telegramMeta?.handle ? ` (${src.telegramMeta.handle})` : ''}`);
-      }
-      if (src.publishedAt) {
-        tooltipParts.push(`Terbit: ${src.publishedAt}`);
-      }
-      if (Number.isFinite(Number(src.relevanceScore))) {
-        tooltipParts.push(`Relevansi: ${Math.round(Number(src.relevanceScore) * 100)}%`);
-      }
-      if (src.supportingEvidence?.summary) {
-        tooltipParts.push(String(src.supportingEvidence.summary));
-      }
+      if (domainText) tooltipParts.push(domainText);
+      tooltipParts.push(cleanUrl);
       if (src.snippet) tooltipParts.push(String(src.snippet));
       a.title = tooltipParts.filter(Boolean).join('\n');
 
-      const mainRow = document.createElement('span');
-      mainRow.className = 'ai-source-chip-main';
-
       const titleSpan = document.createElement('span');
-      titleSpan.className = 'ai-source-chip-title';
+      titleSpan.className = 'ai-source-row-title';
       titleSpan.textContent = String(src.title || domainText || cleanUrl).trim();
-      mainRow.appendChild(titleSpan);
+      a.appendChild(titleSpan);
 
+      const metaSpan = document.createElement('span');
+      metaSpan.className = 'ai-source-row-meta';
       if (domainText) {
         const domainSpan = document.createElement('span');
-        domainSpan.className = 'ai-source-chip-domain';
+        domainSpan.className = 'ai-source-row-domain';
         domainSpan.textContent = domainText;
-        mainRow.appendChild(domainSpan);
+        metaSpan.appendChild(domainSpan);
       }
+      const urlSpan = document.createElement('span');
+      urlSpan.className = 'ai-source-row-url';
+      urlSpan.textContent = cleanUrl;
+      metaSpan.appendChild(urlSpan);
+      a.appendChild(metaSpan);
 
-      if (src.publishedAt) {
-        const dateSpan = document.createElement('span');
-        dateSpan.className = 'ai-source-chip-date';
-        dateSpan.textContent = String(src.publishedAt).trim();
-        mainRow.appendChild(dateSpan);
-      }
-
-      const tagSpan = document.createElement('span');
-      tagSpan.className = 'ai-source-chip-tag';
-      tagSpan.textContent = String(src.sourceType || 'web').trim();
-      mainRow.appendChild(tagSpan);
-
-      if (tgLabel) {
-        const tgSpan = document.createElement('span');
-        tgSpan.className = 'ai-source-chip-tg';
-        tgSpan.textContent = tgLabel;
-        mainRow.appendChild(tgSpan);
-      }
-
-      if (tierLabel) {
-        const tierSpan = document.createElement('span');
-        tierSpan.className = `ai-source-chip-tier tier-${tier || 'unverified'}`;
-        tierSpan.textContent = tierLabel;
-        mainRow.appendChild(tierSpan);
-      }
-
-      a.appendChild(mainRow);
-      if (src.snippet) {
-        const snippetSpan = document.createElement('span');
-        snippetSpan.className = 'ai-source-chip-snippet';
-        snippetSpan.textContent = String(src.snippet).trim();
-        a.appendChild(snippetSpan);
-      }
       listEl.appendChild(a);
     });
+
+    toggleBtn.addEventListener('click', () => {
+      isExpanded = !isExpanded;
+      listEl.classList.toggle('hidden', !isExpanded);
+      toggleBtn.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+      toggleBtn.textContent = isExpanded ? 'Sembunyikan' : 'Lihat sumber';
+    });
+
     box.appendChild(listEl);
-
-    if (Array.isArray(queries) && queries.length > 0) {
-      const queriesEl = document.createElement('div');
-      queriesEl.className = 'ai-source-queries';
-      queriesEl.textContent = `Query Pencarian: ${queries.slice(0, 3).join(' · ')}`;
-      box.appendChild(queriesEl);
-    }
-
     container.appendChild(box);
   }
 

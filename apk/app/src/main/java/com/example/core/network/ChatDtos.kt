@@ -21,6 +21,7 @@ data class ClientHistoryItem(
   val role: String,
   val content: String,
   val original_code: String = "",
+  val sources: List<GroundingSourceDto>? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -43,6 +44,7 @@ data class GroundingSourceDto(
   val title: String = "",
   val url: String = "",
   val uri: String? = null,
+  val domain: String? = null,
 ) {
   val resolvedUrl: String
     get() = url.ifBlank { uri.orEmpty() }
@@ -65,6 +67,7 @@ data class SseEventPayload(
   val plan: String? = null,
   val warning: String? = null,
   val error: String? = null,
+  val autoExpandSources: Boolean? = null,
 )
 
 @JsonClass(generateAdapter = true)

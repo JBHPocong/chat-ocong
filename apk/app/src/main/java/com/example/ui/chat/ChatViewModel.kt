@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.core.chat.SourceReferenceIntentDetector
 import com.example.core.diff.CodeDiffPair
 import com.example.core.diff.DiffEngine
 import com.example.core.media.MediaAttachmentHelper
@@ -597,6 +598,7 @@ class ChatViewModel(
         )
     }
 
+    val isSourcePrompt = SourceReferenceIntentDetector.isSourceReferenceRequest(promptText)
     val clientHistory =
       if (temporary) {
         historySource.takeLast(16).map {
@@ -604,6 +606,7 @@ class ChatViewModel(
             role = it.role,
             content = it.content,
             original_code = it.originalCode,
+            sources = it.sources.takeIf { s -> s.isNotEmpty() },
           )
         }
       } else {
@@ -686,6 +689,7 @@ class ChatViewModel(
                     updatedMsgs[aiIdx].copy(
                       id = currentAssistantId,
                       conversationId = nextConvId.orEmpty(),
+                      autoExpandSources = updatedMsgs[aiIdx].autoExpandSources || event.autoExpandSources || isSourcePrompt,
                     )
                   if (event.userMessageId != null && aiIdx - 1 >= 0 && updatedMsgs[aiIdx - 1].role == "user") {
                     updatedMsgs[aiIdx - 1] =
@@ -748,14 +752,33 @@ class ChatViewModel(
                 val aiIdx = updatedMsgs.indexOfLast { it.id == currentAssistantId || it.streaming }
                 if (aiIdx >= 0) {
                   val cur = updatedMsgs[aiIdx]
+                  val priorSavedSources =
+                    if (isSourcePrompt) {
+                      updatedMsgs
+                        .take(aiIdx)
+                        .lastOrNull { it.role == "assistant" && it.sources.isNotEmpty() }
+                        ?.sources
+                        .orEmpty()
+                    } else {
+                      emptyList()
+                    }
+                  val resolvedSources =
+                    when {
+                      event.sources.isNotEmpty() -> event.sources
+                      cur.sources.isNotEmpty() -> cur.sources
+                      else -> priorSavedSources
+                    }
+                  val shouldAutoExpand =
+                    event.autoExpandSources || (isSourcePrompt && resolvedSources.isNotEmpty())
                   updatedMsgs[aiIdx] =
                     cur.copy(
                       streaming = false,
                       originalCode = event.originalCode.ifBlank { cur.originalCode },
                       fixedCode = event.fixedCode.ifBlank { cur.fixedCode },
-                      sources = if (event.sources.isNotEmpty()) event.sources else cur.sources,
+                      sources = resolvedSources,
                       queries = if (event.queries.isNotEmpty()) event.queries else cur.queries,
                       warning = event.warning,
+                      autoExpandSources = shouldAutoExpand,
                     )
                 }
                 convIdToCache = s.activeConversationId

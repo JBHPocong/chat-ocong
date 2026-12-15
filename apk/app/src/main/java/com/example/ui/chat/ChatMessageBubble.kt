@@ -53,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,7 +71,6 @@ import com.example.R
 import com.example.core.chat.ChatProjectExtractor
 import com.example.core.chat.DeepResearchClassifier
 import com.example.core.chat.ExtractedChatProject
-import com.example.core.chat.GroundingSourceTier
 import com.example.core.diff.CodeDiffPair
 import com.example.core.diff.DiffEngine
 import com.example.core.network.UploadedFileDto
@@ -444,129 +444,132 @@ fun AssistantMessageCard(
         }
       }
 
-      // Automatic Internet Retrieval Grounding Sources (.ai-sources-box)
-      if (!message.streaming && (message.sources.isNotEmpty() || message.queries.isNotEmpty())) {
-        val classifiedSources = remember(message.sources) {
-          DeepResearchClassifier.classifyAll(message.sources)
-        }
-        Surface(
-          shape = RoundedCornerShape(10.dp),
-          color = ocongColors.bgSidebar,
-          border = BorderStroke(1.dp, ocongColors.border),
-          modifier = Modifier.fillMaxWidth().testTag("chat_sources_box_${message.id}"),
-        ) {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Text(
-                text = "Sumber & Referensi Web",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = ocongColors.textSecondary,
-              )
-              if (classifiedSources.isNotEmpty()) {
-                Text(
-                  text = "(${classifiedSources.size})",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = ocongColors.textMuted,
-                )
+      // Compact collapsible Web Reference Sources (.ai-sources-box.is-compact)
+      if (!message.streaming && message.sources.isNotEmpty()) {
+        val compactSources =
+          remember(message.sources) {
+            val seenUrls = LinkedHashSet<String>()
+            message.sources
+              .asSequence()
+              .filter { src ->
+                val url = src.resolvedUrl.trim()
+                url.startsWith("http://", ignoreCase = true) ||
+                  url.startsWith("https://", ignoreCase = true)
               }
+              .filter { src ->
+                val key = src.resolvedUrl.trim().substringBefore('#').trimEnd('/').lowercase()
+                seenUrls.add(key)
+              }
+              .take(8)
+              .map { src ->
+                val targetUrl = src.resolvedUrl.trim()
+                val domain =
+                  src.domain?.trim()?.takeIf { it.isNotBlank() }
+                    ?: DeepResearchClassifier.extractHost(targetUrl)
+                Triple(src, domain, targetUrl)
+              }
+              .toList()
+          }
+
+        if (compactSources.isNotEmpty()) {
+          var sourcesExpanded by rememberSaveable(message.id) { mutableStateOf(message.autoExpandSources) }
+          LaunchedEffect(message.autoExpandSources) {
+            if (message.autoExpandSources) {
+              sourcesExpanded = true
             }
-            if (message.queries.isNotEmpty()) {
-              FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.testTag("chat_sources_queries_${message.id}"),
+          }
+
+          Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = ocongColors.bgSidebar,
+            border = BorderStroke(1.dp, ocongColors.border),
+            modifier = Modifier.fillMaxWidth().testTag("chat_sources_box_${message.id}"),
+          ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
               ) {
-                message.queries.forEach { query ->
-                  Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = ocongColors.bgInput,
-                    border = BorderStroke(1.dp, ocongColors.borderSubtle),
-                  ) {
-                    Text(
-                      text = "Cari: $query",
-                      style = MaterialTheme.typography.labelSmall,
-                      color = ocongColors.textMuted,
-                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                  }
+                Text(
+                  text = "Sumber Referensi (${compactSources.size})",
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  color = ocongColors.textSecondary,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+                Surface(
+                  shape = RoundedCornerShape(999.dp),
+                  color = ocongColors.bgInput,
+                  border = BorderStroke(1.dp, ocongColors.borderSubtle),
+                  modifier =
+                    Modifier
+                      .testTag("chat_sources_toggle_${message.id}")
+                      .clickable { sourcesExpanded = !sourcesExpanded },
+                ) {
+                  Text(
+                    text = if (sourcesExpanded) "Sembunyikan" else "Lihat sumber",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ocongColors.textPrimary,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                  )
                 }
               }
-            }
-            if (classifiedSources.isNotEmpty()) {
-              FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                classifiedSources.forEachIndexed { idx, classified ->
-                  val src = classified.source
-                  val targetUrl = src.resolvedUrl
-                  val tierColor =
-                    when (classified.tier) {
-                      GroundingSourceTier.PRIMER -> ocongColors.emeraldActiveText
-                      GroundingSourceTier.SEKUNDER -> ocongColors.accent
-                      GroundingSourceTier.CUPLIKAN_INDEKS -> ocongColors.textMuted
-                    }
-                  Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = ocongColors.bgMain,
-                    border = BorderStroke(1.dp, ocongColors.border),
-                    modifier =
-                      Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("chat_source_chip_${message.id}_$idx")
-                        .clickable {
-                          if (targetUrl.startsWith("http://") || targetUrl.startsWith("https://")) {
+
+              AnimatedVisibility(visible = sourcesExpanded) {
+                Column(
+                  modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  compactSources.forEachIndexed { idx, (src, domainText, targetUrl) ->
+                    Surface(
+                      shape = RoundedCornerShape(8.dp),
+                      color = ocongColors.bgMain,
+                      border = BorderStroke(1.dp, ocongColors.borderSubtle),
+                      modifier =
+                        Modifier
+                          .fillMaxWidth()
+                          .testTag("chat_source_chip_${message.id}_$idx")
+                          .clickable {
                             runCatching { uriHandler.openUri(targetUrl) }
-                          }
-                        },
-                  ) {
-                    Row(
-                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                          },
                     ) {
-                      Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = tierColor.copy(alpha = 0.14f),
+                      Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                       ) {
-                        Text(
-                          text = classified.tier.label,
-                          style = MaterialTheme.typography.labelSmall,
-                          fontWeight = FontWeight.SemiBold,
-                          color = tierColor,
-                          modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        Column(
+                          modifier = Modifier.weight(1f),
+                          verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                          Text(
+                            text = src.title.ifBlank { domainText.ifBlank { targetUrl } },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = ocongColors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                          )
+                          Text(
+                            text = if (domainText.isNotBlank()) "$domainText · $targetUrl" else targetUrl,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
+                            color = ocongColors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                          )
+                        }
+                        Icon(
+                          imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                          contentDescription = "Buka tautan",
+                          tint = ocongColors.emeraldActiveText,
+                          modifier = Modifier.size(14.dp),
                         )
                       }
-                      Column(modifier = Modifier.widthIn(max = 220.dp)) {
-                        Text(
-                          text = src.title.ifBlank { targetUrl },
-                          style = MaterialTheme.typography.labelSmall,
-                          color = ocongColors.textPrimary,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                          text = classified.host,
-                          style = MaterialTheme.typography.labelSmall,
-                          fontSize = 10.sp,
-                          color = ocongColors.textMuted,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
-                        )
-                      }
-                      Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = "Buka tautan",
-                        tint = ocongColors.emeraldActiveText,
-                        modifier = Modifier.size(12.dp),
-                      )
                     }
                   }
                 }

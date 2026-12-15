@@ -1805,7 +1805,7 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
   // with active topic from conversationHistory BEFORE classifying final search query.
   const contextTopic = conversationHistory.length > 0 ? extractContextTopicFromHistory(conversationHistory) : '';
   const hasPronominalRef =
-    /\b(?:proyek\s+(?:tersebut|ini|itu)|project\s+(?:tersebut|ini|itu)|kernel\s+(?:tersebut|ini|itu)|repo(?:sitory|sitori)?\s+(?:tersebut|ini|itu|nya|-nya)?|software\s+(?:tersebut|ini|itu)|teknologi\s+(?:tersebut|ini|itu)|aplikasi\s+(?:tersebut|ini|itu)|model\s+(?:tersebut|ini|itu)|versi\s+(?:tersebut|ini|itu|sebelumnya|terbaru(?:nya)?)|benchmark\s+(?:tersebut|ini|itu)|update\s+(?:baru|itu|tersebut)|hal\s+(?:tersebut|itu)|topik\s+(?:tersebut|ini|itu)|punya\s+(?:gw|gue|aku|saya|ku)|masih\s+berlaku|referensi(?:nya)?|sumber(?:\s+referensi)?nya|developer(?:nya)?|pembuat(?:nya)?|pengembang(?:nya|annya)?|kontributor(?:nya)?|rilis(?:nya)?|dokumentasi(?:\s+resmi)?(?:nya)?|cara\s+kerja(?:nya)?)\b/i.test(cleanQuery) ||
+    /\b(?:proyek\s+(?:tersebut|ini|itu)|project\s+(?:tersebut|ini|itu)|kernel\s+(?:tersebut|ini|itu)|repo(?:sitory|sitori)?\s+(?:tersebut|ini|itu|nya|-nya)?|software\s+(?:tersebut|ini|itu)|teknologi\s+(?:tersebut|ini|itu)|aplikasi\s+(?:tersebut|ini|itu)|model\s+(?:tersebut|ini|itu)|versi\s+(?:tersebut|ini|itu|sebelumnya|terbaru(?:nya)?)|benchmark\s+(?:tersebut|ini|itu)|update\s+(?:baru|itu|tersebut)|hal\s+(?:tersebut|itu)|topik\s+(?:tersebut|ini|itu)|informasi\s+(?:itu|tersebut|tadi)|info\s+(?:itu|tersebut|tadi)|punya\s+(?:gw|gue|aku|saya|ku)|masih\s+berlaku|referensi(?:nya)?|sumber(?:\s+referensi)?(?:nya)?|tautan(?:nya)?|link(?:nya)?|(?:website|situs|url)\s+(?:asli(?:nya)?|resmi(?:nya)?|sumber(?:nya)?)|developer(?:nya)?|pembuat(?:nya)?|pengembang(?:nya|annya)?|kontributor(?:nya)?|rilis(?:nya)?|dokumentasi(?:\s+resmi)?(?:nya)?|cara\s+kerja(?:nya)?)\b/i.test(cleanQuery) ||
     hasIndirectVerificationIntent ||
     hasBenchmarkIntent ||
     hasChangelogOrDiffIntent ||
@@ -1825,8 +1825,8 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
     /\b(?:kasih\s+(?:tau|tahu)|beritahu)\s+(?:info(?:rmasi)?|spek|spesifikasi|specs?|berita|kabar|update|rilis|perkembangan|tentang|mengenai|soal)\b/i.test(enrichedRawQuery);
   const hasComparisonRequest = /\b(bandingkan|komparasi|compare|comparison)\b/i.test(enrichedRawQuery);
   const asksExplicitSourcesOrLinks =
-    /\b(sumber(?:\s+referensi)?|referensi(?:nya)?|tautan|daftar\s+situs|kasih\s+link|minta\s+link|mana\s+(?:link|sumber)|berikan\s+(?:link|sumber|referensi)|link\s+(?:resmi|dokumentasi|repo|github)|url\s+(?:resmi|dokumentasi|repo))\b/i.test(enrichedRawQuery) ||
-    Boolean(hasExplicitSearchVerb && /\b(link|url|website|situs)\b/i.test(enrichedRawQuery));
+    /\b(sumber(?:\s+referensi)?(?:nya)?|referensi(?:nya)?|tautan(?:nya)?|daftar\s+(?:situs|sumber|link|referensi)|(?:kasih|minta|bagi|kirim|tampilkan|tunjukin|tunjukkan|lihat|berikan|share|show|give(?:\s+me)?)\s+(?:link(?:nya)?|tautan(?:nya)?|sumber(?:nya)?|referensi(?:nya)?|url(?:nya)?)|(?:mana|dimana|di\s*mana)\s+(?:link(?:nya)?|tautan(?:nya)?|sumber(?:nya)?|referensi(?:nya)?|website\s+asli(?:nya)?|situs\s+asli(?:nya)?|url\s+asli(?:nya)?)|(?:link|url|website|situs)\s+(?:asli(?:nya)?|resmi(?:nya)?|sumber(?:nya)?|dokumentasi|repo|github)|dari\s*mana\s+(?:informasi|info(?:nya)?|data|sumber(?:nya)?|itu|tersebut|tadi)|dapat\s+dari\s*mana|asal\s+(?:info(?:rmasi)?(?:nya)?|sumber(?:nya)?)|citations?|sources?\s+please)\b/i.test(enrichedRawQuery) ||
+    Boolean(hasExplicitSearchVerb && /\b(link(?:nya)?|tautan(?:nya)?|url|website|situs)\b/i.test(enrichedRawQuery));
   const hasSearchVerb = hasExplicitSearchVerb || hasComparisonRequest;
 
   const hasFreshnessCue = /\b(terbaru|terbarunya|terkini|saat ini|sekarang|hari ini|minggu ini|bulan ini|tahun ini|update(?:\s+(?:baru|terbaru))?|rilis(?:\s+(?:baru|terbaru))?|perkembangan(?:\s+(?:terbaru|terkini))?|latest|newest|recent|current|today|up[- ]to[- ]date|what(?:'s|\s+is)\s+new|changelog|release\s+notes|202[6-9]|203\d)\b/i.test(enrichedRawQuery);
@@ -2126,6 +2126,82 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
     attachTopic: true,
     contextTopic
   });
+}
+
+const SOURCE_REQUEST_GENERIC_STOPWORDS = new Set([
+  'kasih', 'minta', 'bagi', 'kirim', 'berikan', 'tampilkan', 'tunjukin', 'tunjukkan', 'lihat', 'liat',
+  'mana', 'dimana', 'apa', 'dari', 'dapat', 'dapet', 'asal', 'share', 'show', 'give', 'me', 'the',
+  'where', 'did', 'you', 'get', 'that', 'this', 'please', 'dong', 'nih', 'sih', 'ya', 'lah', 'kok',
+  'gw', 'gue', 'aku', 'saya', 'lu', 'lo', 'kamu', 'ocong', 'cong', 'ai', 'tolong', 'coba', 'bisa',
+  'link', 'linknya', 'links', 'tautan', 'tautannya', 'sumber', 'sumbernya', 'referensi', 'referensinya',
+  'website', 'websitenya', 'situs', 'situsnya', 'url', 'urlnya', 'asli', 'aslinya', 'resmi', 'resminya',
+  'informasi', 'informasinya', 'info', 'infonya', 'data', 'datanya', 'berita', 'beritanya', 'itu', 'ini',
+  'tersebut', 'tadi', 'sebelumnya', 'yang', 'yg', 'nya', 'tentang', 'mengenai', 'soal', 'untuk', 'buat',
+  'daftar', 'list', 'citations', 'citation', 'sources', 'source', 'references', 'reference'
+]);
+
+/**
+ * Detect whether user explicitly asks for links/sources/references of a previous answer,
+ * and whether saved sources from the prior turn should be reused without re-searching.
+ * @param {string} rawPrompt
+ * @param {{ savedSources?: Array<Record<string, any>>, priorContextText?: string }} [options]
+ * @returns {{ isSourceRequest: boolean, shouldReuseSavedSources: boolean }}
+ */
+export function detectFollowUpSourceReferenceIntent(rawPrompt = '', options = {}) {
+  const clean = String(rawPrompt || '').replace(/\s+/g, ' ').trim();
+  if (!clean) {
+    return { isSourceRequest: false, shouldReuseSavedSources: false };
+  }
+  if (/https?:\/\/\S+/i.test(clean)) {
+    return { isSourceRequest: false, shouldReuseSavedSources: false };
+  }
+
+  const isSourceRequest =
+    /\b(?:kasih|minta|bagi|kirim|berikan|tampilkan|tunjukin|tunjukkan|lihat|liat|share|show|give(?:\s+me)?)\s+(?:dong\s+|nih\s+|aja\s+)?(?:link(?:nya)?|tautan(?:nya)?|sumber(?:\s+referensi)?(?:nya)?|referensi(?:nya)?|url(?:nya)?|website\s+asli(?:nya)?|situs\s+asli(?:nya)?)\b/i.test(clean) ||
+    /\b(?:link(?:nya)?|tautan(?:nya)?|sumber(?:\s+referensi)?(?:nya)?|referensi(?:nya)?|website\s+asli(?:nya)?|situs\s+asli(?:nya)?|url\s+asli(?:nya)?)(?:\s+(?:mana|dong|nih|ya|apa|aja))?[?!.]*$/i.test(clean) ||
+    /\b(?:mana|dimana|di\s*mana)\s+(?:link(?:nya)?|tautan(?:nya)?|sumber(?:\s+referensi)?(?:nya)?|referensi(?:nya)?|website\s+asli(?:nya)?|situs\s+asli(?:nya)?|url\s+asli(?:nya)?)\b/i.test(clean) ||
+    /\b(?:dari\s*mana\s+(?:informasi|info(?:nya)?|data(?:nya)?|sumber(?:nya)?|berita(?:nya)?|jawaban(?:nya)?|itu|tersebut|tadi)|dapat\s+dari\s*mana|dapet\s+dari\s*mana|asal\s+(?:info(?:rmasi)?(?:nya)?|sumber(?:nya)?)|where\s+did\s+you\s+get\s+(?:that|this|those)|sources?\s+please|citations?\s+please)\b/i.test(clean);
+
+  if (!isSourceRequest) {
+    return { isSourceRequest: false, shouldReuseSavedSources: false };
+  }
+
+  const savedSources = Array.isArray(options.savedSources) ? options.savedSources : [];
+  if (savedSources.length === 0) {
+    return { isSourceRequest: true, shouldReuseSavedSources: false };
+  }
+
+  // If user explicitly requests a brand-new search/lookup for a different topic that doesn't appear
+  // in prior context/sources, do not hijack with stale sources.
+  const hasFreshSearchCommand = /\b(cari(?:in|kan)?|nyari(?:in|kan)?|search(?:\s+for)?)\b/i.test(clean);
+  if (hasFreshSearchCommand) {
+    return { isSourceRequest: true, shouldReuseSavedSources: false };
+  }
+
+  const topicTokens = clean
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}._-]+/gu, ' ')
+    .trim()
+    .split(/\s+/)
+    .map((tok) => tok.replace(/^[._-]+|[._-]+$/g, ''))
+    .filter((tok) => tok.length >= 2 && !SOURCE_REQUEST_GENERIC_STOPWORDS.has(tok));
+
+  if (topicTokens.length === 0) {
+    return { isSourceRequest: true, shouldReuseSavedSources: true };
+  }
+
+  const priorHaystack = [
+    String(options.priorContextText || ''),
+    ...savedSources.map((s) => `${s?.title || ''} ${s?.url || ''} ${s?.domain || ''} ${s?.snippet || ''}`)
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  const overlapsPriorContext = topicTokens.some((tok) => priorHaystack.includes(tok));
+  return {
+    isSourceRequest: true,
+    shouldReuseSavedSources: overlapsPriorContext
+  };
 }
 
 function readUint64AsSafeNumber(view, offset) {

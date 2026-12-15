@@ -53,6 +53,7 @@ data class ChatMessageModel(
   val userRating: String? = null,
   val warning: String = "",
   val streaming: Boolean = false,
+  val autoExpandSources: Boolean = false,
   val createdAt: String = "",
 )
 

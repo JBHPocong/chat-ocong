@@ -25,7 +25,8 @@ import {
   sanitizeWebSourceUrl,
   extractDomainFromUrl,
   sanitizeUntrustedWebText,
-  detectInternetRetrievalIntent
+  detectInternetRetrievalIntent,
+  detectFollowUpSourceReferenceIntent
 } from './workspace-shared.js';
 import {
   SUPPORTED_DOCUMENT_EXTENSIONS,
@@ -5859,9 +5860,23 @@ async function handleChatStream(request, env, user, origin, extraHeaders = {}) {
   const geminiContents = [];
   const geminiContentsTextOnly = [];
   let hasCodeInHistory = false;
+  let latestAssistantSavedSources = [];
+  let latestAssistantContextText = '';
+  const parseStoredSourcesArray = (rawJson) => {
+    if (Array.isArray(rawJson)) return rawJson;
+    if (typeof rawJson !== 'string' || !rawJson.trim()) return [];
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (Array.isArray(parsed)) return parsed;
+      if (parsed && Array.isArray(parsed.sources)) return parsed.sources;
+      return [];
+    } catch {
+      return [];
+    }
+  };
   if (!temporary) {
     const rows = await env.DB.prepare(
-      'SELECT id, rowid AS row_id, role, content, original_code, attachments_meta, created_at FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 16'
+      'SELECT id, rowid AS row_id, role, content, original_code, attachments_meta, sources_json, created_at FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 16'
     ).bind(conversationId).all();
     const ordered = (rows.results || []).reverse();
     let charBudget = 28000;
@@ -5889,6 +5904,14 @@ async function handleChatStream(request, env, user, origin, extraHeaders = {}) {
       }
       if (storedCode || /```[\s\S]+?```/.test(text) || looksLikeRawCode(text)) {
         hasCodeInHistory = true;
+      }
+      if (m.role === 'assistant' && latestAssistantSavedSources.length === 0) {
+        const candidateSources = parseStoredSourcesArray(m.sources_json).filter((s) => s && /^https?:\/\//i.test(String(s.url || s.uri || '').trim()));
+        if (candidateSources.length > 0) {
+          latestAssistantSavedSources = candidateSources;
+          const prevUserMsg = i > 0 && ordered[i - 1]?.role === 'user' ? String(ordered[i - 1].content || '') : '';
+          latestAssistantContextText = `${prevUserMsg}\n${text}`;
+        }
       }
 
       if (charBudget - text.length < 0 && selected.length > 0) break;
@@ -5920,6 +5943,14 @@ async function handleChatStream(request, env, user, origin, extraHeaders = {}) {
       if (!text.trim()) continue;
       if (storedCode || /```[\s\S]+?```/.test(text) || looksLikeRawCode(text)) {
         hasCodeInHistory = true;
+      }
+      if (role === 'model' && latestAssistantSavedSources.length === 0) {
+        const candidateSources = parseStoredSourcesArray(m?.sources).filter((s) => s && /^https?:\/\//i.test(String(s.url || s.uri || '').trim()));
+        if (candidateSources.length > 0) {
+          latestAssistantSavedSources = candidateSources;
+          const prevUserMsg = i > 0 ? String(clientHistory[i - 1]?.content || '') : '';
+          latestAssistantContextText = `${prevUserMsg}\n${text}`;
+        }
       }
       if (charBudget - text.length < 0 && selected.length > 0) break;
       charBudget -= text.length;
@@ -6023,6 +6054,16 @@ async function handleChatStream(request, env, user, origin, extraHeaders = {}) {
 
   const effectiveToolPrompt = effectivePromptText || (geminiContentsTextOnly[geminiContentsTextOnly.length - 1]?.parts?.[0]?.text || '');
   const priorHistoryForTools = geminiContentsTextOnly.slice(0, -1);
+  const followUpSourceIntent = detectFollowUpSourceReferenceIntent(effectiveToolPrompt, {
+    savedSources: latestAssistantSavedSources,
+    priorContextText: latestAssistantContextText
+  });
+  const reusingSavedSources = Boolean(
+    !isContinuationMode &&
+    followUpSourceIntent.shouldReuseSavedSources &&
+    latestAssistantSavedSources.length > 0
+  );
+  const autoExpandSources = Boolean(followUpSourceIntent.isSourceRequest);
 
   const orchestrateStart = Date.now();
   let orchestrated;
@@ -6040,12 +6081,38 @@ async function handleChatStream(request, env, user, origin, extraHeaders = {}) {
       hasAttachments: hasAttachments || hasCodeInAttachments,
       hasMediaAttachments,
       hasProjectContext: Boolean(linkedProject),
-      skipWebSearch: Boolean(isContinuationMode && !prompt),
+      skipWebSearch: Boolean((isContinuationMode && !prompt) || reusingSavedSources),
       inlineAttachmentNote,
       conversationHistory: priorHistoryForTools,
       timeZone: userTimeZone,
       signal: request.signal
     });
+    if (reusingSavedSources) {
+      const reusedWebResult = {
+        triggered: true,
+        status: 'ok',
+        detailedStatus: 'OK',
+        providerStatus: 'ok',
+        provider: 'saved_history_sources',
+        providersUsed: ['saved_history_sources'],
+        fallbackUsed: false,
+        reusedFromPreviousTurn: true,
+        query: '',
+        queries: [],
+        sources: latestAssistantSavedSources,
+        optionalContextOnly: false,
+        requiresExternalVerification: false
+      };
+      orchestrated.shouldSearch = true;
+      orchestrated.shouldDisplaySources = true;
+      orchestrated.intentCategory = 'explicit_search';
+      orchestrated.webSearch = reusedWebResult;
+      orchestrated.internetRetrieval = reusedWebResult;
+      orchestrated.webSearchNote = `${buildWebSearchSystemNote(reusedWebResult, {
+        timeZone: userTimeZone,
+        shouldDisplaySources: true
+      })}\n\n[PERMINTAAN TAUTAN / REFERENSI JAWABAN SEBELUMNYA]: Pengguna meminta link/sumber dari jawaban sebelumnya. Gunakan HANYA daftar sumber [WEB SOURCE] tersimpan di atas secara akurat (sertakan judul dan URL aslinya tanpa mengarang link baru).`;
+    }
   } catch (orchErr) {
     const orchErrMsg = orchErr instanceof Error ? orchErr.message : String(orchErr || 'Orchestrator riset gagal dijalankan.');
     logNvidiaDiagnosticEvent({
@@ -6873,6 +6940,7 @@ async function handleChatStream(request, env, user, origin, extraHeaders = {}) {
         webSearchAlwaysOn: false,
         webSearchTriggered: Boolean(orchestrated.shouldSearch),
         shouldDisplaySources: shouldDisplayWebSources,
+        autoExpandSources,
         intentCategory: orchestrated.intentCategory || 'general_knowledge',
         webSearchStatus: internetRetrieval.status,
         webSearchDetailedStatus: internetRetrieval.detailedStatus || '',
@@ -8001,6 +8069,7 @@ async function handleChatStream(request, env, user, origin, extraHeaders = {}) {
         sources: finalSources,
         queries: finalQueries,
         shouldDisplaySources: shouldDisplayWebSources,
+        autoExpandSources,
         intentCategory: orchestrated.intentCategory || 'general_knowledge',
         ...buildSafeProviderStatus({
           provider: activeProvider,
