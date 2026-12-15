@@ -1819,15 +1819,17 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
   }
 
   // 5. Intent & pattern signals for external verification classification (ID & EN)
-  const hasExplicitSearchVerb = /\b(cari(?:kan|lah)?|temukan|telusuri|riset|deep\s+research|search(?:\s+for)?|find|look\s*up|research|discover|fact\s*check|cek\s+fakta)\b/i.test(enrichedRawQuery) ||
-    /\bcek\s+(?:berita|fakta|info(?:rmasi)?|dokumentasi|repo(?:sitory)?|sumber|referensi|kabar|benchmark)\b/i.test(enrichedRawQuery);
+  const hasExplicitSearchVerb = /\b(cari(?:in|kan|lah)?|nyari(?:in|kan)?|temukan|telusuri|riset|deep\s+research|search(?:\s+for)?|find|look\s*up|research|discover|fact\s*check|cek\s+fakta)\b/i.test(enrichedRawQuery) ||
+    /\b(?:cari\s+(?:tau|tahu)|infoin|informasiin)\b/i.test(enrichedRawQuery) ||
+    /\bcek\s+(?:berita|fakta|info(?:rmasi)?|spek|spesifikasi|dokumentasi|repo(?:sitory)?|sumber|referensi|kabar|benchmark)\b/i.test(enrichedRawQuery) ||
+    /\b(?:kasih\s+(?:tau|tahu)|beritahu)\s+(?:info(?:rmasi)?|spek|spesifikasi|specs?|berita|kabar|update|rilis|perkembangan|tentang|mengenai|soal)\b/i.test(enrichedRawQuery);
   const hasComparisonRequest = /\b(bandingkan|komparasi|compare|comparison)\b/i.test(enrichedRawQuery);
   const asksExplicitSourcesOrLinks =
     /\b(sumber(?:\s+referensi)?|referensi(?:nya)?|tautan|daftar\s+situs|kasih\s+link|minta\s+link|mana\s+(?:link|sumber)|berikan\s+(?:link|sumber|referensi)|link\s+(?:resmi|dokumentasi|repo|github)|url\s+(?:resmi|dokumentasi|repo))\b/i.test(enrichedRawQuery) ||
     Boolean(hasExplicitSearchVerb && /\b(link|url|website|situs)\b/i.test(enrichedRawQuery));
   const hasSearchVerb = hasExplicitSearchVerb || hasComparisonRequest;
 
-  const hasFreshnessCue = /\b(terbaru|terbarunya|terkini|saat ini|sekarang|hari ini|minggu ini|bulan ini|tahun ini|update(?:\s+(?:baru|terbaru))?|rilis(?:\s+(?:baru|terbaru))?|latest|newest|recent|current|today|up[- ]to[- ]date|what(?:'s|\s+is)\s+new|changelog|release\s+notes|202[6-9]|203\d)\b/i.test(enrichedRawQuery);
+  const hasFreshnessCue = /\b(terbaru|terbarunya|terkini|saat ini|sekarang|hari ini|minggu ini|bulan ini|tahun ini|update(?:\s+(?:baru|terbaru))?|rilis(?:\s+(?:baru|terbaru))?|perkembangan(?:\s+(?:terbaru|terkini))?|latest|newest|recent|current|today|up[- ]to[- ]date|what(?:'s|\s+is)\s+new|changelog|release\s+notes|202[6-9]|203\d)\b/i.test(enrichedRawQuery);
   const hasDocsOrRepoTarget = /\b(repositori|repository|repositories|repo|source\s+code|kode\s+sumber|dokumentasi(?:\s+resmi)?|official\s+docs?|documentation|panduan\s+resmi|github|gitlab|sourceforge|npmjs|pypi|crates\.io|telegram|channel|kanal|grup|cloudflare\s+workers?|lineageos|tissot|xiaomi|gemini\s+api|linux\s+kernel|android\s*\d+|kernel\s*\d+\.\d+|msm\d+)\b/i.test(enrichedRawQuery);
   const hasVersionQuery = /\b(?:versi\s+(?:[a-z0-9._-]+\s+)?(?:terbaru|terkini|paling\s+baru|saat\s+ini|latest|\d+(?:\.\d+)*)|versi\s+terbaru(?:nya)?|latest\s+(?:[a-z0-9._-]+\s+)?version|rilis\s+(?:[a-z0-9._-]+\s+)?terbaru|v\d+\.\d+)\b/i.test(enrichedRawQuery);
   const hasVersionComparison = /\b(versi\s+(?:terbaru|\d+(?:\.\d+)*)|v\d+\.\d+|frameworks?|library|libraries)\b/i.test(enrichedRawQuery) && (hasSearchVerb || hasFreshnessCue);
@@ -1850,7 +1852,7 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
   const hasLiveStatusOrPriceQuery = /\b(?:berapa\s+harga|harga\s+(?:terbaru|sekarang|hari\s+ini|saat\s+ini)|kurs\s+|cuaca\s+|jadwal\s+|siapa\s+(?:juara|pemenang|presiden|ceo)|status\s+(?:layanan|server|api|sistem|jaringan)[\s\S]{0,40}(?:sekarang|saat\s+ini|hari\s+ini|down)|apakah\s+\w+\s+(?:lagi\s+)?down)\b/i.test(enrichedRawQuery);
   const hasCurrentFactQuestion =
     hasLiveStatusOrPriceQuery ||
-    /\b(?:berita\s+(?:terbaru|terkini|hari ini)?|kabar\s+(?:terbaru|terkini)|informasi\s+(?:terbaru|terkini)|apa\s+(?:berita|update|kabar(?:\s+terbaru)?|informasi(?:\s+terbaru)?))\b/i.test(enrichedRawQuery);
+    /\b(?:berita\s+(?:terbaru|terkini|hari ini)?|kabar\s+(?:terbaru|terkini)|informasi\s+(?:terbaru|terkini)|perkembangan\s+(?:terbaru|terkini)|apa\s+(?:berita|update|kabar(?:\s+terbaru)?|informasi(?:\s+terbaru)?|perkembangan(?:\s+terbaru)?))\b/i.test(enrichedRawQuery);
 
   // 6. Local document / attachment / workspace project separation (preserve External RAG!)
   const referencesUploadedRagDoc = /\b(?:dokumen|file|pdf|catatan|materi|data)\s+(?:yang\s+(?:saya|aku|gw|kami|kita)\s+(?:upload|unggah|simpan|kirim|lampirkan)|saya|aku|gw|ini|tersebut)|database\s+rag|external\s+rag\b/i.test(cleanQuery);
@@ -1883,15 +1885,81 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
 
   // 7. Kategori B: General Knowledge & Foundational Tech / Coding Help
   const GENERAL_KNOWLEDGE_PLATFORM_NAMES = /\b(telegram|github|gitlab|whatsapp|discord|lineageos|mayatsilicon)\b/i;
+  const GENERIC_CONCEPT_OR_OS_TOKENS = new Set([
+    'apa', 'apakah', 'siapa', 'dimana', 'di', 'mana', 'kapan', 'kenapa', 'mengapa', 'bagaimana', 'gimana',
+    'cari', 'cariin', 'carikan', 'nyari', 'nyariin', 'temukan', 'tolong', 'jelaskan', 'jelasin', 'terangkan', 'sebutkan', 'sebutin', 'ceritakan', 'ceritain', 'kasih', 'kasihin', 'tau', 'tahu', 'beritahu', 'infoin', 'informasiin',
+    'info', 'informasi', 'spek', 'spesifikasi', 'spec', 'specs', 'specification', 'specifications', 'perkembangan', 'perkembangannya', 'berita', 'kabar', 'tentang', 'mengenai', 'soal', 'itu', 'ini', 'tersebut',
+    'yang', 'yg', 'dari', 'untuk', 'pada', 'dalam', 'dengan', 'dan', 'atau', 'sebuah', 'suatu', 'secara',
+    'what', 'is', 'are', 'explain', 'about', 'tell', 'me', 'the', 'a', 'an', 'of', 'in', 'on', 'for', 'with',
+    'linux', 'unix', 'bsd', 'windows', 'macos', 'android', 'ios', 'gnu', 'posix',
+    'ram', 'cpu', 'gpu', 'html', 'css', 'js', 'javascript', 'typescript', 'python', 'php', 'golang', 'rust',
+    'java', 'kotlin', 'swift', 'sql', 'nosql', 'mysql', 'postgres', 'postgresql', 'mongodb', 'redis',
+    'docker', 'kubernetes', 'git', 'closure', 'recursion', 'rekursi', 'hoisting', 'polymorphism', 'inheritance',
+    'encapsulation', 'abstraction', 'oop', 'algorithm', 'algoritma', 'memori', 'memory', 'database', 'api',
+    'rest', 'graphql', 'jwt', 'oauth', 'jaringan', 'network', 'internet', 'web', 'online', 'google', 'sistem', 'operasi', 'operating',
+    'system', 'kernel', 'rom', 'os', 'firmware', 'proyek', 'project', 'distro', 'custom', 'stock', 'official',
+    'resmi', 'baru', 'lama', 'terbaru', 'latest', 'micro', 'monolithic', 'monolitik', 'hybrid', 'hibrid',
+    'nano', 'exo', 'realtime', 'real-time', 'konsep', 'cara', 'kerja', 'fungsi', 'manfaat', 'pengertian',
+    'kelebihan', 'kekurangan', 'arsitektur', 'architecture', 'developer', 'pengembang', 'pembuat', 'maintainer',
+    'versi', 'version', 'changelog', 'rilis', 'release', 'bot', 'channel', 'kanal', 'grup', 'model', 'ai',
+    'bahasa', 'indonesia', 'inggris', 'english', 'jepang', 'japanese', 'sunda', 'jawa',
+    'file', 'dokumen', 'lampiran', 'attachment', 'kode', 'code', 'contoh', 'example', 'tutorial'
+  ]);
+  const STANDARD_CS_CAMELCASE_RE = /^(?:JavaScript|TypeScript|PostgreSQL|MySQL|NoSQL|GraphQL|WebSocket|OpenGL|WebGL|ReactJS|NextJS|NodeJS|FastAPI|PyTorch|TensorFlow|TailwindCSS|DevOps|GitFlow|WordPress|MongoDB|MariaDB|SQLite|PowerShell|LiveCodeBench|MathVista|HumanEval)$/i;
+  const STANDARD_TECH_ACRONYMS_RE = /^(?:4g|5g|lte|utf8|utf-8|es\d+|html\d|css\d|http\d|vue\d+|react\d+|node\d+|python\d+|php\d+|java\d+|angular\d+|next\d+|rails\d+|dotnet\d+|sha\d+|md5|base64|x86|x64|arm64|aarch64|ipv4|ipv6|mp3|mp4|h264|h265|web3|oauth2|tls\d+|win\d+|v\d+(?:\.\d+)*)$/i;
+  const GENERIC_HYPHENATED_CS_RE = /^(?:real-time|open-source|up-to-date|end-to-end|built-in|e-commerce|multi-file|full-stack|front-end|back-end|cross-platform|object-oriented|client-side|server-side|zero-downtime|high-level|low-level|self-hosted|non-blocking|type-safe|read-only|write-only|in-memory|step-by-step|best-practice|best-practices|one-shot|well-known|long-term)$/i;
+  const queryEntityTokens = cleanQuery
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/[^\p{L}\p{N}_./@-]+/gu, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  const customEntityTokens = queryEntityTokens.filter((tok) => {
+    if (tok.startsWith('@') || /^[A-Za-z0-9_.-]{2,40}\/[A-Za-z0-9_.-]{2,60}$/.test(tok)) return true;
+    const lowerTok = tok.toLowerCase();
+    if (GENERIC_CONCEPT_OR_OS_TOKENS.has(lowerTok)) return false;
+    if (STANDARD_TECH_ACRONYMS_RE.test(lowerTok) || GENERIC_HYPHENATED_CS_RE.test(lowerTok)) return false;
+    return tok.length >= 2;
+  });
+  const hasProjectOrTechTargetNoun = /\b(?:kernel|rom|firmware|distro|proyek|project|bot|channel|kanal|grup|repo(?:sitory|sitori)?|mod|modul|module|model\s+ai|ai\s+model)\b/i.test(cleanQuery);
+  const hasNonCsCamelCaseEntity = queryEntityTokens.some(
+    (tok) => /\b[A-Z][a-z]+[A-Z][A-Za-z0-9]*\b/.test(tok) && !STANDARD_CS_CAMELCASE_RE.test(tok)
+  );
+  const hasTechnicalIdentifierOrModelToken = queryEntityTokens.some((tok) => {
+    const lowerTok = tok.toLowerCase();
+    if (GENERIC_CONCEPT_OR_OS_TOKENS.has(lowerTok)) return false;
+    if (STANDARD_TECH_ACRONYMS_RE.test(lowerTok) || GENERIC_HYPHENATED_CS_RE.test(lowerTok)) return false;
+    if (/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+$/.test(tok) && /[A-Z0-9]/.test(tok) && tok.length >= 4) return true;
+    if (/^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_.-]{3,}$/.test(tok) && !/^v?\d+\.\d+$/i.test(tok)) return true;
+    return false;
+  });
+  const hasDeviceEntityTarget = /\b(?:xiaomi|redmi|poco|pixel|oneplus|samsung|realme|huawei|oppo|vivo|asus|iphone|ipad|macbook|tissot|sprout|mi\s+a\d+|mi\s+\d+)\b/i.test(cleanQuery);
+  const hasSpecOrInfoRequest = /\b(?:spek|spesifikasi|specs?|specifications?|info(?:rmasi)?|perkembangan(?:\s+(?:terbaru|terkini))?)\b/i.test(cleanQuery);
+  const hasInfoAboutEntityCue = /\b(?:info(?:rmasi)?\s+(?:tentang|mengenai|soal)|info(?:rmasi)?\s+[A-Z0-9][A-Za-z0-9@_.-]{2,}|(?:spek|spesifikasi|specs?)\s+[A-Za-z0-9@_.-]{2,}|kasih\s+(?:tau|tahu)\s+(?:info(?:rmasi)?|spek|spesifikasi|tentang|soal)|ceritakan\s+(?:tentang|soal)|cari\s+(?:tau|tahu)\s+(?:tentang|soal)?)\s*[A-Za-z0-9@_.-]{2,}/i.test(cleanQuery);
+  const hasNamedCustomEntityDefinition =
+    customEntityTokens.length > 0 &&
+    (
+      hasProjectOrTechTargetNoun ||
+      hasNonCsCamelCaseEntity ||
+      hasTechnicalIdentifierOrModelToken ||
+      (hasDeviceEntityTarget && (hasSpecOrInfoRequest || hasFreshnessCue)) ||
+      /@[A-Za-z0-9_]{3,}|[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/.test(cleanQuery) ||
+      hasInfoAboutEntityCue
+    );
+
   const isWellKnownProductDefinition =
-    /^(?:apa(?:kah)?\s+(?:itu|pengertian|yang\s+dimaksud\s+dengan)|what\s+is|what\s+are)\b/i.test(cleanQuery) &&
+    (
+      /^(?:apa(?:kah)?\s+(?:itu|pengertian|yang\s+dimaksud\s+dengan)|what\s+is|what\s+are|jelaskan\s+(?:tentang|mengenai|soal)|ceritakan\s+(?:tentang|mengenai|soal))\b/i.test(cleanQuery) ||
+      hasInfoAboutEntityCue
+    ) &&
     (
       /\b(telegram|discord|whatsapp|signal|slack|github|gitlab)\b/i.test(cleanQuery) ||
-      /@[A-Za-z0-9_]{3,}|[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/.test(cleanQuery) ||
-      /\b[A-Z][a-z]+[A-Z][A-Za-z0-9]*\b/.test(cleanQuery) ||
-      /\b(proyek|project|bot|channel|kanal|grup)\b/i.test(cleanQuery)
-    ) &&
-    !/\b(kernel|linux|ram|cpu|gpu|html|css|javascript|python|php|closure|recursion|rekursi|algoritma|algorithm|memori|database|sql|jaringan|internet)\b/i.test(cleanQuery);
+      hasNamedCustomEntityDefinition ||
+      (
+        /\b(proyek|project|bot|channel|kanal|grup)\b/i.test(cleanQuery) &&
+        !/\b(ram|cpu|gpu|html|css|javascript|python|php|closure|recursion|rekursi|algoritma|algorithm|memori|database|sql|jaringan|internet)\b/i.test(cleanQuery)
+      )
+    );
 
   const isConceptualOrGeneralQuestion =
     /^(?:apa(?:kah)?\s+(?:itu|pengertian|fungsi|manfaat|arti|tujuan|kelebihan|kekurangan|perbedaan|beda(?:nya)?)|jelaskan(?:\s+konsep|\s+cara\s+kerja|\s+tentang)?|tolong\s+jelaskan|bisa\s+jelasin|bagaimana\s+(?:cara\s+kerja|proses|terjadinya)?|mengapa|kenapa|what\s+is|what\s+are|explain(?:\s+how)?|how\s+does|why\s+is|why\s+does|difference\s+between|perbedaan)\b/i.test(cleanQuery) &&
@@ -1960,13 +2028,13 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
     .trim()
     .split(/\s+/)
     .filter(Boolean);
-  const GENERIC_LOOKUP_STOP = /^(?:apa|apakah|siapa|siapakah|dimana|di|mana|kapan|kenapa|mengapa|bagaimana|gimana|berapa|cari|carikan|temukan|tolong|bantu|bikin|bikinin|buatkan|buatin|jelaskan|jelasin|konsep|tutorial|contoh|cara|kerja|perbedaan|fungsi|manfaat|halo|hai|hello|hi|ocong|cong|gw|gue|aku|saya|lu|lo|kamu|mau|ngobrol|cerita|curhat|lagi|biasa|aja|php|javascript|typescript|python|golang|rust|java|html|css|sql|react|vue|docker|git|linux|kernel|ram|cpu|gpu|langit|biru|air|matahari|bumi|memori|komputer|laptop|jaringan|closure|recursion|rekursi|hoisting|polymorphism|algorithm|algoritma|telegram|github|gitlab|bitbucket|codeberg|sourceforge|discord|reddit|rom|os|firmware|xiaomi|device|perangkat|proyek|project|aplikasi|app|software|channel|kanal|grup|group|bot|akun|developer|dev|pengembang|pembuat|maintainer|versi|version|terbaru|terbarunya|latest|update|rilis|release|info|informasi|berita|news|dokumentasi|docs|repository|repositori|repo|layanan|hosting|status|harga|sekarang|untuk|yang|yg|dan|atau|dari|ke|pada|ini|itu|beberapa|tentang|mengenai|emang|memang|katanya|bener|beneran|betul|kok|punya|beda|bedanya|berubah|perubahan|sebelumnya|masih|berlaku|nggak|gak|ga|sudah|udah|belum|model|fitur|benchmark|leaderboard|skor|score|menurut|mana|lebih|bagus|baik|rekomendasi)$/i;
+  const GENERIC_LOOKUP_STOP = /^(?:apa|apakah|siapa|siapakah|dimana|di|mana|kapan|kenapa|mengapa|bagaimana|gimana|berapa|cari|cariin|carikan|nyari|nyariin|temukan|tolong|bantu|bikin|bikinin|buatkan|buatin|jelaskan|jelasin|kasih|kasihin|tau|tahu|beritahu|infoin|informasiin|konsep|tutorial|contoh|cara|kerja|perbedaan|fungsi|manfaat|halo|hai|hello|hi|ocong|cong|gw|gue|aku|saya|lu|lo|kamu|mau|ngobrol|cerita|curhat|lagi|biasa|aja|php|javascript|typescript|python|golang|rust|java|html|css|sql|react|vue|docker|git|linux|kernel|ram|cpu|gpu|langit|biru|air|matahari|bumi|memori|komputer|laptop|jaringan|closure|recursion|rekursi|hoisting|polymorphism|algorithm|algoritma|telegram|github|gitlab|bitbucket|codeberg|sourceforge|discord|reddit|rom|os|firmware|xiaomi|device|perangkat|proyek|project|aplikasi|app|software|channel|kanal|grup|group|bot|akun|developer|dev|pengembang|pembuat|maintainer|versi|version|terbaru|terbarunya|latest|update|rilis|release|info|informasi|spek|spesifikasi|spec|specs|specification|specifications|perkembangan|perkembangannya|internet|web|online|google|berita|news|dokumentasi|docs|repository|repositori|repo|layanan|hosting|status|harga|sekarang|untuk|yang|yg|dan|atau|dari|ke|pada|ini|itu|beberapa|tentang|mengenai|emang|memang|katanya|bener|beneran|betul|kok|punya|beda|bedanya|berubah|perubahan|sebelumnya|masih|berlaku|nggak|gak|ga|sudah|udah|belum|model|fitur|benchmark|leaderboard|skor|score|menurut|mana|lebih|bagus|baik|rekomendasi)$/i;
   const distinguishingBareTokens = cleanTokens.filter((tok) => {
     if (tok.startsWith('@') || /^[A-Za-z0-9_.-]{2,40}\/[A-Za-z0-9_.-]{2,60}$/.test(tok)) return true;
-    return tok.length >= 3 && !GENERIC_LOOKUP_STOP.test(tok);
+    return tok.length >= 2 && !GENERIC_LOOKUP_STOP.test(tok);
   });
   const hasExplicitHandleOrRepo = /(?:^|\s)@[A-Za-z0-9_]{3,40}\b|\b[A-Za-z0-9_.-]{2,40}\/[A-Za-z0-9_.-]{2,60}\b/.test(cleanQuery);
-  const hasPascalOrHandleEntity = /\b[A-Z][a-z]+[A-Z][A-Za-z0-9]*\b/.test(cleanQuery) || hasExplicitHandleOrRepo;
+  const hasPascalOrHandleEntity = hasNonCsCamelCaseEntity || hasExplicitHandleOrRepo;
   const hasBareEntityOrPlatformLookup =
     !isConceptualOrGeneralQuestion &&
     !hasCodingTaskVerb &&
@@ -1976,7 +2044,14 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
       hasExplicitHandleOrRepo ||
       (
         distinguishingBareTokens.length >= 1 &&
-        (hasPascalOrHandleEntity || (hasDocsOrRepoTarget && cleanTokens.length <= 6))
+        (
+          hasPascalOrHandleEntity ||
+          hasTechnicalIdentifierOrModelToken ||
+          hasInfoAboutEntityCue ||
+          (hasSpecOrInfoRequest && (hasDeviceEntityTarget || customEntityTokens.length >= 1)) ||
+          (hasProjectOrTechTargetNoun && customEntityTokens.length >= 1) ||
+          (hasDocsOrRepoTarget && cleanTokens.length <= 6)
+        )
       )
     );
 
@@ -1995,7 +2070,7 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
     isWellKnownProductDefinition ||
     hasBareEntityOrPlatformLookup ||
     isExplicitVerificationClaim ||
-    Boolean(GENERAL_KNOWLEDGE_PLATFORM_NAMES.test(enrichedRawQuery) && (hasVersionQuery || hasFreshnessCue));
+    Boolean((GENERAL_KNOWLEDGE_PLATFORM_NAMES.test(enrichedRawQuery) || hasDeviceEntityTarget) && (hasVersionQuery || hasFreshnessCue || hasSpecOrInfoRequest));
 
   const isCurrentInfoInternal =
     !isExplicitSearch &&
@@ -2006,7 +2081,7 @@ export function detectInternetRetrievalIntent(prompt, options = {}) {
       hasIndirectVerificationIntent ||
       hasChangelogOrDiffIntent ||
       hasDiscrepancyIntent ||
-      (hasFreshnessCue && /\b(proyek|project|software|aplikasi|layanan|service|harga|kurs|status|info(?:rmasi)?|fitur|versi|rilis|android|ios|node|react|python|php|ai|llm|api|sdk|framework|model|kernel|benchmark|lineageos|teknologi|kabar|berita|perusahaan)\b/i.test(enrichedRawQuery))
+      (hasFreshnessCue && /\b(proyek|project|software|aplikasi|layanan|service|harga|kurs|status|info(?:rmasi)?|fitur|versi|rilis|perkembangan|android|ios|node|react|python|php|ai|llm|api|sdk|framework|model|kernel|benchmark|lineageos|teknologi|kabar|berita|perusahaan|xiaomi|redmi|poco|pixel|samsung|tissot)\b/i.test(enrichedRawQuery))
     );
 
   if (!isExplicitSearch && !isCurrentInfoInternal) {

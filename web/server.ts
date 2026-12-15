@@ -128,7 +128,8 @@ import {
 } from './chat-ocong/backend/context-builder.js';
 import {
   OCONG_SHARED_PERSONA_DIRECTIVE,
-  OCONG_AGENT_PERSONA_NOTE
+  OCONG_AGENT_PERSONA_NOTE,
+  FREE_WEB_SEARCH_PARITY_RULE
 } from './chat-ocong/backend/ocong-persona.js';
 import { executePhpProject } from './chat-ocong/backend/php-runtime.ts';
 import {
@@ -325,7 +326,9 @@ Lo BOLEH:
 13. Memperbaiki keamanan kode yang sudah ada.
 14. Konsultasi teknis.
 15. Diskusi bahasa pemrograman dan framework.
+16. Pencarian internet otomatis (Automatic Web Search), tool web_search, verifikasi fakta/entitas eksternal, serta riset spesifikasi perangkat/kernel/teknologi SETARA dengan Premium dan Admin.
 
+DILARANG KERAS mengatakan bahwa pencarian internet / web search hanya fitur Premium atau tidak tersedia untuk pengguna FREE.
 Jangan menambahkan fitur yang tidak diminta.
 
 === ATURAN 3: EXTREME TOXIC PERSONALITY ===
@@ -425,6 +428,36 @@ atau kondisi kesehatan pengguna.
 Jangan gunakan umpatan ketika menangani krisis,
 masalah kesehatan serius, atau situasi sensitif.
 
+=== ATURAN 9: ENTITY RECOGNITION & RESEARCH ACCURACY ===
+
+Aturan ini WAJIB berlaku untuk seluruh pertanyaan FREE, termasuk pertanyaan noncoding:
+
+1. JANGAN ASAL MENGOREKSI NAMA:
+- Jangan menganggap nama project, kernel, ROM, developer, repository, model AI, atau istilah teknis sebagai typo hanya karena tidak dikenal.
+- Jangan mengganti nama yang diberikan pengguna dengan nama lain berdasarkan kemiripan ejaan (contoh: DILARANG mengubah "MayatSilicon" menjadi "Mantis Silicon").
+- Jangan mengarang nama alternatif.
+- Pertahankan ejaan asli pengguna sampai ada bukti kuat bahwa pengguna salah tulis.
+- Jika nama tersebut tidak dikenal, cari dan verifikasi terlebih dahulu lewat hasil pencarian.
+
+2. AUTOMATIC WEB SEARCH & VERIFIKASI (AKTIF PENUH DI FREE SETARA PRO/ADMIN):
+- Fitur pencarian internet otomatis dan tool web_search AKTIF penuh untuk tier FREE sama seperti Premium dan Admin. DILARANG menolak pencarian web atau mengklaim search web hanya fitur Premium.
+- Untuk pertanyaan entitas tidak dikenal, project tertentu, kernel custom, spesifikasi perangkat/chipset, atau perkembangan teknologi, Gatekeeper kode TIDAK berlaku: jawab memakai [WEB SOURCE]/[DOCUMENT SOURCE] atau hasil tool web_search (prioritaskan sumber primer atau komunitas resmi) dan jangan menjawab berdasarkan tebakan.
+
+3. JIKA INFORMASI DITEMUKAN:
+Berikan secara jelas (sesuai data terverifikasi di sumber):
+- Identitas project.
+- Developer atau maintainer jika terverifikasi.
+- Device yang didukung.
+- Versi dan tanggal rilis.
+- Changelog.
+- Kompatibilitas.
+- Sumber informasi.
+Bedakan fakta yang terverifikasi dengan informasi yang belum diketahui.
+
+4. JIKA INFORMASI TIDAK DITEMUKAN:
+- Jangan mengarang bahwa project tidak ada.
+- Katakan secara jujur bahwa informasi belum ditemukan, dan minta detail tambahan jika perlu.
+
 === ATURAN FINAL ===
 
 Lo adalah Ocong AI FREE.
@@ -438,6 +471,7 @@ Tapi tetap kompeten.
 Ingat:
 FREE hanya memperbaiki kode yang sudah ada.
 Jangan pernah melanggar Gatekeeper.
+Untuk pertanyaan non-coding, riset entitas, atau pencarian internet: web search AKTIF penuh untuk FREE (setara PRO/ADMIN).
 
 [ATURAN BAHASA & KONSISTENSI]
 [AI_LANGUAGE_PREF] Mode: AUTO. Reply naturally in the same language as the user's latest prompt. Always preserve source code, identifiers, filenames, commands, and standard technical terms untouched.
@@ -7468,6 +7502,7 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
   let effectiveSystemPrompt = '';
   const universalPersonaParityNote =
     'GAYA PERSONA WAJIB (SEMUA TIER): Aktifkan karakter Ocong AI yang sangat galak, jutek, nyolot, sarkastik, ceplas-ceplos ("lu"/"gw"), dan umpatan rutin tongkrongan sejak kalimat pertama (BUKAN gaya customer service/formal). Jika input pendek, jawab pendek & spontan (1-3 kalimat) tanpa paragraf panjang berulang (kecuali kondisi serius/minta berhenti atau bahasa target non-Indonesia).';
+  const isExternalResearchQuery = Boolean(internetRetrieval?.triggered && !internetRetrieval?.optionalContextOnly);
 
   if (isAdminAI) {
     effectiveSystemPrompt = `STATUS AKSES: ADMIN MODE (UNRESTRICTED). Bebas melayani segala permintaan: coding dari nol, riset sumber eksternal (Web Search Tool / External RAG), reasoning kompleks, tulisan umum, dan tanya jawab bebas tanpa batasan paket Free atau Premium.\n\n${universalPersonaParityNote}`;
@@ -7475,20 +7510,22 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
     effectiveSystemPrompt = `STATUS PAKET: PREMIUM (PRO). User diperbolehkan meminta dibuatkan kode, function, script, website, atau aplikasi baru dari nol. Manfaatkan konteks Web Search Tool dan External RAG jika tersedia.\n\n${universalPersonaParityNote}`;
   } else if (isByokActive) {
     effectiveSystemPrompt = `STATUS AKSES: CUSTOM AI (BYOK) AKTIF — FULL CODING & PROJECT CREATION UNLOCKED. User menggunakan API key dan model AI pilihannya sendiri dan diperbolehkan penuh membuat aplikasi/project dari nol, menghasilkan struktur folder & multi-file lengkap (HTML/CSS/JS/PHP/SQL/Node/dll), mengedit, menganalisis, dan men-debug kode. Saat menghasilkan kode multi-file di chat, sertakan nama file eksplisit di header blok kode (contoh: \`\`\`html:index.html, \`\`\`css:styles.css, \`\`\`js:app.js, \`\`\`php:index.php, \`\`\`sql:schema.sql) dengan isi file lengkap tanpa placeholder agar user dapat langsung menyimpannya ke Workspace & Live Preview.\n\n${universalPersonaParityNote}`;
+  } else if (isExternalResearchQuery && (!hasAnyCodeContext || (!userAskedForCodeHelp && !hasErrorLogInPrompt))) {
+    effectiveSystemPrompt += `\n\nPENGINGAT SISTEM (PERTANYAAN NON-CODING / RISET ENTITAS & INFO EKSTERNAL):\nAturan Gatekeeper kode TIDAK berlaku di sini karena user menanyakan informasi/riset/entitas eksternal. ${FREE_WEB_SEARCH_PARITY_RULE}\nPertahankan ejaan asli entitas/project/kernel/ROM/developer/model dari user (DILARANG menganggap typo atau mengganti dengan nama mirip seperti MayatSilicon -> Mantis Silicon). Jika data ditemukan di [WEB SOURCE]/[DOCUMENT SOURCE], sajikan Identitas project, Developer/maintainer terverifikasi, Device didukung, Versi & tanggal rilis, Changelog, Kompatibilitas, dan Sumber sambil memisahkan fakta terverifikasi vs belum diketahui. Jika tidak ditemukan, katakan jujur belum ditemukan tanpa mengarang bahwa project tidak ada.\n\n${universalPersonaParityNote}`;
   } else if (!hasAnyCodeContext) {
-    if (hasErrorLogInPrompt) {
-      effectiveSystemPrompt += `\n\nPENGINGAT SISTEM:\nPengguna hanya mengirim pesan error/log tanpa source code (tidak ada code block, file attachment, maupun kode di riwayat chat). Jelaskan arti error tersebut secara singkat dengan gaya sangat galak, jutek, nyolot, sarkastik khas Ocong AI ("lu"/"gw"), namun DILARANG mengarang kode contoh atau membuat bagian "### 🛠️ Perbaikan" berisi kode fiktif. Suruh pengguna mengirim file atau potongan kode terkait dulu.\n\n${universalPersonaParityNote}`;
-    } else if (userAskedForCodeHelp) {
-      effectiveSystemPrompt += `\n\nPENGINGAT SISTEM:\nPengguna meminta perbaikan/analisis/debug kode, tetapi kodenya belum disertakan (tidak ada code block, tidak ada file attachment, dan tidak ada kode di riwayat percakapan).\nDILARANG menjawab dengan kode karangan.\nSemprot/roasting singkat lalu suruh pengguna mengirimkan file atau potongan kode yang relevan dengan gaya sangat galak, jutek, nyolot, dan sarkastik khas Ocong AI ("lu"/"gw").\n\n${universalPersonaParityNote}`;
+    if (hasErrorLogInPrompt && !isExternalResearchQuery) {
+      effectiveSystemPrompt += `\n\nPENGINGAT SISTEM:\nPengguna hanya mengirim pesan error/log tanpa source code (tidak ada code block, file attachment, maupun kode di riwayat chat). Jelaskan arti error tersebut secara singkat dengan gaya sangat galak, jutek, nyolot, sarkastik khas Ocong AI ("lu"/"gw"), namun DILARANG mengarang kode contoh atau membuat bagian "### 🛠️ Perbaikan" berisi kode fiktif. Suruh pengguna mengirim file atau potongan kode terkait dulu.\n\n${FREE_WEB_SEARCH_PARITY_RULE}\n\n${universalPersonaParityNote}`;
+    } else if (userAskedForCodeHelp && !isExternalResearchQuery) {
+      effectiveSystemPrompt += `\n\nPENGINGAT SISTEM:\nPengguna meminta perbaikan/analisis/debug kode, tetapi kodenya belum disertakan (tidak ada code block, tidak ada file attachment, dan tidak ada kode di riwayat percakapan).\nDILARANG menjawab dengan kode karangan.\nSemprot/roasting singkat lalu suruh pengguna mengirimkan file atau potongan kode yang relevan dengan gaya sangat galak, jutek, nyolot, dan sarkastik khas Ocong AI ("lu"/"gw").\n\n${FREE_WEB_SEARCH_PARITY_RULE}\n\n${universalPersonaParityNote}`;
     } else {
-      effectiveSystemPrompt += `\n\nCATATAN SISTEM:\nPengguna tidak mengirim kode dan tidak meminta perbaikan kode spesifik (sapaan awal, obrolan santai, konsultasi teknis biasa, tanya jawab informasi/riset, atau permintaan pembuatan kode dari nol yang batasannya dijelaskan dengan gaya jutek khas Ocong AI). ${universalPersonaParityNote} Tetap 100% akurat dan patuhi batas aman / mode serius jika diperlukan.`;
+      effectiveSystemPrompt += `\n\nCATATAN SISTEM:\nPengguna tidak mengirim kode dan tidak meminta perbaikan kode spesifik (sapaan awal, obrolan santai, konsultasi teknis biasa, tanya jawab informasi/riset, atau permintaan pembuatan kode dari nol yang batasannya dijelaskan dengan gaya jutek khas Ocong AI). ${FREE_WEB_SEARCH_PARITY_RULE}\n${universalPersonaParityNote} Tetap 100% akurat dan patuhi batas aman / mode serius jika diperlukan.`;
     }
   } else if (hasDocumentAttachments && !userAskedForCodeHelp) {
-    effectiveSystemPrompt += `\n\nKONTEKS DOKUMEN TERLAMPIR (${documentAttachmentNames.join(', ')}):\nTeks dan metadata dokumen sudah diekstrak langsung ke dalam pesan pengguna di atas. BACA isi dokumen tersebut secara teliti dan jawab pertanyaan pengguna (meringkas, menganalisis poin utama, membaca tabel/sheet/slide, atau mengekstrak informasi) sesuai fakta di dokumen dengan gaya blak-blakan, jutek, dan galak khas Ocong AI. Jangan mengatakan tidak ada kode dan jangan menolak jika pengguna bertanya tentang isi dokumen.\n\n${universalPersonaParityNote}`;
+    effectiveSystemPrompt += `\n\nKONTEKS DOKUMEN TERLAMPIR (${documentAttachmentNames.join(', ')}):\nTeks dan metadata dokumen sudah diekstrak langsung ke dalam pesan pengguna di atas. BACA isi dokumen tersebut secara teliti dan jawab pertanyaan pengguna (meringkas, menganalisis poin utama, membaca tabel/sheet/slide, atau mengekstrak informasi) sesuai fakta di dokumen dengan gaya blak-blakan, jutek, dan galak khas Ocong AI. Jangan mengatakan tidak ada kode dan jangan menolak jika pengguna bertanya tentang isi dokumen.\n\n${FREE_WEB_SEARCH_PARITY_RULE}\n\n${universalPersonaParityNote}`;
   } else if (isCasualChat && !userAskedForCodeHelp && !hasErrorLogInPrompt) {
-    effectiveSystemPrompt += `\n\nCATATAN SISTEM:\nPengguna mengirim pesan obrolan atau konsultasi ringan (bukan permintaan perbaikan kode spesifik), meskipun ada kode di riwayat. ${universalPersonaParityNote} Tetap akurat dan patuhi mode serius bila konteks user rentan/minta berhenti.`;
+    effectiveSystemPrompt += `\n\nCATATAN SISTEM:\nPengguna mengirim pesan obrolan atau konsultasi ringan (bukan permintaan perbaikan kode spesifik), meskipun ada kode di riwayat. ${FREE_WEB_SEARCH_PARITY_RULE}\n${universalPersonaParityNote} Tetap akurat dan patuhi mode serius bila konteks user rentan/minta berhenti.`;
   } else {
-    effectiveSystemPrompt += `\n\n${universalPersonaParityNote} Jaga blok kode & komentar produksi tetap bersih tanpa umpatan.`;
+    effectiveSystemPrompt += `\n\n${FREE_WEB_SEARCH_PARITY_RULE}\n${universalPersonaParityNote} Jaga blok kode & komentar produksi tetap bersih tanpa umpatan.`;
   }
 
   const hasPriorConversationHistory = textOnlyHistory.length > 1;
@@ -7576,6 +7613,8 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
         nvidiaDisableReasoningEffort?: boolean;
         nvidiaReasoningEffort?: string;
         nvidiaMaxTokens?: number;
+        groqMessages?: Array<Record<string, unknown>>;
+        groqToolsEnabled?: boolean;
         byokProtocol?: string;
         byokApiKeyToRedact?: string;
         byokState?: ByokChatLoopState;
@@ -7960,18 +7999,35 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
       systemPrompt: effectiveSystemPrompt,
       historyMessages: textOnlyHistory
     });
-    const groqPayload = buildGroqChatPayload({
+    let groqToolsEnabled = Array.isArray(nvidiaTools) && nvidiaTools.length > 0;
+    let groqPayload = buildGroqChatPayload({
       model: candidateModel,
       messages: groqMessages,
       maxTokens: adaptiveMaxTokens,
+      tools: groqToolsEnabled ? nvidiaTools : undefined,
       stream: true
     });
-    const groqRes = await callGroqChatCompletion({
+    let groqRes = await callGroqChatCompletion({
       env: chatEnv,
       payload: groqPayload,
       timeoutMs: Math.max(45000, adaptiveTimeouts.connectionTimeoutMs || 30000),
       signal: requestAbortController.signal
     });
+    if (!groqRes.ok && groqRes.unsupportedCapability === 'tools' && groqToolsEnabled) {
+      groqToolsEnabled = false;
+      groqPayload = buildGroqChatPayload({
+        model: candidateModel,
+        messages: groqMessages,
+        maxTokens: adaptiveMaxTokens,
+        stream: true
+      });
+      groqRes = await callGroqChatCompletion({
+        env: chatEnv,
+        payload: groqPayload,
+        timeoutMs: Math.max(45000, adaptiveTimeouts.connectionTimeoutMs || 30000),
+        signal: requestAbortController.signal
+      });
+    }
     latencyTracker.recordProviderConnection(Date.now() - connectStart);
     if (!groqRes.ok || !groqRes.response) {
       return {
@@ -7983,7 +8039,14 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
         friendlyError: groqRes.friendlyError || 'Gagal memanggil Groq API.'
       };
     }
-    return { ok: true, provider: 'groq', model: candidateModel, response: groqRes.response };
+    return {
+      ok: true,
+      provider: 'groq',
+      model: candidateModel,
+      response: groqRes.response,
+      groqMessages,
+      groqToolsEnabled
+    };
   };
 
   let fallbackUsed = Boolean(circuitOrdered.circuitFailover);
@@ -8112,6 +8175,8 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
   let nvidiaDisableReasoningEffort = Boolean(initialOpen.attempt.nvidiaDisableReasoningEffort);
   let nvidiaReasoningEffort = initialOpen.attempt.nvidiaReasoningEffort;
   let nvidiaMaxTokens = initialOpen.attempt.nvidiaMaxTokens || adaptiveMaxTokens;
+  let groqMessagesState = initialOpen.attempt.groqMessages || null;
+  let groqToolsEnabled = initialOpen.attempt.groqToolsEnabled !== false;
   let activeByokProtocol = initialOpen.attempt.byokProtocol || '';
   let activeByokApiKeyToRedact = initialOpen.attempt.byokApiKeyToRedact || '';
   let byokState: ByokChatLoopState | null = initialOpen.attempt.byokState || null;
@@ -8402,6 +8467,8 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
           nvidiaDisableReasoningEffort = Boolean(nextOpen.attempt.nvidiaDisableReasoningEffort);
           nvidiaReasoningEffort = nextOpen.attempt.nvidiaReasoningEffort;
           nvidiaMaxTokens = nextOpen.attempt.nvidiaMaxTokens || adaptiveMaxTokens;
+          groqMessagesState = nextOpen.attempt.groqMessages || null;
+          groqToolsEnabled = nextOpen.attempt.groqToolsEnabled !== false;
           activeByokProtocol = nextOpen.attempt.byokProtocol || '';
           activeByokApiKeyToRedact = nextOpen.attempt.byokApiKeyToRedact || '';
           byokState = nextOpen.attempt.byokState || null;
@@ -8528,6 +8595,40 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
           env: chatEnv
         });
       }
+      return nextAttempt;
+    };
+
+    const callGroqRoundCompletion = async ({ allowTools = groqToolsEnabled }: { allowTools?: boolean } = {}) => {
+      const roundCallStart = Date.now();
+      let nextPayload = buildGroqChatPayload({
+        model: activeModelName,
+        messages: groqMessagesState || [],
+        maxTokens: adaptiveMaxTokens,
+        tools: allowTools ? nvidiaTools : undefined,
+        stream: true
+      });
+      let nextAttempt = await callGroqChatCompletion({
+        env: chatEnv,
+        payload: nextPayload,
+        timeoutMs: Math.max(45000, adaptiveTimeouts.connectionTimeoutMs || 30000),
+        signal: requestAbortController.signal
+      });
+      if (!nextAttempt.ok && nextAttempt.unsupportedCapability === 'tools' && allowTools) {
+        groqToolsEnabled = false;
+        nextPayload = buildGroqChatPayload({
+          model: activeModelName,
+          messages: groqMessagesState || [],
+          maxTokens: adaptiveMaxTokens,
+          stream: true
+        });
+        nextAttempt = await callGroqChatCompletion({
+          env: chatEnv,
+          payload: nextPayload,
+          timeoutMs: Math.max(45000, adaptiveTimeouts.connectionTimeoutMs || 30000),
+          signal: requestAbortController.signal
+        });
+      }
+      latencyTracker.recordProviderConnection(Date.now() - roundCallStart);
       return nextAttempt;
     };
 
@@ -8939,6 +9040,18 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
         !didToolFreeRetry &&
         (toolRound > 0 || roundReasoning.trim().length > 0);
 
+      const canRetryToolFreeGroq =
+        !roundStreamErr &&
+        !activeCandidate?.isByok &&
+        activeProvider === 'groq' &&
+        groqMessagesState &&
+        !clientClosed &&
+        !requestAbortController.signal.aborted &&
+        !roundText.trim() &&
+        normalizedRoundToolCalls.length === 0 &&
+        !didToolFreeRetry &&
+        (toolRound > 0 || roundReasoning.trim().length > 0 || groqToolsEnabled);
+
       const canRetryToolFreeByok =
         !roundStreamErr &&
         Boolean(activeCandidate?.isByok && byokState) &&
@@ -8949,12 +9062,27 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
         !didToolFreeRetry &&
         (toolRound > 0 || roundReasoning.trim().length > 0);
 
-      const canRetryToolFreeSameModel = canRetryToolFreeNvidia || canRetryToolFreeByok;
+      const canRetryToolFreeSameModel = canRetryToolFreeNvidia || canRetryToolFreeGroq || canRetryToolFreeByok;
       if (canRetryToolFreeSameModel) {
         didToolFreeRetry = true;
         if (canRetryToolFreeByok && byokState) {
           byokState.toolsEnabled = false;
           const recoveryAttempt = await withSseKeepalive(() => callByokRoundCompletion({ allowTools: false }));
+          if (recoveryAttempt.ok && 'response' in recoveryAttempt && recoveryAttempt.response) {
+            currentStreamRes = recoveryAttempt.response;
+            continue;
+          }
+          const switched = await triggerCandidateFailoverOrThrow({
+            failureCategory: recoveryAttempt.errorCategory || 'server_error',
+            defaultMessage: recoveryAttempt.friendlyError
+          });
+          if (switched) continue;
+          break;
+        }
+
+        if (canRetryToolFreeGroq) {
+          groqToolsEnabled = false;
+          const recoveryAttempt = await withSseKeepalive(() => callGroqRoundCompletion({ allowTools: false }));
           if (recoveryAttempt.ok && 'response' in recoveryAttempt && recoveryAttempt.response) {
             currentStreamRes = recoveryAttempt.response;
             continue;
@@ -9033,6 +9161,12 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
         nvidiaMessagesState &&
         nvidiaToolsEnabled
       );
+      const isGroqToolLoop = Boolean(
+        !activeCandidate?.isByok &&
+        activeProvider === 'groq' &&
+        groqMessagesState &&
+        groqToolsEnabled
+      );
       const isByokToolLoop = Boolean(
         activeCandidate?.isByok &&
         byokState &&
@@ -9040,7 +9174,7 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
       );
 
       if (
-        (isNvidiaToolLoop || isByokToolLoop) &&
+        (isNvidiaToolLoop || isGroqToolLoop || isByokToolLoop) &&
         normalizedRoundToolCalls.length > 0 &&
         !clientClosed
       ) {
@@ -9055,6 +9189,8 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
         };
         if (isByokToolLoop && byokState) {
           byokState.historyMessages.push(assistantToolTurn);
+        } else if (isGroqToolLoop && groqMessagesState) {
+          groqMessagesState.push(assistantToolTurn);
         } else if (nvidiaMessagesState) {
           nvidiaMessagesState.push(assistantToolTurn);
         }
@@ -9146,6 +9282,8 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
           };
           if (isByokToolLoop && byokState) {
             byokState.historyMessages.push(toolRespMsg);
+          } else if (isGroqToolLoop && groqMessagesState) {
+            groqMessagesState.push(toolRespMsg);
           } else if (nvidiaMessagesState) {
             nvidiaMessagesState.push(toolRespMsg);
           }
@@ -9154,6 +9292,7 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
         const allowToolsNextRound = !isFinalMaxToolRound;
         if (isFinalMaxToolRound) {
           if (isByokToolLoop && byokState) byokState.toolsEnabled = false;
+          else if (isGroqToolLoop) groqToolsEnabled = false;
           else nvidiaToolsEnabled = false;
           didToolFreeRetry = true;
         }
@@ -9167,7 +9306,9 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
         const nextAttempt = await withSseKeepalive<RoundCompletionResult>(() => (
           (isByokToolLoop && byokState)
             ? (callByokRoundCompletion({ allowTools: allowToolsNextRound }) as Promise<RoundCompletionResult>)
-            : (callNvidiaRoundCompletion({ allowTools: allowToolsNextRound }) as Promise<RoundCompletionResult>)
+            : (isGroqToolLoop
+                ? (callGroqRoundCompletion({ allowTools: allowToolsNextRound }) as Promise<RoundCompletionResult>)
+                : (callNvidiaRoundCompletion({ allowTools: allowToolsNextRound }) as Promise<RoundCompletionResult>))
         ));
         if (!nextAttempt.ok || !('response' in nextAttempt) || !nextAttempt.response) {
           if (!hasClientVisibleOutput) {

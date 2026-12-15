@@ -2,12 +2,16 @@ import { redactWebSearchSecret } from './web-search-provider.js';
 import {
   isConfiguredApiKeyValue,
   detectNvidiaUnsupportedCapability,
-  buildNvidiaChatPayload
+  buildNvidiaChatPayload,
+  stripThinkTagsOutsideCodeFences
 } from './nvidia-provider.js';
 
 export const DEFAULT_GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
 export const DEFAULT_GROQ_MODEL_PRIMARY = 'qwen/qwen3.8-27b';
 export const DEFAULT_GROQ_TIMEOUT_MS = 90000;
+
+export const GROQ_RESEARCH_EXECUTION_NOTE =
+  '[GROQ / QWEN EXECUTION NOTE]\n- Server-side search/RAG context ([WEB SOURCE], [DOCUMENT SOURCE], [RAG SOURCE]) is ALREADY injected above.\n- Prioritize directly producing an informative final response based on that evidence in the single active response language.\n- Only call tools if additional URL or query details are strictly needed, and ALWAYS finish with a non-empty text response.';
 
 /**
  * Resolve Groq configuration for Free Primary tier.
@@ -39,7 +43,8 @@ export function resolveGroqConfig(env = {}) {
 }
 
 /**
- * Convert Chat Ocong history entries into OpenAI-compatible text messages for Groq.
+ * Convert Chat Ocong history entries into OpenAI-compatible text messages for Groq,
+ * preserving assistant tool_calls and tool responses for multi-round tool loops.
  *
  * @param {object} params
  * @param {string} params.systemPrompt
@@ -54,7 +59,41 @@ export function buildGroqMessages({ systemPrompt, historyMessages = [] } = {}) {
   for (const m of historyMessages) {
     if (!m) continue;
     const rawRole = String(m.role || '').trim().toLowerCase();
-    const role = rawRole === 'model' ? 'assistant' : (rawRole === 'assistant' || rawRole === 'system' ? rawRole : 'user');
+    const role = rawRole === 'model'
+      ? 'assistant'
+      : (rawRole === 'assistant' || rawRole === 'tool' || rawRole === 'system' ? rawRole : 'user');
+
+    if (role === 'tool') {
+      out.push({
+        role: 'tool',
+        tool_call_id: String(m.tool_call_id || ''),
+        ...(m.name ? { name: String(m.name) } : {}),
+        content: String(m.content || '')
+      });
+      continue;
+    }
+
+    if (role === 'assistant') {
+      const rawAssistantText = typeof m.content === 'string'
+        ? m.content
+        : (Array.isArray(m.parts)
+            ? m.parts.map((p) => p?.text || '').join('\n')
+            : (m.content === null || m.content === undefined ? '' : String(m.content)));
+      const { cleanText: assistantText } = stripThinkTagsOutsideCodeFences(rawAssistantText);
+      const msg = {
+        role: 'assistant',
+        content: assistantText
+      };
+      if (typeof m.reasoning_content === 'string' && m.reasoning_content) {
+        msg.reasoning_content = m.reasoning_content;
+      }
+      if (Array.isArray(m.tool_calls) && m.tool_calls.length > 0) {
+        msg.tool_calls = m.tool_calls;
+      }
+      out.push(msg);
+      continue;
+    }
+
     const textContent = typeof m.content === 'string'
       ? m.content
       : (Array.isArray(m.parts) ? m.parts.map((p) => p?.text || '').join('\n') : String(m.content || ''));

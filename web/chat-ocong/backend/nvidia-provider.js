@@ -1272,7 +1272,11 @@ export function detectNvidiaUnsupportedCapability(status, rawBody) {
   if (/\b(chat_template_kwargs|force_nonempty_content|enable_thinking|extra_body)\b/i.test(text) && /(not supported|unsupported|invalid|unknown|unexpected|extra_forbidden|not allowed|unrecognized)/i.test(text)) {
     return 'chat_template_kwargs';
   }
-  if (/\b(tools?|tool_choice|function.?call|tool calling)\b/i.test(text) && /(not supported|unsupported|invalid|unknown|unexpected|extra_forbidden|not allowed|unrecognized)/i.test(text)) {
+  if (
+    /\b(tool_use_failed|failed_generation)\b/i.test(text) ||
+    /failed to call a function/i.test(text) ||
+    (/\b(tools?|tool_choice|function.?call|tool calling)\b/i.test(text) && /(not supported|unsupported|invalid|unknown|unexpected|extra_forbidden|not allowed|unrecognized)/i.test(text))
+  ) {
     return 'tools';
   }
   if (/\b(response_format|json_object|json_schema)\b/i.test(text) && /(not supported|unsupported|invalid|unknown|not allowed)/i.test(text)) {

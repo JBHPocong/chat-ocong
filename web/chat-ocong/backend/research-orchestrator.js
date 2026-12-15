@@ -477,16 +477,28 @@ export async function runUnifiedResearchOrchestrator({
     // 3c. GitHub Research Adapter (real metadata, fork vs official, README, releases, + searchQuery fallback)
     let githubResearch = null;
     const isLiveFetch = fetchImpl === globalThis.fetch || env?.ENABLE_PLATFORM_FALLBACK === 'true';
-    if (plan.wantsGitHubResearch && !signal?.aborted) {
-      const slugSet = new Set(Array.isArray(intent?.analysis?.repoSlugs) ? intent.analysis.repoSlugs : []);
+    const isLiveEntityEnrich = fetchImpl === globalThis.fetch || env?.ENABLE_ENTITY_PAGE_READ === 'true';
+    const discoveredGitHubSlugs = [];
+    for (const s of Array.isArray(webSearchResult?.sources) ? webSearchResult.sources : []) {
+      const ghMatch = String(s.url || '').match(/^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/i);
+      if (ghMatch && !/^(?:topics|search|orgs|users|features|marketplace|settings)$/i.test(ghMatch[1])) {
+        discoveredGitHubSlugs.push(`${ghMatch[1]}/${ghMatch[2].replace(/\.git$/i, '')}`);
+      }
+    }
+    const shouldEnrichDiscoveredGitHub =
+      isLiveEntityEnrich &&
+      shouldTriggerWeb &&
+      !optionalContextOnly &&
+      Boolean(intent?.analysis?.hasDistinguishingEntity) &&
+      discoveredGitHubSlugs.length > 0;
+
+    if ((plan.wantsGitHubResearch || shouldEnrichDiscoveredGitHub) && !signal?.aborted) {
+      const slugSet = new Set([
+        ...(Array.isArray(intent?.analysis?.repoSlugs) ? intent.analysis.repoSlugs : []),
+        ...discoveredGitHubSlugs
+      ]);
       for (const rawU of rawPromptUrls) {
         const ghMatch = String(rawU || '').match(/^https?:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/i);
-        if (ghMatch && !/^(?:topics|search|orgs|users|features|marketplace|settings)$/i.test(ghMatch[1])) {
-          slugSet.add(`${ghMatch[1]}/${ghMatch[2].replace(/\.git$/i, '')}`);
-        }
-      }
-      for (const s of Array.isArray(webSearchResult?.sources) ? webSearchResult.sources : []) {
-        const ghMatch = String(s.url || '').match(/^https?:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/i);
         if (ghMatch && !/^(?:topics|search|orgs|users|features|marketplace|settings)$/i.test(ghMatch[1])) {
           slugSet.add(`${ghMatch[1]}/${ghMatch[2].replace(/\.git$/i, '')}`);
         }
@@ -534,6 +546,68 @@ export async function runUnifiedResearchOrchestrator({
         signal,
         fetchImpl
       });
+    }
+
+    // 3c-3. Auto-Read top 1-2 primary/community entity URLs when search returned snippet-only hits
+    if (
+      isLiveEntityEnrich &&
+      shouldTriggerWeb &&
+      !optionalContextOnly &&
+      !plan.wantsDeepResearch &&
+      directReads.length === 0 &&
+      Boolean(intent?.analysis?.hasDistinguishingEntity) &&
+      Array.isArray(webSearchResult?.sources) &&
+      webSearchResult.sources.length > 0 &&
+      !signal?.aborted
+    ) {
+      const entityReadTargets = webSearchResult.sources
+        .filter((s) => s && s.url && s.contentDepth === 'index_snippet_only' && !/^https?:\/\/(?:www\.)?github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/i.test(String(s.url)))
+        .map((s) => validatePublicFetchUrl(s.url))
+        .filter((chk) => chk.ok)
+        .map((chk) => chk.url)
+        .slice(0, 2);
+
+      if (entityReadTargets.length > 0) {
+        reportProgress('reading_sources', 'Reading primary/community sources', 'running', `${entityReadTargets.length} URL`);
+        const readEntityPages = await runWithConcurrency(
+          entityReadTargets,
+          2,
+          async (targetUrl) => {
+            if (signal?.aborted) return null;
+            const page = await readWebPage(targetUrl, {
+              timeoutMs: 4500,
+              maxBytes: limits.maxPageBytes,
+              maxTextChars: 5500,
+              signal,
+              fetchImpl
+            });
+            if (!page || !page.ok || page.isPdf) return null;
+            return {
+              sourceKind: 'read_webpage',
+              url: page.finalUrl || targetUrl,
+              domain: page.domain || extractDomainFromUrl(targetUrl),
+              title: page.title || extractDomainFromUrl(targetUrl),
+              publishedAt: page.publishedAt || '',
+              ok: page.ok,
+              isPdf: false,
+              metadataOnly: Boolean(page.metadataOnly),
+              contentDepth: page.metadataOnly ? 'metadata_only' : 'page_text',
+              headings: page.headings || [],
+              importantLinks: page.importantLinks || [],
+              mainText: page.mainText || '',
+              snippet: page.description || sanitizeUntrustedWebText(page.mainText, 300),
+              wordCount: page.wordCount || 0,
+              truncated: page.truncated,
+              errorCode: page.errorCode,
+              errorMessage: page.errorMessage
+            };
+          },
+          signal
+        );
+        for (const r of readEntityPages) {
+          if (r) directReads.push(r);
+        }
+      }
     }
 
     // 3d. Deep Research Engine OR Targeted Verification / Comparison

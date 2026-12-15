@@ -46,11 +46,12 @@ const CONVERSATIONAL_STOPWORDS = new Set([
   // Indonesian
   'apa', 'apakah', 'siapa', 'siapakah', 'dimana', 'di', 'mana', 'dimanakah',
   'kapan', 'kenapa', 'mengapa', 'bagaimana', 'gimana', 'berapa', 'mana',
-  'cari', 'carikan', 'carilah', 'temukan', 'telusuri', 'lihat', 'liat', 'cek', 'cekkan',
-  'tolong', 'tolongin', 'coba', 'jelaskan', 'terangkan', 'sebutkan', 'berikan', 'kasih', 'kasihin',
+  'cari', 'cariin', 'carikan', 'carilah', 'nyari', 'nyariin', 'temukan', 'telusuri', 'lihat', 'liat', 'cek', 'cekkan',
+  'tolong', 'tolongin', 'coba', 'jelaskan', 'jelasin', 'terangkan', 'terangin', 'sebutkan', 'sebutin', 'berikan', 'kasih', 'kasihin', 'tau', 'tahu', 'beritahu', 'ceritakan', 'ceritain', 'infoin', 'informasiin',
   'bantu', 'bantuin', 'bikin', 'bikinin', 'buatkan', 'buatin', 'ajarin', 'ajarkan',
   'tentukan', 'nilai', 'evaluasi', 'periksa', 'cekidot', 'bandingkan', 'banding', 'rangkum', 'ringkas', 'ulang', 'ulangi',
-  'info', 'informasi', 'informasinya', 'berita', 'kabar', 'tentang', 'mengenai', 'soal',
+  'info', 'informasi', 'informasinya', 'berita', 'kabar', 'perkembangan', 'perkembangannya', 'teknis', 'technical', 'detail', 'lengkap', 'tentang', 'mengenai', 'soal',
+  'internet', 'web', 'online', 'google', 'website', 'situs', 'url', 'halaman',
   'dari', 'untuk', 'buat', 'pada', 'dalam', 'dengan', 'sama', 'ke', 'oleh', 'hal', 'sesuatu',
   'ini', 'itu', 'tersebut', 'tadi', 'adalah', 'merupakan', 'ialah', 'yaitu',
   'masih', 'sudah', 'udah', 'belum', 'bisa', 'dapat', 'akan', 'mau', 'ingin', 'lagi',
@@ -80,7 +81,6 @@ const CONVERSATIONAL_STOPWORDS = new Set([
 const PLATFORM_GENERIC_WORDS = new Set([
   'telegram', 'github', 'gitlab', 'bitbucket', 'codeberg', 'sourceforge',
   'discord', 'reddit', 'xda', 'youtube', 'twitter', 'x', 'facebook', 'instagram', 'tiktok',
-  'google', 'internet', 'web', 'online', 'website', 'situs', 'link', 'url', 'halaman',
   'channel', 'kanal', 'grup', 'group', 'chat', 'akun', 'account', 'bot', 'forum'
 ]);
 
@@ -88,6 +88,7 @@ const ROLE_OR_INTENT_GENERIC_WORDS = new Set([
   'developer', 'developers', 'dev', 'pengembang', 'pembuat', 'creator', 'author',
   'maintainer', 'maintainers', 'pemilik', 'owner', 'founder', 'pendiri',
   'admin', 'contributor', 'contributors', 'kontributor', 'pencipta', 'penulis',
+  'spek', 'spesifikasi', 'spec', 'specs', 'specification', 'specifications',
   'versi', 'version', 'versions', 'terbaru', 'terbarunya', 'terkini', 'latest', 'newest', 'recent', 'current',
   'update', 'updates', 'updated', 'rilis', 'rilisnya', 'release', 'releases', 'released', 'dirilis', 'changelog', 'changelogs', 'perubahan', 'perubahannya',
   'download', 'unduh', 'link', 'repo', 'repository', 'repositories', 'repositori',
@@ -109,9 +110,14 @@ const PROJECT_COMPOUND_NOUNS = new Set([
   'framework', 'library', 'tool', 'tools', 'project', 'proyek', 'workers'
 ]);
 
-const DEVICE_BRAND_OR_MODEL_WORDS = new Set([
+const DEVICE_BRAND_ONLY_WORDS = new Set([
   'xiaomi', 'redmi', 'poco', 'pixel', 'oneplus', 'samsung', 'realme', 'huawei',
-  'oppo', 'vivo', 'asus', 'mi', 'a1', 'tissot', 'sprout', 'android', 'linux',
+  'oppo', 'vivo', 'asus', 'android', 'linux'
+]);
+
+const DEVICE_BRAND_OR_MODEL_WORDS = new Set([
+  ...DEVICE_BRAND_ONLY_WORDS,
+  'mi', 'a1', 'tissot', 'sprout',
   'pro', 'max', 'ultra', 'plus', 'mini', 'lite', 'note', 'se', '5g', '4g'
 ]);
 
@@ -406,9 +412,13 @@ export function analyzeWebSearchRequest(rawInput, options = {}) {
   const hasDefinitionQuestion = /^(?:apa(?:kah)?\s+(?:itu|pengertian|yang\s+dimaksud\s+dengan)|what\s+is|what\s+are)\b/i.test(lower);
   const hasNewsOrCurrentFactIntent = /\b(berita(?:\s+(?:terbaru|terkini|hari\s+ini|minggu\s+ini|bulan\s+ini|tahun\s+ini))?|kabar(?:\s+(?:terbaru|terkini))?|news|headlines?|breaking|berapa\s+harga|harga\s+(?:sekarang|terbaru|hari\s+ini|saat\s+ini)|kurs\s+|cuaca\s+|jadwal\s+|siapa\s+(?:juara|pemenang|presiden|ceo)|status\s+(?:layanan|server|api|sistem|jaringan)[\s\S]{0,40}(?:sekarang|saat\s+ini|hari\s+ini|down)|informasi\s+(?:terbaru|terkini)|benchmark(?:s|nya)?|leaderboard(?:s)?|aktual)\b/i.test(lower);
   const hasCodingOrTechDocsIntent = /\b(bantu(?:in)?\s+(?:gw|aku|saya|gue|kita)?\s*(?:bikin|buat)|bikin(?:in)?\s+kode|buat(?:kan)?\s+kode|kode\s+\w+|coding|ngoding|script|skrip|tutorial|implement(?:asi)?|best\s+practices?|php|javascript|typescript|python|golang|rust|java|kotlin|swift|sql|html|css|react|vue|nextjs|node\.?js|express|laravel|tailwind|password_hash|oauth|jwt)\b/i.test(lower);
-  const hasConceptualTechIntent = /\b(jelaskan(?:\s+konsep|\s+cara\s+kerja)?|bagaimana\s+cara\s+kerja|explain(?:\s+how)?|how\s+does|konsep|arsitektur|architecture|overview|perbedaan|difference\s+between|\bvs\b|recursion|rekursi|closure|hoisting|polymorphism|inheritance|algorithm|algoritma)\b/i.test(lower) ||
-    /^(?:apa(?:kah)?\s+itu|what\s+is)\s+(?:a\s+)?(?:(?:linux\s+)?kernel|linux|ram|cpu|gpu|html|css|javascript|closure|recursion)\b/i.test(lower);
+  const hasConceptualTechIntent = (
+    /\b(konsep|cara\s+kerja|arsitektur|architecture|overview|perbedaan|difference\s+between|\bvs\b|recursion|rekursi|closure|hoisting|polymorphism|inheritance|algorithm|algoritma)\b/i.test(lower) ||
+    /\b(?:jelaskan|explain)\s+(?:konsep|cara\s+kerja|arsitektur|overview|perbedaan)\b/i.test(lower) ||
+    /^(?:apa(?:kah)?\s+itu|what\s+is)\s+(?:a\s+)?(?:(?:linux\s+)?kernel|linux|ram|cpu|gpu|html|css|javascript|closure|recursion)\b/i.test(lower)
+  ) && intentReason !== 'entity_definition_lookup' && intentReason !== 'entity_or_platform_lookup';
   const isUsernameLookup = /\b(username|user\s+name|pengguna|handle|profil(?:e)?)\b/i.test(lower) || /(?:^|\s)@[A-Za-z0-9_]{3,40}\b/.test(rawQuery);
+  const hasSpecIntent = /\b(spek|spesifikasi|spec(?:s|ifications?)?)\b/i.test(lower);
   const isOptionalConversationalIntent = OPTIONAL_CONVERSATIONAL_REASONS.has(intentReason) && detectedUrls.length === 0;
 
   let temporalScope = 'none';
@@ -439,7 +449,7 @@ export function analyzeWebSearchRequest(rawInput, options = {}) {
     intentType = 'coding_or_docs';
   } else if (hasConceptualTechIntent && !/\b(telegram|github|gitlab|whatsapp|discord)\b/i.test(lower)) {
     intentType = 'conceptual_tech';
-  } else if (hasDefinitionQuestion) {
+  } else if (hasDefinitionQuestion || intentReason === 'entity_definition_lookup') {
     intentType = 'general_entity_definition';
   } else if (hasCodingOrTechDocsIntent) {
     intentType = 'coding_or_docs';
@@ -609,19 +619,19 @@ export function analyzeWebSearchRequest(rawInput, options = {}) {
         !CONVERSATIONAL_STOPWORDS.has(nextLower) &&
         !PLATFORM_GENERIC_WORDS.has(nextLower) &&
         !ROLE_OR_INTENT_GENERIC_WORDS.has(nextLower) &&
-        !(devicePhraseTokenSet.has(nextLower) && DEVICE_BRAND_OR_MODEL_WORDS.has(nextLower)) &&
-        !DEVICE_BRAND_OR_MODEL_WORDS.has(nextLower)
+        !devicePhraseTokenSet.has(nextLower) &&
+        !DEVICE_BRAND_ONLY_WORDS.has(nextLower)
       ) {
         const phraseTokens = [tok];
         let j = i + 1;
-        while (j < rawTokens.length && phraseTokens.length < 3) {
+        while (j < rawTokens.length && phraseTokens.length < 4) {
           const cand = rawTokens[j];
           const candLower = cand.toLowerCase();
           if (
             CONVERSATIONAL_STOPWORDS.has(candLower) ||
             PLATFORM_GENERIC_WORDS.has(candLower) ||
             ROLE_OR_INTENT_GENERIC_WORDS.has(candLower) ||
-            DEVICE_BRAND_OR_MODEL_WORDS.has(candLower) ||
+            DEVICE_BRAND_ONLY_WORDS.has(candLower) ||
             devicePhraseTokenSet.has(candLower)
           ) {
             break;
@@ -629,7 +639,14 @@ export function analyzeWebSearchRequest(rawInput, options = {}) {
           if (PROJECT_COMPOUND_NOUNS.has(candLower) || !TECH_GENERIC_CONTEXT_WORDS.has(candLower)) {
             phraseTokens.push(cand);
             j += 1;
-            if (PROJECT_COMPOUND_NOUNS.has(candLower) || TECH_GENERIC_CONTEXT_WORDS.has(candLower)) break;
+            if (PROJECT_COMPOUND_NOUNS.has(candLower) || TECH_GENERIC_CONTEXT_WORDS.has(candLower)) {
+              const maybeVersion = rawTokens[j];
+              if (maybeVersion && /^v?\d+(?:\.\d+)+(?:-[A-Za-z0-9._-]+)?$/i.test(maybeVersion)) {
+                phraseTokens.push(maybeVersion);
+                j += 1;
+              }
+              break;
+            }
           } else {
             break;
           }
@@ -691,6 +708,7 @@ export function analyzeWebSearchRequest(rawInput, options = {}) {
     intentReason,
     contextTopic,
     isUsernameLookup,
+    hasSpecIntent,
     optionalContextOnly,
     recommendedMaxQueries,
     temporalScope,
@@ -849,12 +867,14 @@ export function buildPrimarySearchQuery(analysis) {
 
   const sitePrefix = analysis.explicitSiteFilters[0] ? `${analysis.explicitSiteFilters[0]} ` : '';
   const platformContext = analysis.platformHints[0] ? ` ${analysis.platformHints[0]}` : '';
-  const deviceSuffix = Array.isArray(analysis.devicePhrases) && analysis.devicePhrases.length > 0
-    ? ` ${analysis.devicePhrases[0]}`
-    : '';
   // Stage A (Primary Search) intentionally keeps entity terms clean and unquoted for high recall
   // on niche entities (e.g., "MayatSilicon Telegram", "MayatSilicon Xiaomi Mi A1", "MayatSilicon Kernel").
   const cleanMain = String(mainEntity || '').replace(/"/g, '').trim();
+  const deviceSuffix = Array.isArray(analysis.devicePhrases) && analysis.devicePhrases.length > 0 &&
+    !cleanMain.toLowerCase().includes(analysis.devicePhrases[0].toLowerCase())
+    ? ` ${analysis.devicePhrases[0]}`
+    : '';
+  const specSuffix = analysis.hasSpecIntent ? ' specifications' : '';
 
   switch (analysis.intentType) {
     case 'repository_lookup': {
@@ -884,7 +904,7 @@ export function buildPrimarySearchQuery(analysis) {
       return `${sitePrefix}${docsTerms}${deviceSuffix} official documentation`.replace(/\s+/g, ' ').trim();
     }
     case 'entity_identity': {
-      return `${sitePrefix}${cleanMain}${platformContext}${deviceSuffix}`.replace(/\s+/g, ' ').trim();
+      return `${sitePrefix}${cleanMain}${platformContext}${deviceSuffix}${specSuffix}`.replace(/\s+/g, ' ').trim();
     }
     case 'coding_or_docs': {
       const codingTerms = Array.from(new Set([
@@ -924,7 +944,7 @@ export function buildPrimarySearchQuery(analysis) {
         .slice(0, 1);
       const extraHint = nonDeviceContext.length > 0 ? ` ${nonDeviceContext[0]}` : '';
       const yearPart = (analysis.temporalScope && analysis.temporalScope !== 'none' && temporalTag) ? ` ${temporalTag}` : '';
-      return `${sitePrefix}${cleanMain}${extraHint}${platformContext}${deviceSuffix}${yearPart}`.replace(/\s+/g, ' ').trim();
+      return `${sitePrefix}${cleanMain}${extraHint}${platformContext}${deviceSuffix}${specSuffix}${yearPart}`.replace(/\s+/g, ' ').trim();
     }
   }
 }
