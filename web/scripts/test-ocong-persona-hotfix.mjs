@@ -891,8 +891,9 @@ test('Persona 5: Extreme toxic tongue, short vs long inputs, all-tier plan parit
     assert.match(serverSrc, /Lo adalah Ocong AI FREE/);
     assert.match(serverSrc, /Lo adalah Ocong AI PREMIUM/);
     assert.match(serverSrc, /Lo adalah Ocong AI ADMIN OVERLORD/);
-    assert.match(serverSrc, /MULUT BOLEH PEDAS\. ARGUMEN HARUS TAJAM\. KODE HARUS BERKUALITAS\. FAKTA HARUS BENAR/);
-    assert.match(serverSrc, /KARAKTER EXTREME TOXIC TONGKRONGAN/);
+    assert.match(serverSrc, /=== ATURAN 3: EXTREME TOXIC PERSONALITY ===/);
+    assert.match(serverSrc, /=== ATURAN 0: GATEKEEPER ===/);
+    assert.match(serverSrc, /=== ATURAN 2: EXTREME TOXIC MODE ===/);
     assert.match(serverSrc, /GAYA PERSONA WAJIB \(SEMUA TIER\)/);
     assert.match(serverSrc, /const historyAntiDriftNote = hasPriorConversationHistory/);
     assert.match(serverSrc, /executionNote: historyAntiDriftNote/);
