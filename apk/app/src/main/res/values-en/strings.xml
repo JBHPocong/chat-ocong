@@ -56,4 +56,6 @@
     <string name="placeholder_preview_php_query">Query (page=home&amp;id=1)</string>
     <string name="placeholder_preview_php_post">POST body or JSON (e.g. name=ocong)</string>
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
+    <string name="placeholder_project_chat_default_target">this project</string>
+    <string name="placeholder_project_chat">Ask AI about %1$s...</string>
 </resources>

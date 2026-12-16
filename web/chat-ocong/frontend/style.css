@@ -6044,6 +6044,27 @@ body[data-theme="light"] .ws-file-badge[data-ext="md"] { color: #334155; }
 .ws-editor-bottom-drawer:not(.collapsed) {
   height: 168px;
 }
+.workspace-body[data-layout="editor"] .ws-editor-bottom-drawer:not(.collapsed),
+.workspace-body[data-layout="focus"] .ws-editor-bottom-drawer:not(.collapsed) {
+  height: var(--ws-drawer-h, 168px);
+  min-height: 110px;
+  max-height: 60vh;
+}
+.workspace-body[data-layout="editor"] .ws-editor-bottom-drawer[data-drawer-tab="terminal"]:not(.collapsed),
+.workspace-body[data-layout="focus"] .ws-editor-bottom-drawer[data-drawer-tab="terminal"]:not(.collapsed) {
+  height: var(--ws-drawer-h, 220px);
+}
+.workspace-body:not([data-layout="editor"]):not([data-layout="focus"]) #ws-drawer-tab-terminal,
+.workspace-body:not([data-layout="editor"]):not([data-layout="focus"]) #ws-drawer-resizer,
+.ws-editor-bottom-drawer.collapsed #ws-drawer-resizer {
+  display: none !important;
+}
+.ws-drawer-resizer {
+  flex-shrink: 0;
+}
+.ws-terminal-contents-host {
+  display: contents;
+}
 .ws-drawer-head {
   display: flex;
   align-items: center;
@@ -6051,6 +6072,7 @@ body[data-theme="light"] .ws-file-badge[data-ext="md"] { color: #334155; }
   padding: 3px 10px;
   border-bottom: 1px solid var(--border-subtle);
   gap: 8px;
+  flex-wrap: wrap;
 }
 .ws-drawer-tabs {
   display: flex;
@@ -6094,6 +6116,15 @@ body[data-theme="light"] .ws-drawer-badge.has-errors {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
+}
+.ws-drawer-terminal-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ws-drawer-terminal-slot.hidden {
+  display: none !important;
 }
 .ws-drawer-body {
   flex: 1;
@@ -6101,10 +6132,25 @@ body[data-theme="light"] .ws-drawer-badge.has-errors {
   overflow-y: auto;
   padding: 6px 10px;
 }
+.ws-editor-bottom-drawer[data-drawer-tab="terminal"] .ws-drawer-body {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
 .ws-drawer-panel {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+.ws-drawer-terminal-host {
+  flex: 1;
+  min-height: 0;
+  gap: 0;
+  background: var(--bg-code);
+}
+.ws-drawer-terminal-host.hidden {
+  display: none !important;
 }
 .ws-problem-row,
 .ws-problem-item {

@@ -56,4 +56,6 @@
     <string name="placeholder_preview_php_query">Requête (page=home&amp;id=1)</string>
     <string name="placeholder_preview_php_post">Corps POST ou JSON (ex. name=ocong)</string>
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
+    <string name="placeholder_project_chat_default_target">ce projet</string>
+    <string name="placeholder_project_chat">Demander à l\'IA à propos de %1$s...</string>
 </resources>

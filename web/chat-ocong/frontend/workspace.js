@@ -56,6 +56,7 @@
     explorerWidth: 220,
     workbenchWidth: 390,
     consoleHeight: 170,
+    drawerHeight: 0,
     consoleTab: 'terminal',
     runtimeErrorCount: 0,
     terminal: {
@@ -1890,14 +1891,102 @@
     });
   }
 
+  function isDrawerTerminalLayout(layout = ws.layout) {
+    return layout === 'editor' || layout === 'focus';
+  }
+
+  function moveTerminalNode(node, target) {
+    if (!node || !target) return;
+    if (node.parentElement === target) return;
+    if (Array.isArray(target.children) && target.children.includes(node)) return;
+    if (typeof target.appendChild === 'function') {
+      target.appendChild(node);
+    }
+  }
+
+  function isTerminalHostedInDrawer() {
+    return (
+      isDrawerTerminalLayout() &&
+      !ws.drawerCollapsed &&
+      ws.drawerTab === 'terminal' &&
+      Boolean($('ws-drawer-terminal-host')) &&
+      Boolean($('ws-terminal-pane'))
+    );
+  }
+
+  function syncTerminalHostLocation() {
+    const termPane = $('ws-terminal-pane');
+    const drawerHost = $('ws-drawer-terminal-host');
+    const wbPaneHost = $('ws-terminal-pane-wb-host');
+    if (!termPane || !drawerHost || !wbPaneHost) return;
+
+    const termMeta = $('ws-terminal-meta');
+    const drawerMetaSlot = $('ws-drawer-terminal-meta-slot');
+    const wbMetaHost = $('ws-terminal-meta-wb-host');
+
+    const stopBtn = $('ws-terminal-stop-btn');
+    const clearBtn = $('ws-terminal-clear-btn');
+    const restartBtn = $('ws-terminal-restart-btn');
+    const drawerActionsSlot = $('ws-drawer-terminal-actions-slot');
+    const wbActionsHost = $('ws-terminal-actions-wb-host');
+
+    const showInDrawer = isDrawerTerminalLayout() && !ws.drawerCollapsed && ws.drawerTab === 'terminal';
+
+    if (showInDrawer) {
+      moveTerminalNode(termPane, drawerHost);
+      termPane.classList.remove('hidden');
+      drawerHost.classList.remove('hidden');
+      if (termMeta && drawerMetaSlot) {
+        moveTerminalNode(termMeta, drawerMetaSlot);
+        drawerMetaSlot.classList.remove('hidden');
+      }
+      if (drawerActionsSlot) {
+        if (stopBtn) moveTerminalNode(stopBtn, drawerActionsSlot);
+        if (clearBtn) {
+          moveTerminalNode(clearBtn, drawerActionsSlot);
+          clearBtn.classList.remove('hidden');
+        }
+        if (restartBtn) {
+          moveTerminalNode(restartBtn, drawerActionsSlot);
+          restartBtn.classList.remove('hidden');
+        }
+        drawerActionsSlot.classList.remove('hidden');
+      }
+    } else {
+      moveTerminalNode(termPane, wbPaneHost);
+      drawerHost.classList.add('hidden');
+      if (termMeta && wbMetaHost) moveTerminalNode(termMeta, wbMetaHost);
+      if (drawerMetaSlot) drawerMetaSlot.classList.add('hidden');
+      if (wbActionsHost) {
+        if (stopBtn) moveTerminalNode(stopBtn, wbActionsHost);
+        if (clearBtn) moveTerminalNode(clearBtn, wbActionsHost);
+        if (restartBtn) moveTerminalNode(restartBtn, wbActionsHost);
+      }
+      if (drawerActionsSlot) drawerActionsSlot.classList.add('hidden');
+
+      const showTermInWb = ws.consoleTab === 'terminal';
+      termPane.classList.toggle('hidden', !showTermInWb);
+      if (clearBtn) clearBtn.classList.toggle('hidden', !showTermInWb);
+      if (restartBtn) restartBtn.classList.toggle('hidden', !showTermInWb);
+    }
+    updateTerminalStatusUI();
+  }
+
   function setEditorBottomDrawer(collapsed, tab = '') {
     ws.drawerCollapsed = Boolean(collapsed);
-    if (tab) ws.drawerTab = tab;
+    if (tab) {
+      ws.drawerTab = (tab === 'terminal' && !isDrawerTerminalLayout()) ? 'problems' : tab;
+    } else if (ws.drawerTab === 'terminal' && !isDrawerTerminalLayout()) {
+      ws.drawerTab = 'problems';
+    }
     const drawer = $('ws-editor-bottom-drawer');
     const body = $('ws-drawer-body');
     const toggleBtn = $('ws-drawer-toggle-btn');
     const clearBtn = $('ws-drawer-clear-btn');
-    if (drawer) drawer.classList.toggle('collapsed', ws.drawerCollapsed);
+    if (drawer) {
+      drawer.classList.toggle('collapsed', ws.drawerCollapsed);
+      drawer.setAttribute('data-drawer-tab', ws.drawerTab);
+    }
     if (body) body.classList.toggle('hidden', ws.drawerCollapsed);
     if (toggleBtn) {
       toggleBtn.textContent = ws.drawerCollapsed ? 'Buka' : 'Tutup';
@@ -1907,16 +1996,28 @@
       clearBtn.classList.toggle('hidden', ws.drawerCollapsed || ws.drawerTab !== 'output');
     }
     document.querySelectorAll('.ws-drawer-tab[data-ws-drawer]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.wsDrawer === ws.drawerTab);
+      const active = b.dataset.wsDrawer === ws.drawerTab;
+      b.classList.toggle('active', active);
+      b.setAttribute?.('aria-selected', active ? 'true' : 'false');
     });
     $('ws-problems-list')?.classList.toggle('hidden', ws.drawerTab !== 'problems');
     $('ws-symbols-list')?.classList.toggle('hidden', ws.drawerTab !== 'symbols');
     $('ws-output-list')?.classList.toggle('hidden', ws.drawerTab !== 'output');
 
+    syncTerminalHostLocation();
+
     if (!ws.drawerCollapsed) {
       if (ws.drawerTab === 'problems') renderProblemsDrawer();
       else if (ws.drawerTab === 'symbols') renderEditorOutline();
       else if (ws.drawerTab === 'output' && ws.outputLogs.length === 0) logWorkspaceOutput('Editor diagnostics & output siap.', 'info');
+      else if (ws.drawerTab === 'terminal' && isDrawerTerminalLayout()) {
+        if (ws.activeProject?.id && !ws.terminal.connected && !ws.terminal.connecting && !ws.terminal.unavailableMessage) {
+          connectTerminalForProject(ws.activeProject.id, { restart: false }).catch(() => {});
+        }
+        const termOut = $('ws-terminal-output');
+        if (termOut) termOut.scrollTop = termOut.scrollHeight;
+        setTimeout(() => $('ws-terminal-input')?.focus(), 20);
+      }
     }
   }
 
@@ -3104,15 +3205,20 @@
       btn.classList.toggle('active', isActive);
       btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
     });
-    $('ws-terminal-pane')?.classList.toggle('hidden', next !== 'terminal');
+    const hostedInDrawer = isTerminalHostedInDrawer();
+    if (!hostedInDrawer) {
+      $('ws-terminal-pane')?.classList.toggle('hidden', next !== 'terminal');
+      $('ws-terminal-clear-btn')?.classList.toggle('hidden', next !== 'terminal');
+      $('ws-terminal-restart-btn')?.classList.toggle('hidden', next !== 'terminal');
+    }
     $('ws-runtime-errors-pane')?.classList.toggle('hidden', next !== 'errors');
     $('ws-preview-console-clear')?.classList.toggle('hidden', next !== 'errors');
-    $('ws-terminal-clear-btn')?.classList.toggle('hidden', next !== 'terminal');
-    $('ws-terminal-restart-btn')?.classList.toggle('hidden', next !== 'terminal');
     if (next === 'terminal') {
       updateTerminalStatusUI();
-      setTimeout(() => $('ws-terminal-input')?.focus(), 20);
-    } else {
+      if (!hostedInDrawer) {
+        setTimeout(() => $('ws-terminal-input')?.focus(), 20);
+      }
+    } else if (!hostedInDrawer) {
       $('ws-terminal-stop-btn')?.classList.add('hidden');
     }
   }
@@ -3160,7 +3266,8 @@
       promptEl.classList.toggle('busy', Boolean(ws.terminal.busy));
     }
     if (stopBtn) {
-      stopBtn.classList.toggle('hidden', ws.consoleTab !== 'terminal' || !ws.terminal.busy);
+      const terminalVisible = isTerminalHostedInDrawer() || ws.consoleTab === 'terminal';
+      stopBtn.classList.toggle('hidden', !terminalVisible || !ws.terminal.busy);
     }
     if (inputEl) {
       const bridge = getBridge();
@@ -5534,7 +5641,7 @@
       { id: 'layout-focus', label: 'Layout: Focus Mode (Full-Screen Code Editor)', group: 'Workspace', shortcut: '', action: () => { bridge.enterWorkspaceView(ws.activeProject?.id || ''); setWorkspaceLayout('focus'); } },
       { id: 'toggle-main-sidebar', label: 'Tampilkan / Sembunyikan Sidebar Utama', group: 'Workspace', shortcut: '', action: () => { bridge.toggleMainSidebar?.(); } },
       { id: 'preview-refresh', label: 'Refresh Live Code Preview', group: 'Workspace', shortcut: '', action: () => { bridge.enterWorkspaceView(ws.activeProject?.id || ''); setWorkbenchTab('preview'); renderLivePreviewNow(); } },
-      { id: 'terminal-focus', label: 'Buka & Fokus Terminal Linux (Bash / Python)', group: 'Workspace', shortcut: '', action: () => { bridge.enterWorkspaceView(ws.activeProject?.id || ''); setWorkbenchTab('preview'); setConsoleTab('terminal'); $('ws-terminal-input')?.focus(); } },
+      { id: 'terminal-focus', label: 'Buka & Fokus Terminal Linux (Bash / Python)', group: 'Workspace', shortcut: '', action: () => { bridge.enterWorkspaceView(ws.activeProject?.id || ''); if (isDrawerTerminalLayout()) { setEditorBottomDrawer(false, 'terminal'); } else { setWorkbenchTab('preview'); setConsoleTab('terminal'); } $('ws-terminal-input')?.focus(); } },
       { id: 'agent-open', label: 'Buka Agentic Coding', group: 'Workspace', shortcut: '', action: () => { bridge.enterWorkspaceView(ws.activeProject?.id || ''); setWorkbenchTab('agent'); $('ws-agent-input')?.focus(); } },
       { id: 'intel-open', label: 'Cari Simbol & Codebase Intelligence', group: 'Workspace', shortcut: '', action: () => { bridge.enterWorkspaceView(ws.activeProject?.id || ''); setExplorerTab('intel'); $('ws-intel-search')?.focus(); } },
       { id: 'feat-gambar', label: 'Buka Gambar & Media Lampiran', group: 'Fitur', shortcut: '', action: () => { bridge.leaveWorkspaceView(); bridge.openFeatureView('gambar'); } },
@@ -5731,10 +5838,17 @@
     document.querySelectorAll('.ws-mobile-tab').forEach((b) => {
       b.classList.toggle('active', b.dataset.wsPane === pane);
     });
-    if (pane === 'workbench' && !$('ws-wb-preview')?.classList.contains('hidden')) {
-      const hasMountedIframe = Boolean($('live-preview-iframe')?.getAttribute('src'));
-      if (!hasMountedIframe || ws.previewStale) {
-        renderLivePreviewNow();
+    if (pane === 'workbench') {
+      if (ws.drawerTab === 'terminal') {
+        setEditorBottomDrawer(true, 'problems');
+      } else {
+        syncTerminalHostLocation();
+      }
+      if (!$('ws-wb-preview')?.classList.contains('hidden')) {
+        const hasMountedIframe = Boolean($('live-preview-iframe')?.getAttribute('src'));
+        if (!hasMountedIframe || ws.previewStale) {
+          renderLivePreviewNow();
+        }
       }
     }
   }
@@ -5749,6 +5863,9 @@
     body.style.setProperty('--ws-explorer-w', `${ws.explorerWidth}px`);
     body.style.setProperty('--ws-workbench-w', `${ws.workbenchWidth}px`);
     body.style.setProperty('--ws-console-h', `${ws.consoleHeight}px`);
+    if (ws.drawerHeight > 0) {
+      body.style.setProperty('--ws-drawer-h', `${ws.drawerHeight}px`);
+    }
   }
 
   function restoreWorkspaceLayoutPrefs() {
@@ -5756,10 +5873,12 @@
       const savedEx = parseInt(localStorage.getItem('ocong_ws_explorer_w') || '', 10);
       const savedWb = parseInt(localStorage.getItem('ocong_ws_workbench_w') || '', 10);
       const savedCon = parseInt(localStorage.getItem('ocong_ws_console_h') || '', 10);
+      const savedDrawer = parseInt(localStorage.getItem('ocong_ws_drawer_h') || '', 10);
       const savedLayout = localStorage.getItem('ocong_ws_layout') || 'split';
       if (Number.isFinite(savedEx) && savedEx >= 150 && savedEx <= 460) ws.explorerWidth = savedEx;
       if (Number.isFinite(savedWb) && savedWb >= 260 && savedWb <= 900) ws.workbenchWidth = savedWb;
       if (Number.isFinite(savedCon) && savedCon >= 64 && savedCon <= 380) ws.consoleHeight = savedCon;
+      if (Number.isFinite(savedDrawer) && savedDrawer >= 110 && savedDrawer <= 460) ws.drawerHeight = savedDrawer;
       applyWorkspacePanelSizes();
       if (['editor', 'split', 'preview', 'focus'].includes(savedLayout)) {
         setWorkspaceLayout(savedLayout, { persist: false, skipPreviewRefresh: true });
@@ -5852,6 +5971,12 @@
       }
     }
 
+    if (!isDrawerTerminalLayout(valid) && ws.drawerTab === 'terminal') {
+      setEditorBottomDrawer(ws.drawerCollapsed, 'problems');
+    } else {
+      syncTerminalHostLocation();
+    }
+
     requestAnimationFrame(() => {
       ws.editor?.view?.requestMeasure?.();
     });
@@ -5863,6 +5988,7 @@
     const leftHandle = $('ws-resizer-left');
     const rightHandle = $('ws-resizer-right');
     const consoleHandle = $('ws-resizer-console');
+    const drawerHandle = $('ws-drawer-resizer');
     if (!body) return;
 
     const startDrag = (handle, axis, onMove) => {
@@ -5872,6 +5998,7 @@
         const initEx = ws.explorerWidth;
         const initWb = ws.workbenchWidth;
         const initCon = ws.consoleHeight;
+        const initDrawer = ws.drawerHeight || (ws.drawerTab === 'terminal' ? 220 : 168);
         const bodyRect = body.getBoundingClientRect();
 
         const moveHandler = (ev) => {
@@ -5882,6 +6009,7 @@
             initEx,
             initWb,
             initCon,
+            initDrawer,
             bodyWidth: bodyRect.width || window.innerWidth
           });
           applyWorkspacePanelSizes();
@@ -5898,6 +6026,7 @@
             localStorage.setItem('ocong_ws_explorer_w', String(ws.explorerWidth));
             localStorage.setItem('ocong_ws_workbench_w', String(ws.workbenchWidth));
             localStorage.setItem('ocong_ws_console_h', String(ws.consoleHeight));
+            if (ws.drawerHeight > 0) localStorage.setItem('ocong_ws_drawer_h', String(ws.drawerHeight));
           } catch {}
           ws.editor?.view?.requestMeasure?.();
         };
@@ -5982,6 +6111,29 @@
           ws.consoleHeight = Math.max(84, Math.min(460, ws.consoleHeight + delta));
           applyWorkspacePanelSizes();
           try { localStorage.setItem('ocong_ws_console_h', String(ws.consoleHeight)); } catch {}
+        }
+      });
+    }
+
+    if (drawerHandle) {
+      startDrag(drawerHandle, 'y', ({ dy, initDrawer }) => {
+        ws.drawerHeight = Math.round(Math.max(110, Math.min(460, initDrawer - dy)));
+      });
+      drawerHandle.addEventListener('dblclick', () => {
+        ws.drawerHeight = 220;
+        applyWorkspacePanelSizes();
+        try { localStorage.setItem('ocong_ws_drawer_h', '220'); } catch {}
+        ws.editor?.view?.requestMeasure?.();
+      });
+      drawerHandle.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          const delta = e.key === 'ArrowUp' ? 16 : -16;
+          const base = ws.drawerHeight || (ws.drawerTab === 'terminal' ? 220 : 168);
+          ws.drawerHeight = Math.max(110, Math.min(460, base + delta));
+          applyWorkspacePanelSizes();
+          try { localStorage.setItem('ocong_ws_drawer_h', String(ws.drawerHeight)); } catch {}
+          ws.editor?.view?.requestMeasure?.();
         }
       });
     }

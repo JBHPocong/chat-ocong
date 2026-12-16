@@ -56,4 +56,6 @@
     <string name="placeholder_preview_php_query">Query (page=home&amp;id=1)</string>
     <string name="placeholder_preview_php_post">POST body atanapi JSON (conto: name=ocong)</string>
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
+    <string name="placeholder_project_chat_default_target">project ieu</string>
+    <string name="placeholder_project_chat">Taroskeun AI ngeunaan %1$s...</string>
 </resources>

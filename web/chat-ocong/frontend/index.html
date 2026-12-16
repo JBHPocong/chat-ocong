@@ -863,8 +863,9 @@
             <textarea id="ws-fallback-editor" class="ws-fallback-editor hidden" spellcheck="false" placeholder="Tulis atau tempel kode di sini..." aria-label="Editor Kode"></textarea>
           </div>
 
-          <!-- COLLAPSIBLE EDITOR BOTTOM DRAWER (PROBLEMS, SYMBOLS, OUTPUT) -->
+          <!-- COLLAPSIBLE EDITOR BOTTOM DRAWER (PROBLEMS, SYMBOLS, OUTPUT, TERMINAL) -->
           <div id="ws-editor-bottom-drawer" class="ws-editor-bottom-drawer collapsed">
+            <div id="ws-drawer-resizer" class="ws-resizer ws-resizer-row ws-drawer-resizer" role="separator" aria-orientation="horizontal" aria-label="Geser tinggi Panel Bawah Editor" tabindex="0"></div>
             <div class="ws-drawer-head">
               <div class="ws-drawer-tabs" role="tablist">
                 <button type="button" id="ws-drawer-tab-problems" class="ws-drawer-tab active" data-ws-drawer="problems">
@@ -873,8 +874,11 @@
                 </button>
                 <button type="button" id="ws-drawer-tab-symbols" class="ws-drawer-tab" data-ws-drawer="symbols">Symbols</button>
                 <button type="button" id="ws-drawer-tab-output" class="ws-drawer-tab" data-ws-drawer="output">Output</button>
+                <button type="button" id="ws-drawer-tab-terminal" class="ws-drawer-tab" data-ws-drawer="terminal">Terminal</button>
               </div>
               <div class="ws-drawer-actions">
+                <div id="ws-drawer-terminal-meta-slot" class="ws-drawer-terminal-slot hidden"></div>
+                <div id="ws-drawer-terminal-actions-slot" class="ws-drawer-terminal-slot hidden"></div>
                 <button type="button" id="ws-drawer-clear-btn" class="mini-text-btn hidden">Bersihkan</button>
                 <button type="button" id="ws-drawer-toggle-btn" class="mini-text-btn" title="Buka / Tutup Panel Bawah" aria-expanded="false">Buka</button>
               </div>
@@ -883,6 +887,7 @@
               <div id="ws-problems-list" class="ws-drawer-panel"></div>
               <div id="ws-symbols-list" class="ws-drawer-panel hidden"></div>
               <div id="ws-output-list" class="ws-drawer-panel hidden"></div>
+              <div id="ws-drawer-terminal-host" class="ws-drawer-panel ws-drawer-terminal-host hidden"></div>
             </div>
           </div>
 
@@ -944,24 +949,30 @@
                     Runtime Errors <span id="ws-runtime-err-count" class="ws-runtime-err-count hidden">0</span>
                   </button>
                 </div>
-                <div class="ws-terminal-meta">
-                  <span id="ws-terminal-cwd" class="ws-terminal-cwd" title="Direktori kerja sandbox">~/project</span>
-                  <span id="ws-terminal-exit" class="ws-terminal-exit" title="Exit code perintah terakhir">exit 0</span>
+                <div id="ws-terminal-meta-wb-host" class="ws-terminal-contents-host">
+                  <div id="ws-terminal-meta" class="ws-terminal-meta">
+                    <span id="ws-terminal-cwd" class="ws-terminal-cwd" title="Direktori kerja sandbox">~/project</span>
+                    <span id="ws-terminal-exit" class="ws-terminal-exit" title="Exit code perintah terakhir">exit 0</span>
+                  </div>
                 </div>
                 <div class="ws-terminal-actions">
-                  <button type="button" id="ws-terminal-stop-btn" class="mini-text-btn hidden" title="Hentikan proses berjalan (Ctrl+C)">Stop</button>
-                  <button type="button" id="ws-terminal-clear-btn" class="mini-text-btn" title="Bersihkan layar terminal (Ctrl+L)">Clear</button>
-                  <button type="button" id="ws-terminal-restart-btn" class="mini-text-btn" title="Restart sesi Bash">Restart</button>
+                  <span id="ws-terminal-actions-wb-host" class="ws-terminal-contents-host">
+                    <button type="button" id="ws-terminal-stop-btn" class="mini-text-btn hidden" title="Hentikan proses berjalan (Ctrl+C)">Stop</button>
+                    <button type="button" id="ws-terminal-clear-btn" class="mini-text-btn" title="Bersihkan layar terminal (Ctrl+L)">Clear</button>
+                    <button type="button" id="ws-terminal-restart-btn" class="mini-text-btn" title="Restart sesi Bash">Restart</button>
+                  </span>
                   <button type="button" id="ws-terminal-max-btn" class="mini-text-btn" title="Perbesar / perkecil panel terminal">Max</button>
                   <button type="button" id="ws-preview-console-clear" class="mini-text-btn hidden" title="Bersihkan log error">Bersihkan</button>
                 </div>
               </div>
-              <div id="ws-terminal-pane" class="ws-terminal-pane">
-                <div id="ws-terminal-output" class="ws-terminal-output" role="log" aria-live="polite" tabindex="0"></div>
-                <form id="ws-terminal-form" class="ws-terminal-prompt-line" autocomplete="off">
-                  <span id="ws-terminal-prompt-label" class="ws-terminal-prompt-label">ocong:~/project$</span>
-                  <input type="text" id="ws-terminal-input" class="ws-terminal-input" placeholder="Ketik perintah Bash / Python (mis. ls -la, python3 --version)..." spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Input perintah terminal Linux" />
-                </form>
+              <div id="ws-terminal-pane-wb-host" class="ws-terminal-contents-host">
+                <div id="ws-terminal-pane" class="ws-terminal-pane">
+                  <div id="ws-terminal-output" class="ws-terminal-output" role="log" aria-live="polite" tabindex="0"></div>
+                  <form id="ws-terminal-form" class="ws-terminal-prompt-line" autocomplete="off">
+                    <span id="ws-terminal-prompt-label" class="ws-terminal-prompt-label">ocong:~/project$</span>
+                    <input type="text" id="ws-terminal-input" class="ws-terminal-input" placeholder="Ketik perintah Bash / Python (mis. ls -la, python3 --version)..." spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Input perintah terminal Linux" />
+                  </form>
+                </div>
               </div>
               <div id="ws-runtime-errors-pane" class="ws-runtime-errors-pane hidden">
                 <div id="ws-preview-console" class="ws-preview-console"></div>

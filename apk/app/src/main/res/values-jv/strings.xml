@@ -56,4 +56,6 @@
     <string name="placeholder_preview_php_query">Query (page=home&amp;id=1)</string>
     <string name="placeholder_preview_php_post">POST body utawa JSON (conto: name=ocong)</string>
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
+    <string name="placeholder_project_chat_default_target">project iki</string>
+    <string name="placeholder_project_chat">Takon AI babagan %1$s...</string>
 </resources>

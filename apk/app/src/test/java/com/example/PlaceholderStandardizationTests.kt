@@ -73,6 +73,7 @@ import com.example.ui.workspace.WorkspaceCommandAction
 import com.example.ui.workspace.WorkspaceEditorPane
 import com.example.ui.workspace.WorkspaceExplorerPane
 import com.example.ui.workspace.WorkspacePreviewPane
+import com.example.ui.workspace.WorkspaceProjectChatPanel
 import com.example.ui.workspace.WorkspaceTerminalPane
 import java.util.Locale
 import kotlin.math.max
@@ -832,6 +833,41 @@ class PlaceholderStandardizationTests {
     assertEquals("ja", resolveEffectiveAppLocale("auto", "id", baseConfig).language)
     assertEquals("jv", resolveEffectiveAppLocale("fixed", "jv", baseConfig).language)
     assertEquals("id", resolveEffectiveAppLocale("fixed", "unknown language", baseConfig).language)
+  }
+
+  @Test
+  fun workspaceProjectChatPanel_rendersLocalizedTargetPlaceholders() {
+    var langCode by mutableStateOf("id")
+    var activeFilePath by mutableStateOf("")
+
+    composeRule.setContent {
+      ChatOcongTheme(darkTheme = true, aiLanguageMode = "fixed", aiLanguageCode = langCode) {
+        Box(modifier = Modifier.width(420.dp).height(420.dp)) {
+          WorkspaceProjectChatPanel(
+            projectId = "proj-1",
+            projectName = "Demo",
+            activeFilePath = activeFilePath,
+            activeFileContent = "",
+          )
+        }
+      }
+    }
+
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("Tanya AI tentang project ini...").assertIsDisplayed()
+
+    activeFilePath = "src/main.js"
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("Tanya AI tentang src/main.js...").assertIsDisplayed()
+
+    langCode = "en"
+    activeFilePath = ""
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("Ask AI about this project...").assertIsDisplayed()
+
+    activeFilePath = "src/main.js"
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("Ask AI about src/main.js...").assertIsDisplayed()
   }
 
   @Test

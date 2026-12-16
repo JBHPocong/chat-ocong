@@ -1,0 +1,32 @@
+export HISTFILE=/dev/null
+export HISTSIZE=500
+unset HISTCONTROL
+cd() {
+  builtin cd "$@" || return $?
+  local real_pwd real_root
+  real_pwd=$(pwd -P 2>/dev/null || pwd)
+  real_root="${OCONG_PROJECT_ROOT:-/}"
+  case "$real_pwd" in
+    "$real_root"|"$real_root"/*) ;;
+    *)
+      echo "bash: cd: access restricted to project sandbox" >&2
+      builtin cd "$real_root" || true
+      return 1
+      ;;
+  esac
+}
+__ocong_prompt_hook() {
+  local __ec=$?
+  local __pwd
+  __pwd=$(pwd -P 2>/dev/null || pwd)
+  local __rel="${__pwd#"$OCONG_PROJECT_ROOT"}"
+  __rel="${__rel#/}"
+  [ -z "$__rel" ] && __rel="."
+  printf "\033]633;OCONG;%s;%s\007" "$__ec" "$__rel"
+  if [ "$__rel" = "." ]; then
+    PS1="\[\033[32m\]ocong\[\033[0m\]:\[\033[34m\]~/project\[\033[0m\]\$ "
+  else
+    PS1="\[\033[32m\]ocong\[\033[0m\]:\[\033[34m\]~/project/$__rel\[\033[0m\]\$ "
+  fi
+}
+PROMPT_COMMAND="__ocong_prompt_hook"
