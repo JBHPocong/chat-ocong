@@ -897,7 +897,7 @@ fun WorkspaceExplorerPane(
               }
               IconButton(
                 onClick = onRefreshGitHubStatus,
-                enabled = isLoggedIn && isOnline && !githubState.isLoadingStatus && !githubState.isSyncing,
+                enabled = isLoggedIn && isOnline && !githubState.isLoadingStatus && !githubState.isConnecting && !githubState.isSyncing,
                 modifier = Modifier.size(36.dp).testTag("explorer_github_refresh_button"),
               ) {
                 Icon(
@@ -909,14 +909,19 @@ fun WorkspaceExplorerPane(
               }
             }
 
-            if (githubState.isLoadingStatus || githubState.isSyncing) {
+            if (githubState.isLoadingStatus || githubState.isConnecting || githubState.isSyncing) {
               Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = ocongColors.accent)
                 Text(
-                  text = if (githubState.isSyncing) "Menyinkronkan GitHub..." else "Memuat data GitHub...",
+                  text =
+                    when {
+                      githubState.isSyncing -> "Menyinkronkan GitHub..."
+                      githubState.isConnecting -> "Menghubungkan GitHub..."
+                      else -> "Memuat data GitHub..."
+                    },
                   style = MaterialTheme.typography.labelSmall,
                   color = ocongColors.textSecondary,
                 )
@@ -1028,7 +1033,7 @@ fun WorkspaceExplorerPane(
                       }
                       OutlinedButton(
                         onClick = onDisconnectGitHub,
-                        enabled = !githubState.isSyncing && !githubState.isLoadingStatus,
+                        enabled = !githubState.isSyncing && !githubState.isConnecting && !githubState.isLoadingStatus,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier.heightIn(min = 34.dp).testTag("explorer_github_disconnect_button"),
                       ) {
@@ -1069,7 +1074,7 @@ fun WorkspaceExplorerPane(
                           patDraft = ""
                         }
                       },
-                      enabled = patDraft.isNotBlank() && !githubState.isSyncing && !githubState.isLoadingStatus,
+                      enabled = patDraft.isNotBlank() && !githubState.isSyncing && !githubState.isConnecting && !githubState.isLoadingStatus,
                       modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp).testTag("explorer_github_connect_button"),
                     ) {
                       Icon(Icons.Filled.Hub, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1104,7 +1109,7 @@ fun WorkspaceExplorerPane(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                           )
-                          val shaSuffix = linked.lastCommitSha?.take(7)?.let { " • $it" }.orEmpty()
+                          val shaSuffix = linked.lastCommitSha.takeIf { it.isNotBlank() }?.take(7)?.let { " • $it" }.orEmpty()
                           Text(
                             text = "Branch: ${linked.branch}$shaSuffix",
                             style = MaterialTheme.typography.labelSmall,

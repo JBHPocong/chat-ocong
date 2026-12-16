@@ -734,61 +734,52 @@ class PlaceholderStandardizationTests {
 
   @Test
   fun workspaceExplorerPane_rendersLocalizedGitHubPlaceholders() {
+    var githubState by mutableStateOf(WorkspaceGitHubUiState(connected = false))
+
     composeRule.setContent {
       ChatOcongTheme(darkTheme = true, aiLanguageMode = "fixed", aiLanguageCode = "en") {
-        Column(modifier = Modifier.width(380.dp).height(900.dp)) {
-          Box(modifier = Modifier.width(380.dp).height(420.dp)) {
-            WorkspaceExplorerPane(
-              files = listOf(IdeFileNode(id = "f1", path = "index.html", language = "html", sizeBytes = 12L)),
-              virtualFolders = emptySet(),
-              activeFileId = "f1",
-              entryFilePath = "index.html",
-              requestedTab = WorkspaceExplorerTab.GITHUB,
-              githubState = WorkspaceGitHubUiState(connected = false),
-              onSelectFile = {},
-              onCreateFile = {},
-              onCreateFolder = {},
-              onRenameFile = { _, _ -> },
-              onDuplicateFile = { _, _ -> },
-              onDeleteFile = {},
-              onOpenVersionHistory = {},
-              onSetEntryFile = {},
-              onOpenSearch = {},
-            )
-          }
-          Box(modifier = Modifier.width(380.dp).height(460.dp)) {
-            WorkspaceExplorerPane(
-              files = listOf(IdeFileNode(id = "f1", path = "index.html", language = "html", sizeBytes = 12L)),
-              virtualFolders = emptySet(),
-              activeFileId = "f1",
-              entryFilePath = "index.html",
-              requestedTab = WorkspaceExplorerTab.GITHUB,
-              githubState =
-                WorkspaceGitHubUiState(
-                  connected = true,
-                  account = GitHubAccountDto(login = "ocongdev", tokenHint = "ghp_****1234"),
-                ),
-              onSelectFile = {},
-              onCreateFile = {},
-              onCreateFolder = {},
-              onRenameFile = { _, _ -> },
-              onDuplicateFile = { _, _ -> },
-              onDeleteFile = {},
-              onOpenVersionHistory = {},
-              onSetEntryFile = {},
-              onOpenSearch = {},
-            )
-          }
+        Box(modifier = Modifier.width(380.dp).height(640.dp)) {
+          WorkspaceExplorerPane(
+            files = listOf(IdeFileNode(id = "f1", path = "index.html", language = "html", sizeBytes = 12L)),
+            virtualFolders = emptySet(),
+            activeFileId = "f1",
+            entryFilePath = "index.html",
+            requestedTab = WorkspaceExplorerTab.GITHUB,
+            githubState = githubState,
+            onSelectFile = {},
+            onCreateFile = {},
+            onCreateFolder = {},
+            onRenameFile = { _, _ -> },
+            onDuplicateFile = { _, _ -> },
+            onDeleteFile = {},
+            onOpenVersionHistory = {},
+            onSetEntryFile = {},
+            onOpenSearch = {},
+          )
         }
       }
     }
 
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("explorer_github_pat_input").performScrollTo()
+    composeRule.onNodeWithTag("explorer_github_pat_input").performScrollTo().performClick()
+    composeRule.mainClock.advanceTimeBy(300)
+    composeRule.waitForIdle()
     composeRule.onNodeWithText("Paste GitHub PAT (ghp_... or github_pat_...)").assertIsDisplayed()
+
+    githubState =
+      WorkspaceGitHubUiState(
+        connected = true,
+        account = GitHubAccountDto(login = "ocongdev", tokenHint = "ghp_****1234"),
+      )
+    composeRule.waitForIdle()
+
     composeRule.onNodeWithTag("explorer_github_repo_filter_input").performScrollTo()
+    composeRule.waitForIdle()
     composeRule.onNodeWithText("Filter GitHub repository name...").assertIsDisplayed()
-    composeRule.onNodeWithTag("explorer_github_commit_input").performScrollTo()
+
+    composeRule.onNodeWithTag("explorer_github_commit_input").performScrollTo().performClick()
+    composeRule.mainClock.advanceTimeBy(300)
+    composeRule.waitForIdle()
     composeRule.onNodeWithText("Commit message (e.g. Update from Chat Ocong)").assertIsDisplayed()
   }
 
