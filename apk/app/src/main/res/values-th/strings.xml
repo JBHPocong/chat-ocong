@@ -37,12 +37,6 @@
     <string name="placeholder_agent_task">คำสั่งแก้ไขหลายไฟล์สำหรับ Ocong AI...</string>
     <string name="placeholder_agent_task_example">เช่น เพิ่มการตรวจสอบฟอร์มและโหมดมืดใน app.js</string>
     <string name="placeholder_command_palette">ค้นหาคำสั่ง (บันทึก, ดูตัวอย่าง, โฟกัส, zip)...</string>
-    <string name="placeholder_memory_framework">เช่น PHP, React, Vanilla JS</string>
-    <string name="placeholder_memory_language">เช่น TypeScript, Kotlin, PHP</string>
-    <string name="placeholder_memory_goal">อธิบายเป้าหมายหลักของโปรเจกต์นี้...</string>
-    <string name="placeholder_memory_summary">สรุปโฟลเดอร์และโมดูลหลัก...</string>
-    <string name="placeholder_memory_conventions">เช่น 2 ช่องว่าง, camelCase, strict types</string>
-    <string name="placeholder_memory_architecture">เช่น Clean Architecture + Repository</string>
     <string name="placeholder_explorer_search">ค้นหาไฟล์ ฟังก์ชัน หรือโค้ด...</string>
     <string name="placeholder_explorer_new_file">เช่น src/main.js</string>
     <string name="placeholder_explorer_new_folder">เช่น src/components</string>
@@ -58,4 +52,7 @@
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
     <string name="placeholder_project_chat_default_target">โปรเจกต์นี้</string>
     <string name="placeholder_project_chat">ถาม AI เกี่ยวกับ %1$s...</string>
+    <string name="placeholder_github_pat">วาง GitHub PAT (ghp_... หรือ github_pat_...)</string>
+    <string name="placeholder_github_repo_filter">กรองชื่อรีพอซิทอรี GitHub...</string>
+    <string name="placeholder_github_commit">ข้อความ commit (เช่น อัปเดตจาก Chat Ocong)</string>
 </resources>

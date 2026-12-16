@@ -122,7 +122,7 @@ test('1. HTML audit: every text input and textarea has proper placeholder, no pr
   const textareaTags = [...INDEX_HTML.matchAll(/<textarea\b([^>]*)>([\s\S]*?)<\/textarea>/gi)];
 
   assert.ok(inputTags.length >= 20, 'Expected at least 20 <input> fields in index.html');
-  assert.ok(textareaTags.length >= 10, 'Expected at least 10 <textarea> fields in index.html');
+  assert.ok(textareaTags.length >= 4, 'Expected at least 4 <textarea> fields in index.html');
 
   for (const m of inputTags) {
     const attrs = m[1];
@@ -263,11 +263,9 @@ test('4. Workspace & Prompt behavior: example strings act as placeholders, never
   const domMap = new Map();
   for (const id of [
     'ws-file-tree', 'ws-preview-entry', 'ws-terminal-output', 'ws-terminal-input',
-    'ws-terminal-cwd', 'ws-terminal-exit', 'ws-terminal-prompt-label', 'ws-terminal-stop-btn',
-    'ws-mem-lang', 'ws-mem-framework', 'ws-mem-goal', 'ws-mem-structure',
-    'ws-mem-deps', 'ws-mem-conventions', 'ws-mem-arch', 'ws-mem-prefs'
+    'ws-terminal-cwd', 'ws-terminal-exit', 'ws-terminal-prompt-label', 'ws-terminal-stop-btn'
   ]) {
-    domMap.set(id, new MiniElement(id.includes('mem-') ? 'textarea' : 'div', id));
+    domMap.set(id, new MiniElement('div', id));
   }
 
   const storage = new Map();
@@ -327,20 +325,6 @@ test('4. Workspace & Prompt behavior: example strings act as placeholders, never
           files: [{ id: 'f1', path: 'index.html', content: '<h1>Hi</h1>', language: 'html' }]
         };
       }
-      if (url === '/api/projects/p1/memory') {
-        return {
-          memory: {
-            programming_language: '',
-            framework: '',
-            project_goal: '',
-            structure_summary: '',
-            dependencies_json: '[]',
-            coding_conventions: '',
-            architecture_decisions: '',
-            preferences: ''
-          }
-        };
-      }
       if (url === '/api/projects/p1/checkpoints') return { checkpoints: [] };
       if (url === '/api/projects/p1/agent/runs') return { runs: [] };
       if (url === '/api/projects/p1/conversations') return { conversations: [] };
@@ -354,12 +338,10 @@ test('4. Workspace & Prompt behavior: example strings act as placeholders, never
   const renProjBtn = new MiniElement('button', 'ws-rename-project-btn');
   const newFileBtn = new MiniElement('button', 'ws-new-file-btn');
   const newFolderBtn = new MiniElement('button', 'ws-new-folder-btn');
-  const memForm = new MiniElement('form', 'ws-memory-form');
   domMap.set('ws-new-project-btn', newProjBtn);
   domMap.set('ws-rename-project-btn', renProjBtn);
   domMap.set('ws-new-file-btn', newFileBtn);
   domMap.set('ws-new-folder-btn', newFolderBtn);
-  domMap.set('ws-memory-form', memForm);
 
   vm.runInNewContext(WORKSPACE_JS, sandbox);
   await sandbox.window.OcongWorkspace.open('p1');
@@ -399,14 +381,7 @@ test('4. Workspace & Prompt behavior: example strings act as placeholders, never
   assert.equal(createFolderPrompt.initialValue, '');
   assert.equal(createFolderPrompt.placeholder, 'e.g. src/components');
 
-  // 5) Project Memory empty dependencies_json ('[]') clears input value so placeholder shows, and saving blank restores '[]' without placeholder text
-  assert.equal(domMap.get('ws-mem-deps').value, '');
-  await memForm.dispatchEvent({ type: 'submit', preventDefault: () => {} });
-  const savedMemReq = apiRequests.find((r) => r.url === '/api/projects/p1/memory' && r.method === 'PUT');
-  assert.ok(savedMemReq);
-  assert.equal(savedMemReq.body.dependencies_json, '[]');
-
-  // 6) Verify script.js showPrompt assigns value & placeholder after form clone
+  // 5) Verify script.js showPrompt assigns value & placeholder after form clone
   assert.match(SCRIPT_JS, /el\.promptModalInput\s*=\s*form\.querySelector\('#prompt-modal-input'\);\s*\n\s*el\.promptModalInput\.value\s*=\s*initialValue\s*\|\|\s*'';/);
   assert.match(SCRIPT_JS, /editTextarea\.placeholder\s*=\s*getLocalizedPlaceholder\('user-edit-textarea'\)/);
 });

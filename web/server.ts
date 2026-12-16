@@ -61,6 +61,17 @@ import {
   executeRegisteredToolCall
 } from './chat-ocong/backend/tool-registry.js';
 import {
+  isValidGitHubOwner,
+  isValidGitHubRepo,
+  isValidGitHubBranch,
+  fetchGitHubUser,
+  listGitHubRepos,
+  fetchGitHubRepoInfo,
+  listGitHubBranches,
+  pullGitHubRepoFiles,
+  pushWorkspaceFilesToGitHub
+} from './chat-ocong/backend/github-workspace.js';
+import {
   DEFAULT_NVIDIA_MAX_TOOL_ROUNDS,
   TASK_CATEGORIES,
   NVIDIA_DIAGNOSTIC_CODES,
@@ -2139,7 +2150,11 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self)');
 
-  if (!req.path.startsWith('/api/preview/frame/') && !req.path.startsWith('/api/auth/google/callback')) {
+  if (
+    !req.path.startsWith('/api/preview/frame/') &&
+    !req.path.startsWith('/api/auth/google/callback') &&
+    !req.path.startsWith('/api/github/oauth/callback')
+  ) {
     const aiStudio = isAiStudioHost(req);
     const frameAncestors = aiStudio
       ? "frame-ancestors 'self' https://aistudio.google.com https://*.google.com https://*.googleusercontent.com;"
@@ -7377,12 +7392,8 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
     ? supportsDirectVideo
     : supportsDirectImage;
 
-  let projMemory: Record<string, string> | undefined;
   let projectCodebaseContext = '';
   if (linkedProject && hasCodingAccess) {
-    projMemory = db.prepare(
-      'SELECT programming_language, framework, structure_summary, dependencies_json, coding_conventions, project_goal, architecture_decisions, preferences FROM project_memory WHERE project_id = ? AND user_id = ?'
-    ).get(linkedProject.id, user.id) as Record<string, string> | undefined;
     const projFiles = db.prepare(
       'SELECT id, path, content, language, size_bytes, updated_at FROM project_files WHERE project_id = ? AND user_id = ? ORDER BY path ASC'
     ).all(linkedProject.id, user.id) as Array<{ path: string; content: string; language: string }>;
@@ -7613,7 +7624,6 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
   effectiveSystemPrompt = buildUnifiedContext({
     baseSystemPrompt,
     memoryItems: memoryRows,
-    projectMemory: projMemory || null,
     projectName: linkedProject?.name || '',
     projectCodebaseContext,
     externalRagNotes: combinedExternalRagNotes,
@@ -9641,7 +9651,7 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
 });
 
 // ---------------------------------------------------------------------------
-// Project Workspace, Codebase Intelligence, Project Memory, Multi-file Diff & Agentic Coding
+// Project Workspace, Codebase Intelligence, GitHub Integration, Multi-file Diff & Agentic Coding
 // ---------------------------------------------------------------------------
 
 function getOwnedProject(projectId: string, userId: number) {
@@ -9755,19 +9765,6 @@ app.post('/api/projects', requireAuth, (req: AuthedRequest, res: Response) => {
     insertFile.run(generateId('pf'), projectId, user.id, sf.path, sf.content, lang, bytes);
   }
 
-  db.prepare(
-    `INSERT INTO project_memory (id, project_id, user_id, programming_language, framework, structure_summary, project_goal)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    generateId('pmem'),
-    projectId,
-    user.id,
-    template === 'node' ? 'JavaScript (Node.js)' : 'HTML / CSS / JavaScript',
-    template === 'node' ? 'Node.js ESM' : 'Vanilla Web',
-    starterFiles.map((f) => f.path).join(', '),
-    description || name
-  );
-
   const project = getOwnedProject(projectId, user.id);
   const files = db.prepare('SELECT id, project_id, path, content, language, size_bytes, updated_at FROM project_files WHERE project_id = ? ORDER BY path ASC').all(projectId);
   res.status(201).json({ project, files });
@@ -9785,8 +9782,7 @@ app.get('/api/projects/:id', requireAuth, (req: AuthedRequest, res: Response) =>
       'SELECT id, project_id, path, content, language, size_bytes, updated_at FROM project_files WHERE project_id = ? AND user_id = ? ORDER BY path ASC'
     )
     .all(project.id, user.id);
-  const memory = db.prepare('SELECT * FROM project_memory WHERE project_id = ? AND user_id = ?').get(project.id, user.id) || null;
-  res.json({ project, files, memory });
+  res.json({ project, files });
 });
 
 app.patch('/api/projects/:id', requireAuth, (req: AuthedRequest, res: Response) => {
@@ -10802,76 +10798,6 @@ app.get('/api/projects/:id/search', requireAuth, (req: AuthedRequest, res: Respo
   res.json({ query, results });
 });
 
-app.get('/api/projects/:id/memory', requireAuth, (req: AuthedRequest, res: Response) => {
-  const user = req.authUser!;
-  const project = getOwnedProject(String(req.params.id), user.id);
-  if (!project) {
-    res.status(404).json({ error: 'Project tidak ditemukan.' });
-    return;
-  }
-  const mem = db.prepare('SELECT * FROM project_memory WHERE project_id = ? AND user_id = ?').get(project.id, user.id);
-  res.json({
-    memory: mem || {
-      project_id: project.id,
-      programming_language: '',
-      framework: '',
-      structure_summary: '',
-      dependencies_json: '[]',
-      coding_conventions: '',
-      project_goal: project.description || '',
-      architecture_decisions: '',
-      preferences: ''
-    }
-  });
-});
-
-app.put('/api/projects/:id/memory', requireAuth, (req: AuthedRequest, res: Response) => {
-  const user = req.authUser!;
-  const project = getOwnedProject(String(req.params.id), user.id);
-  if (!project) {
-    res.status(404).json({ error: 'Project tidak ditemukan.' });
-    return;
-  }
-  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
-  const combinedText = JSON.stringify(body);
-  if (containsSensitiveSecret(combinedText)) {
-    res.status(400).json({ error: 'Jangan menyimpan API key, password, atau token sensitif di Project Memory.' });
-    return;
-  }
-  const depsJson = Array.isArray(body.dependencies)
-    ? JSON.stringify(body.dependencies.slice(0, 50))
-    : String(body.dependencies_json || '[]').slice(0, 4000);
-
-  db.prepare(
-    `INSERT INTO project_memory (id, project_id, user_id, programming_language, framework, structure_summary, dependencies_json, coding_conventions, project_goal, architecture_decisions, preferences, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-     ON CONFLICT(project_id, user_id) DO UPDATE SET
-       programming_language = excluded.programming_language,
-       framework = excluded.framework,
-       structure_summary = excluded.structure_summary,
-       dependencies_json = excluded.dependencies_json,
-       coding_conventions = excluded.coding_conventions,
-       project_goal = excluded.project_goal,
-       architecture_decisions = excluded.architecture_decisions,
-       preferences = excluded.preferences,
-       updated_at = CURRENT_TIMESTAMP`
-  ).run(
-    generateId('pmem'),
-    project.id,
-    user.id,
-    String(body.programming_language || '').slice(0, 120),
-    String(body.framework || '').slice(0, 120),
-    String(body.structure_summary || '').slice(0, 1000),
-    depsJson,
-    String(body.coding_conventions || '').slice(0, 1500),
-    String(body.project_goal || '').slice(0, 1000),
-    String(body.architecture_decisions || '').slice(0, 1500),
-    String(body.preferences || '').slice(0, 1000)
-  );
-  const saved = db.prepare('SELECT * FROM project_memory WHERE project_id = ? AND user_id = ?').get(project.id, user.id);
-  res.json({ ok: true, memory: saved });
-});
-
 app.get('/api/projects/:id/checkpoints', requireAuth, (req: AuthedRequest, res: Response) => {
   const user = req.authUser!;
   const project = getOwnedProject(String(req.params.id), user.id);
@@ -11057,6 +10983,766 @@ app.post('/api/projects/:id/rollback', requireAuth, (req: AuthedRequest, res: Re
   db.prepare('UPDATE projects SET updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(project.id);
   const files = db.prepare('SELECT id, project_id, path, content, language, size_bytes, updated_at FROM project_files WHERE project_id = ? ORDER BY path ASC').all(project.id);
   res.json({ ok: true, restoredLabel: cp.label, files });
+});
+
+// ---------------------------------------------------------------------------
+// GitHub Integration for Workspace (Account PAT / OAuth, Repos, Pull, Push)
+// ---------------------------------------------------------------------------
+
+function getGitHubOAuthConfig(): { clientId: string; clientSecret: string } | null {
+  const clientId = String(process.env.GITHUB_CLIENT_ID || '').trim();
+  const clientSecret = String(process.env.GITHUB_CLIENT_SECRET || '').trim();
+  if (!clientId || !clientSecret) return null;
+  return { clientId, clientSecret };
+}
+
+function resolveGitHubRedirectUri(req: Request): string {
+  const explicit = String(process.env.GITHUB_REDIRECT_URI || '').trim();
+  if (explicit && /^https?:\/\//i.test(explicit)) {
+    return explicit;
+  }
+  const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const rawHost = String(req.headers.host || '').split(',')[0].trim();
+
+  if (forwardedHost && !/^localhost(:|$)|^127\.0\.0\.1(:|$)/i.test(forwardedHost)) {
+    const proto = forwardedProto === 'http' ? 'http' : 'https';
+    return `${proto}://${forwardedHost}/api/github/oauth/callback`;
+  }
+  if (process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL') {
+    try {
+      const appUrl = new URL(process.env.APP_URL);
+      return `${appUrl.origin}/api/github/oauth/callback`;
+    } catch {
+      // ignore invalid APP_URL
+    }
+  }
+  const proto = forwardedProto || (req.protocol === 'https' ? 'https' : 'http');
+  const host = forwardedHost || rawHost || `127.0.0.1:${PORT}`;
+  return `${proto}://${host}/api/github/oauth/callback`;
+}
+
+function sendGitHubCallbackHtml(
+  res: Response,
+  statusCode: number,
+  targetOrigin: string | null,
+  payload: Record<string, unknown>,
+  heading: string,
+  description: string
+): void {
+  const nonce = toBase64Url(crypto.randomBytes(16));
+  const safeJson = JSON.stringify({
+    targetOrigin: targetOrigin || null,
+    payload: { source: 'ocong-github-auth', ...payload }
+  })
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026');
+
+  res.status(statusCode);
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader(
+    'Content-Security-Policy',
+    `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none';`
+  );
+
+  res.send(`<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hubungkan GitHub — Chat Ocong</title>
+  <style nonce="${nonce}">
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#0f0f10;color:#ececec;font-family:system-ui,-apple-system,sans-serif}
+    .card{width:100%;max-width:380px;background:#17171a;border:1px solid #2e2e34;border-radius:14px;padding:24px;text-align:center}
+    h1{margin:0 0 8px;font-size:18px;font-weight:700}
+    p{margin:0 0 18px;font-size:14px;line-height:1.5;color:#a1a1aa}
+    button{padding:10px 18px;border-radius:8px;border:1px solid #3f3f46;background:#26262b;color:#fff;font-size:13.5px;font-weight:600;cursor:pointer}
+    button:hover{background:#323239}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${escapeHtmlText(heading)}</h1>
+    <p>${escapeHtmlText(description)}</p>
+    <button type="button" id="close-btn">Tutup Jendela</button>
+  </div>
+  <script type="application/json" id="gh-oauth-result">${safeJson}</script>
+  <script nonce="${nonce}">
+    (function () {
+      var closeBtn = document.getElementById('close-btn');
+      if (closeBtn) closeBtn.addEventListener('click', function () { window.close(); });
+      try {
+        var raw = document.getElementById('gh-oauth-result').textContent || '{}';
+        var data = JSON.parse(raw);
+        if (window.opener && !window.opener.closed && data.targetOrigin) {
+          window.opener.postMessage(data.payload, data.targetOrigin);
+          setTimeout(function () { window.close(); }, 150);
+        }
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>`);
+}
+
+function formatSafeGitHubAccountSqlite(row: Record<string, any> | undefined | null) {
+  if (!row || !row.github_login) return null;
+  return {
+    githubUserId: String(row.github_user_id || ''),
+    login: String(row.github_login || ''),
+    avatarUrl: String(row.avatar_url || ''),
+    scope: String(row.scope || ''),
+    tokenHint: String(row.token_hint || ''),
+    updatedAt: String(row.updated_at || '')
+  };
+}
+
+function formatProjectGitHubLinkSqlite(row: Record<string, any> | undefined | null) {
+  if (!row || !row.owner || !row.repo) return null;
+  return {
+    projectId: String(row.project_id || ''),
+    owner: String(row.owner || ''),
+    repo: String(row.repo || ''),
+    fullName: String(row.full_name || `${row.owner}/${row.repo}`),
+    branch: String(row.branch || 'main'),
+    defaultBranch: String(row.default_branch || 'main'),
+    isPrivate: Boolean(row.is_private),
+    lastCommitSha: String(row.last_commit_sha || ''),
+    lastSyncedAt: row.last_synced_at ? String(row.last_synced_at) : null,
+    updatedAt: row.updated_at ? String(row.updated_at) : null
+  };
+}
+
+async function resolveUserGitHubTokenSqlite(userId: number): Promise<{ token: string; row: Record<string, any> } | null> {
+  const row = db.prepare('SELECT * FROM user_github_connections WHERE user_id = ?').get(userId) as
+    | Record<string, any>
+    | undefined;
+  if (!row || !row.token_enc) return null;
+  try {
+    const token = await decryptByokApiKey(String(row.token_enc), userId, resolveByokEncryptionEnv());
+    if (!token) return null;
+    return { token, row };
+  } catch {
+    return null;
+  }
+}
+
+async function upsertUserGitHubConnectionSqlite(
+  userId: number,
+  token: string,
+  ghUser: { githubUserId: string; login: string; avatarUrl: string; scope?: string }
+) {
+  const encToken = await encryptByokApiKey(token, userId, resolveByokEncryptionEnv());
+  const hint = maskApiKey(token);
+  db.prepare(
+    `INSERT INTO user_github_connections (user_id, github_user_id, github_login, avatar_url, token_enc, token_hint, scope, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+     ON CONFLICT(user_id) DO UPDATE SET
+       github_user_id = excluded.github_user_id,
+       github_login = excluded.github_login,
+       avatar_url = excluded.avatar_url,
+       token_enc = excluded.token_enc,
+       token_hint = excluded.token_hint,
+       scope = excluded.scope,
+       updated_at = CURRENT_TIMESTAMP`
+  ).run(userId, ghUser.githubUserId, ghUser.login, ghUser.avatarUrl, encToken, hint, ghUser.scope || '');
+  return db.prepare('SELECT * FROM user_github_connections WHERE user_id = ?').get(userId) as Record<string, any>;
+}
+
+function pickWorkspaceEntryFileSqlite(files: Array<{ path: string }>, currentEntry = ''): string {
+  const paths = new Set((files || []).map((f) => f.path));
+  if (currentEntry && paths.has(currentEntry)) return currentEntry;
+  const preferred = [
+    'index.html', 'src/index.html', 'public/index.html', 'index.php',
+    'src/App.tsx', 'src/App.jsx', 'src/main.ts', 'src/index.js', 'index.js', 'app.js', 'README.md'
+  ];
+  for (const p of preferred) {
+    if (paths.has(p)) return p;
+  }
+  const htmlFirst = (files || []).find((f) => /\.html?$/i.test(f.path));
+  if (htmlFirst) return htmlFirst.path;
+  return files?.[0]?.path || 'index.html';
+}
+
+app.get('/api/github/status', requireAuth, (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const row = db.prepare(
+    'SELECT user_id, github_user_id, github_login, avatar_url, token_hint, scope, updated_at FROM user_github_connections WHERE user_id = ?'
+  ).get(user.id) as Record<string, any> | undefined;
+  const account = formatSafeGitHubAccountSqlite(row);
+  res.json({
+    ok: true,
+    connected: Boolean(account),
+    account,
+    oauthAvailable: Boolean(getGitHubOAuthConfig())
+  });
+});
+
+app.post('/api/github/connect', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const rawToken = String(req.body?.token || '').trim();
+  if (!rawToken) {
+    res.status(400).json({ error: 'Personal Access Token (PAT) GitHub wajib diisi.' });
+    return;
+  }
+  try {
+    const ghUser = await fetchGitHubUser(rawToken);
+    const saved = await upsertUserGitHubConnectionSqlite(user.id, rawToken, ghUser);
+    res.json({
+      ok: true,
+      connected: true,
+      account: formatSafeGitHubAccountSqlite(saved),
+      oauthAvailable: Boolean(getGitHubOAuthConfig())
+    });
+  } catch (err: any) {
+    const status = Number(err?.statusCode || 400);
+    res.status(status).json({ error: err instanceof Error ? err.message : 'Gagal menghubungkan akun GitHub.' });
+  }
+});
+
+app.delete('/api/github/disconnect', requireAuth, (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  db.prepare('DELETE FROM user_github_connections WHERE user_id = ?').run(user.id);
+  res.json({ ok: true, connected: false, account: null });
+});
+
+app.get('/api/github/oauth/url', requireAuth, (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const ghCfg = getGitHubOAuthConfig();
+  if (!ghCfg) {
+    res.status(503).json({
+      error: 'GitHub OAuth di server belum dikonfigurasi. Gunakan Personal Access Token (PAT) GitHub.'
+    });
+    return;
+  }
+  const redirectUri = resolveGitHubRedirectUri(req);
+  const fallbackOrigin = new URL(redirectUri).origin;
+  const requestedOrigin = String(req.query.clientOrigin || req.headers.origin || '').trim();
+  const clientOrigin = requestedOrigin && isOriginPermittedForRequest(requestedOrigin, req)
+    ? new URL(requestedOrigin).origin
+    : fallbackOrigin;
+
+  const stateToken = signScopedToken(
+    {
+      typ: 'github_oauth_state',
+      userId: user.id,
+      clientOrigin,
+      redirectUri
+    },
+    600
+  );
+  const authUrl = new URL('https://github.com/login/oauth/authorize');
+  authUrl.searchParams.set('client_id', ghCfg.clientId);
+  authUrl.searchParams.set('redirect_uri', redirectUri);
+  authUrl.searchParams.set('scope', 'repo read:user');
+  authUrl.searchParams.set('state', stateToken);
+  res.json({ url: authUrl.toString() });
+});
+
+app.get(['/api/github/oauth/callback', '/api/github/oauth/callback/'], async (req: Request, res: Response) => {
+  const ghCfg = getGitHubOAuthConfig();
+  const rawState = String(req.query.state || '').trim();
+  const oauthError = String(req.query.error || '').trim();
+  const code = String(req.query.code || '').trim();
+
+  const stateData = verifyScopedToken<{
+    userId: number;
+    clientOrigin: string;
+    redirectUri: string;
+  }>(rawState, 'github_oauth_state');
+
+  if (
+    !stateData ||
+    !stateData.userId ||
+    !stateData.clientOrigin ||
+    !stateData.redirectUri ||
+    !isOriginPermittedForRequest(stateData.clientOrigin, req)
+  ) {
+    sendGitHubCallbackHtml(
+      res,
+      400,
+      null,
+      { ok: false, error: 'Sesi otorisasi GitHub tidak valid atau kedaluwarsa.' },
+      'Sesi GitHub Tidak Valid',
+      'State otorisasi GitHub kedaluwarsa. Tutup jendela ini dan coba hubungkan ulang.'
+    );
+    return;
+  }
+
+  const targetOrigin = stateData.clientOrigin;
+  if (oauthError || !code) {
+    sendGitHubCallbackHtml(
+      res,
+      400,
+      targetOrigin,
+      { ok: false, error: oauthError === 'access_denied' ? 'Akses GitHub dibatalkan.' : 'Kode OAuth GitHub tidak diterima.' },
+      'Otorisasi Dibatalkan',
+      'Penautan akun GitHub dibatalkan atau gagal.'
+    );
+    return;
+  }
+  if (!ghCfg) {
+    sendGitHubCallbackHtml(
+      res,
+      503,
+      targetOrigin,
+      { ok: false, error: 'GitHub OAuth belum dikonfigurasi di server.' },
+      'Konfigurasi Belum Lengkap',
+      'GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET belum tersedia di server.'
+    );
+    return;
+  }
+  try {
+    const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_id: ghCfg.clientId,
+        client_secret: ghCfg.clientSecret,
+        code,
+        redirect_uri: stateData.redirectUri
+      })
+    });
+    const tokenData = await tokenRes.json().catch(() => ({})) as Record<string, any>;
+    const accessToken = String(tokenData?.access_token || '').trim();
+    if (!tokenRes.ok || !accessToken) {
+      throw new Error(tokenData?.error_description || 'Gagal menukar kode OAuth GitHub.');
+    }
+    const ghUser = await fetchGitHubUser(accessToken);
+    if (tokenData.scope && !ghUser.scope) ghUser.scope = String(tokenData.scope);
+    const saved = await upsertUserGitHubConnectionSqlite(Number(stateData.userId), accessToken, ghUser);
+    sendGitHubCallbackHtml(
+      res,
+      200,
+      targetOrigin,
+      { ok: true, connected: true, account: formatSafeGitHubAccountSqlite(saved) },
+      'GitHub Terhubung',
+      `Akun @${ghUser.login} berhasil dihubungkan ke Chat Ocong Workspace.`
+    );
+  } catch (err: any) {
+    sendGitHubCallbackHtml(
+      res,
+      400,
+      targetOrigin,
+      { ok: false, error: err instanceof Error ? err.message : 'Gagal menghubungkan GitHub.' },
+      'Gagal Menghubungkan GitHub',
+      err instanceof Error ? err.message : 'Terjadi kesalahan saat menukar token GitHub.'
+    );
+  }
+});
+
+app.get('/api/github/repos', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const conn = await resolveUserGitHubTokenSqlite(user.id);
+  if (!conn) {
+    res.status(400).json({ error: 'Akun GitHub belum dihubungkan.' });
+    return;
+  }
+  try {
+    const query = String(req.query.q || '').trim();
+    const page = Number(req.query.page || 1);
+    const repos = await listGitHubRepos(conn.token, { query, page });
+    res.json({ ok: true, repos });
+  } catch (err: any) {
+    res.status(Number(err?.statusCode || 502)).json({
+      error: err instanceof Error ? err.message : 'Gagal mengambil repository GitHub.'
+    });
+  }
+});
+
+app.get('/api/github/repos/:owner/:repo/branches', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const conn = await resolveUserGitHubTokenSqlite(user.id);
+  if (!conn) {
+    res.status(400).json({ error: 'Akun GitHub belum dihubungkan.' });
+    return;
+  }
+  const owner = String(req.params.owner || '').trim();
+  const repo = String(req.params.repo || '').trim();
+  try {
+    const data = await listGitHubBranches(conn.token, owner, repo);
+    res.json({ ok: true, repo: data.repo, branches: data.branches });
+  } catch (err: any) {
+    res.status(Number(err?.statusCode || 502)).json({
+      error: err instanceof Error ? err.message : 'Gagal mengambil daftar branch GitHub.'
+    });
+  }
+});
+
+app.post('/api/github/repos/:owner/:repo/pull-files', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const conn = await resolveUserGitHubTokenSqlite(user.id);
+  if (!conn) {
+    res.status(400).json({ error: 'Akun GitHub belum dihubungkan.' });
+    return;
+  }
+  const owner = String(req.params.owner || '').trim();
+  const repo = String(req.params.repo || '').trim();
+  try {
+    const pulled = await pullGitHubRepoFiles(conn.token, {
+      owner,
+      repo,
+      branch: String(req.body?.branch || '').trim()
+    });
+    res.json({ ok: true, ...pulled });
+  } catch (err: any) {
+    res.status(Number(err?.statusCode || 502)).json({
+      error: err instanceof Error ? err.message : 'Gagal menarik file dari GitHub.'
+    });
+  }
+});
+
+app.post('/api/github/repos/:owner/:repo/push-files', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const conn = await resolveUserGitHubTokenSqlite(user.id);
+  if (!conn) {
+    res.status(400).json({ error: 'Akun GitHub belum dihubungkan.' });
+    return;
+  }
+  const owner = String(req.params.owner || '').trim();
+  const repo = String(req.params.repo || '').trim();
+  try {
+    const pushed = await pushWorkspaceFilesToGitHub(conn.token, {
+      owner,
+      repo,
+      branch: String(req.body?.branch || '').trim(),
+      message: String(req.body?.message || '').trim(),
+      files: Array.isArray(req.body?.files) ? req.body.files : [],
+      deleteMissing: Boolean(req.body?.deleteMissing)
+    });
+    res.json({ ok: true, ...pushed });
+  } catch (err: any) {
+    res.status(Number(err?.statusCode || 502)).json({
+      error: err instanceof Error ? err.message : 'Gagal push file ke GitHub.'
+    });
+  }
+});
+
+app.post('/api/github/import-project', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const conn = await resolveUserGitHubTokenSqlite(user.id);
+  if (!conn) {
+    res.status(400).json({ error: 'Hubungkan akun GitHub Anda terlebih dahulu.' });
+    return;
+  }
+  const owner = String(req.body?.owner || '').trim();
+  const repo = String(req.body?.repo || '').trim();
+  const branch = String(req.body?.branch || '').trim();
+  const customName = String(req.body?.projectName || '').trim().slice(0, 80);
+  if (!isValidGitHubOwner(owner) || !isValidGitHubRepo(repo)) {
+    res.status(400).json({ error: 'Owner dan repository GitHub tidak valid.' });
+    return;
+  }
+  try {
+    const pulled = await pullGitHubRepoFiles(conn.token, { owner, repo, branch });
+    const projectId = generateId('proj');
+    const projectName = (customName || `${pulled.owner}/${pulled.repo}`).slice(0, 80);
+    const starterFiles = pulled.files.length > 0
+      ? pulled.files
+      : [{
+          path: 'README.md',
+          content: `# ${pulled.fullName}\n\nRepository GitHub kosong diimport ke Chat Ocong Workspace.\n`,
+          language: 'markdown',
+          size_bytes: 0
+        }];
+    const entryFile = pickWorkspaceEntryFileSqlite(starterFiles);
+
+    db.prepare('INSERT INTO projects (id, user_id, name, description, entry_file) VALUES (?, ?, ?, ?, ?)').run(
+      projectId,
+      user.id,
+      projectName,
+      `GitHub: ${pulled.fullName} (${pulled.branch})`,
+      entryFile
+    );
+
+    const insertFileStmt = db.prepare(
+      'INSERT INTO project_files (id, project_id, user_id, path, content, language, size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    );
+    for (const f of starterFiles) {
+      const sizeBytes = Buffer.byteLength(String(f.content || ''), 'utf8');
+      insertFileStmt.run(
+        generateId('pf'),
+        projectId,
+        user.id,
+        f.path,
+        f.content,
+        f.language || detectLanguageFromPath(f.path),
+        sizeBytes
+      );
+    }
+
+    db.prepare(
+      `INSERT INTO project_github_links (project_id, user_id, owner, repo, full_name, branch, default_branch, is_private, last_commit_sha, last_synced_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+    ).run(
+      projectId,
+      user.id,
+      pulled.owner,
+      pulled.repo,
+      pulled.fullName,
+      pulled.branch,
+      pulled.defaultBranch,
+      pulled.isPrivate ? 1 : 0,
+      pulled.commitSha || ''
+    );
+
+    const project = getOwnedProject(projectId, user.id);
+    const files = db.prepare(
+      'SELECT id, project_id, path, content, language, size_bytes, updated_at FROM project_files WHERE project_id = ? ORDER BY path ASC'
+    ).all(projectId);
+    const linkRow = db.prepare('SELECT * FROM project_github_links WHERE project_id = ? AND user_id = ?').get(projectId, user.id) as Record<string, any> | undefined;
+
+    res.status(201).json({
+      ok: true,
+      project,
+      files,
+      link: formatProjectGitHubLinkSqlite(linkRow),
+      commitSha: pulled.commitSha,
+      importedCount: pulled.files.length,
+      skippedCount: pulled.skipped.length
+    });
+  } catch (err: any) {
+    res.status(Number(err?.statusCode || 502)).json({
+      error: err instanceof Error ? err.message : 'Gagal mengimpor repository GitHub.'
+    });
+  }
+});
+
+app.get('/api/projects/:id/github', requireAuth, (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const project = getOwnedProject(String(req.params.id), user.id);
+  if (!project) {
+    res.status(404).json({ error: 'Project tidak ditemukan.' });
+    return;
+  }
+  const linkRow = db.prepare('SELECT * FROM project_github_links WHERE project_id = ? AND user_id = ?')
+    .get(project.id, user.id) as Record<string, any> | undefined;
+  res.json({ ok: true, link: formatProjectGitHubLinkSqlite(linkRow) });
+});
+
+app.put('/api/projects/:id/github/link', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const project = getOwnedProject(String(req.params.id), user.id);
+  if (!project) {
+    res.status(404).json({ error: 'Project tidak ditemukan.' });
+    return;
+  }
+  const conn = await resolveUserGitHubTokenSqlite(user.id);
+  if (!conn) {
+    res.status(400).json({ error: 'Hubungkan akun GitHub Anda terlebih dahulu.' });
+    return;
+  }
+  const owner = String(req.body?.owner || '').trim();
+  const repo = String(req.body?.repo || '').trim();
+  const requestedBranch = String(req.body?.branch || '').trim();
+  if (!isValidGitHubOwner(owner) || !isValidGitHubRepo(repo)) {
+    res.status(400).json({ error: 'Nama owner atau repository GitHub tidak valid.' });
+    return;
+  }
+  if (requestedBranch && !isValidGitHubBranch(requestedBranch)) {
+    res.status(400).json({ error: 'Nama branch GitHub tidak valid.' });
+    return;
+  }
+  try {
+    const repoInfo = await fetchGitHubRepoInfo(conn.token, owner, repo);
+    const branch = requestedBranch || repoInfo.defaultBranch || 'main';
+    db.prepare(
+      `INSERT INTO project_github_links (project_id, user_id, owner, repo, full_name, branch, default_branch, is_private, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+       ON CONFLICT(project_id) DO UPDATE SET
+         owner = excluded.owner, repo = excluded.repo, full_name = excluded.full_name,
+         branch = excluded.branch, default_branch = excluded.default_branch, is_private = excluded.is_private,
+         updated_at = CURRENT_TIMESTAMP`
+    ).run(project.id, user.id, repoInfo.owner, repoInfo.name, repoInfo.fullName, branch, repoInfo.defaultBranch, repoInfo.isPrivate ? 1 : 0);
+    const linkRow = db.prepare('SELECT * FROM project_github_links WHERE project_id = ? AND user_id = ?')
+      .get(project.id, user.id) as Record<string, any> | undefined;
+    res.json({ ok: true, link: formatProjectGitHubLinkSqlite(linkRow) });
+  } catch (err: any) {
+    res.status(Number(err?.statusCode || 502)).json({
+      error: err instanceof Error ? err.message : 'Gagal menautkan repository GitHub.'
+    });
+  }
+});
+
+app.delete('/api/projects/:id/github/link', requireAuth, (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const project = getOwnedProject(String(req.params.id), user.id);
+  if (!project) {
+    res.status(404).json({ error: 'Project tidak ditemukan.' });
+    return;
+  }
+  db.prepare('DELETE FROM project_github_links WHERE project_id = ? AND user_id = ?').run(project.id, user.id);
+  res.json({ ok: true, link: null });
+});
+
+app.post('/api/projects/:id/github/pull', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const project = getOwnedProject(String(req.params.id), user.id);
+  if (!project) {
+    res.status(404).json({ error: 'Project tidak ditemukan.' });
+    return;
+  }
+  const conn = await resolveUserGitHubTokenSqlite(user.id);
+  if (!conn) {
+    res.status(400).json({ error: 'Hubungkan akun GitHub Anda terlebih dahulu.' });
+    return;
+  }
+  const linkRow = db.prepare('SELECT * FROM project_github_links WHERE project_id = ? AND user_id = ?')
+    .get(project.id, user.id) as Record<string, any> | undefined;
+  const owner = String(req.body?.owner || linkRow?.owner || '').trim();
+  const repo = String(req.body?.repo || linkRow?.repo || '').trim();
+  const branch = String(req.body?.branch || linkRow?.branch || '').trim();
+  const replaceAll = Boolean(req.body?.replaceAll);
+  if (!owner || !repo) {
+    res.status(400).json({ error: 'Pilih atau tautkan repository GitHub terlebih dahulu.' });
+    return;
+  }
+  try {
+    const pulled = await pullGitHubRepoFiles(conn.token, { owner, repo, branch });
+    const existingFiles = db.prepare('SELECT id, path, content FROM project_files WHERE project_id = ? AND user_id = ?')
+      .all(project.id, user.id) as Array<{ id: string; path: string; content: string }>;
+    const existingByPath = new Map(existingFiles.map((f) => [f.path, f]));
+
+    if (existingFiles.length > 0 && (pulled.files.length > 0 || replaceAll)) {
+      const affected = replaceAll ? existingFiles.map((f) => f.path) : pulled.files.map((f) => f.path);
+      createProjectCheckpointInternal(
+        project.id,
+        user.id,
+        `GitHub Pull (${pulled.fullName}:${pulled.branch})`,
+        `Backup otomatis sebelum pull ${pulled.files.length} file dari GitHub`,
+        affected
+      );
+    }
+
+    const pulledPaths = new Set(pulled.files.map((f) => f.path));
+    if (replaceAll) {
+      const delStmt = db.prepare('DELETE FROM project_files WHERE id = ? AND project_id = ? AND user_id = ?');
+      for (const ef of existingFiles) {
+        if (!pulledPaths.has(ef.path)) {
+          delStmt.run(ef.id, project.id, user.id);
+        }
+      }
+    }
+
+    let importedCount = 0;
+    let updatedCount = 0;
+    let currentFileCount = existingFiles.filter((f) => !replaceAll || pulledPaths.has(f.path)).length;
+    const updStmt = db.prepare(
+      'UPDATE project_files SET content = ?, language = ?, size_bytes = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND project_id = ? AND user_id = ?'
+    );
+    const insStmt = db.prepare(
+      'INSERT INTO project_files (id, project_id, user_id, path, content, language, size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    );
+
+    for (const f of pulled.files) {
+      const sizeBytes = Buffer.byteLength(String(f.content || ''), 'utf8');
+      const existing = existingByPath.get(f.path);
+      if (existing) {
+        updStmt.run(f.content, f.language, sizeBytes, existing.id, project.id, user.id);
+        updatedCount += 1;
+      } else if (currentFileCount < WORKSPACE_MAX_FILES_PER_PROJECT) {
+        insStmt.run(generateId('pf'), project.id, user.id, f.path, f.content, f.language, sizeBytes);
+        currentFileCount += 1;
+        importedCount += 1;
+      }
+    }
+
+    db.prepare(
+      `INSERT INTO project_github_links (project_id, user_id, owner, repo, full_name, branch, default_branch, is_private, last_commit_sha, last_synced_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+       ON CONFLICT(project_id) DO UPDATE SET
+         owner = excluded.owner, repo = excluded.repo, full_name = excluded.full_name,
+         branch = excluded.branch, default_branch = excluded.default_branch, is_private = excluded.is_private,
+         last_commit_sha = excluded.last_commit_sha, last_synced_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP`
+    ).run(project.id, user.id, pulled.owner, pulled.repo, pulled.fullName, pulled.branch, pulled.defaultBranch, pulled.isPrivate ? 1 : 0, pulled.commitSha || '');
+
+    db.prepare('UPDATE projects SET updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(project.id);
+
+    const files = db.prepare(
+      'SELECT id, project_id, path, content, language, size_bytes, updated_at FROM project_files WHERE project_id = ? ORDER BY path ASC'
+    ).all(project.id);
+    const updatedLink = db.prepare('SELECT * FROM project_github_links WHERE project_id = ? AND user_id = ?')
+      .get(project.id, user.id) as Record<string, any> | undefined;
+
+    res.json({
+      ok: true,
+      files,
+      link: formatProjectGitHubLinkSqlite(updatedLink),
+      commitSha: pulled.commitSha,
+      emptyRepo: pulled.emptyRepo,
+      importedCount,
+      updatedCount,
+      skippedCount: pulled.skipped.length
+    });
+  } catch (err: any) {
+    res.status(Number(err?.statusCode || 502)).json({
+      error: err instanceof Error ? err.message : 'Gagal pull dari GitHub.'
+    });
+  }
+});
+
+app.post('/api/projects/:id/github/push', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const project = getOwnedProject(String(req.params.id), user.id);
+  if (!project) {
+    res.status(404).json({ error: 'Project tidak ditemukan.' });
+    return;
+  }
+  const conn = await resolveUserGitHubTokenSqlite(user.id);
+  if (!conn) {
+    res.status(400).json({ error: 'Hubungkan akun GitHub Anda terlebih dahulu.' });
+    return;
+  }
+  const linkRow = db.prepare('SELECT * FROM project_github_links WHERE project_id = ? AND user_id = ?')
+    .get(project.id, user.id) as Record<string, any> | undefined;
+  const owner = String(req.body?.owner || linkRow?.owner || '').trim();
+  const repo = String(req.body?.repo || linkRow?.repo || '').trim();
+  const branch = String(req.body?.branch || linkRow?.branch || '').trim();
+  const message = String(req.body?.message || `Update ${project.name} dari Chat Ocong Workspace`).trim();
+  const deleteMissing = Boolean(req.body?.deleteMissing);
+  if (!owner || !repo) {
+    res.status(400).json({ error: 'Tautkan proyek ke repository GitHub terlebih dahulu.' });
+    return;
+  }
+  const projectFiles = db.prepare('SELECT path, content FROM project_files WHERE project_id = ? AND user_id = ? ORDER BY path ASC')
+    .all(project.id, user.id) as Array<{ path: string; content: string }>;
+  try {
+    const pushed = await pushWorkspaceFilesToGitHub(conn.token, {
+      owner,
+      repo,
+      branch,
+      message,
+      files: projectFiles,
+      deleteMissing
+    });
+    db.prepare(
+      `INSERT INTO project_github_links (project_id, user_id, owner, repo, full_name, branch, default_branch, is_private, last_commit_sha, last_synced_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+       ON CONFLICT(project_id) DO UPDATE SET
+         owner = excluded.owner, repo = excluded.repo, full_name = excluded.full_name,
+         branch = excluded.branch, default_branch = excluded.default_branch, is_private = excluded.is_private,
+         last_commit_sha = excluded.last_commit_sha, last_synced_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP`
+    ).run(project.id, user.id, pushed.owner, pushed.repo, pushed.fullName, pushed.branch, pushed.defaultBranch, pushed.isPrivate ? 1 : 0, pushed.commitSha);
+    const updatedLink = db.prepare('SELECT * FROM project_github_links WHERE project_id = ? AND user_id = ?')
+      .get(project.id, user.id) as Record<string, any> | undefined;
+    res.json({
+      ok: true,
+      commitSha: pushed.commitSha,
+      commitUrl: pushed.commitUrl,
+      filesPushed: pushed.filesPushed,
+      branch: pushed.branch,
+      link: formatProjectGitHubLinkSqlite(updatedLink)
+    });
+  } catch (err: any) {
+    res.status(Number(err?.statusCode || 502)).json({
+      error: err instanceof Error ? err.message : 'Gagal push perubahan ke GitHub.'
+    });
+  }
 });
 
 app.post('/api/projects/:id/php-preview', requireAuth, async (req: AuthedRequest, res: Response) => {
@@ -11486,9 +12172,6 @@ app.post('/api/agent/run', requireAuth, async (req: AuthedRequest, res: Response
       entryFile: project.entry_file || 'index.html',
       charBudget: 24000
     });
-    const projMem = db.prepare('SELECT * FROM project_memory WHERE project_id = ? AND user_id = ?').get(project.id, user.id) as
-      | Record<string, string>
-      | undefined;
     emitLog(`Dipilih ${ctx.includedFiles.length} file relevan (${ctx.usedChars}/${ctx.budgetChars} chars).`);
     emitStep(3, 'Membaca file relevan sesuai context budget', 'done');
 
@@ -12021,12 +12704,9 @@ app.post('/api/agent/run', requireAuth, async (req: AuthedRequest, res: Response
 
     // Step 4: Execution plan
     emitStep(4, 'Menyusun rencana eksekusi bertahap', 'running');
-    const memoryContext = projMem
-      ? `Bahasa: ${projMem.programming_language || '-'}, Framework: ${projMem.framework || '-'}, Tujuan: ${projMem.project_goal || '-'}, Konvensi: ${projMem.coding_conventions || '-'}, Arsitektur: ${projMem.architecture_decisions || '-'}`
-      : 'Belum ada memory khusus.';
 
     const planPromptText = buildUnifiedContext({
-      baseSystemPrompt: `PROJECT: ${project.name}\nMEMORY: ${memoryContext}\nINSTRUKSI USER: ${instruction}`,
+      baseSystemPrompt: `PROJECT: ${project.name}\nINSTRUKSI USER: ${instruction}`,
       projectCodebaseContext: ctx.contextText,
       externalRagNotes: agentExternalRagNote,
       internetRetrievalNote: agentInternetNote,
@@ -12169,7 +12849,7 @@ app.post('/api/agent/run', requireAuth, async (req: AuthedRequest, res: Response
           : '';
 
         const agentLangInstruction = agentLangDirective;
-        const singleFilePrompt = `PROJECT: ${project.name}\nMEMORY: ${memoryContext}\nINSTRUKSI USER: ${instruction}\nTARGET FILE (${fileIdx + 1}/${plannedTargetFiles.length}): ${targetPath}\nSEMUA FILE RENCANA: ${plannedTargetFiles.join(', ')}\nRENCANA LENGKAP: ${JSON.stringify(planItems)}\n${existingContent ? `\nISI FILE SAAT INI (${targetPath}):\n${existingContent}\n` : ''}\nFILE YANG SUDAH DIBUAT DI SESI INI:\n${prevFilesSummary}\n${agentExternalRagNote ? `\n${agentExternalRagNote}\n` : ''}${agentInternetNote ? `\n${agentInternetNote}\n` : ''}\nKONTEKS PROJECT:\n${ctx.contextText.slice(0, 12000)}\n\n${agentLangInstruction}\n\nHasilkan HANYA JSON VALID untuk file "${targetPath}" dengan skema EXACT:\n{\n  "action": "create" | "update" | "delete",\n  "path": "${targetPath}",\n  "reason": "Alasan perubahan",\n  "content": "ISI FILE LENGKAP jika create/update, kosongkan jika delete"\n}\nATURAN KERAS:\n- Path wajib persis "${targetPath}".\n- Tulis kode lengkap, produksi-siap, konsisten dengan file lain di rencana.`;
+        const singleFilePrompt = `PROJECT: ${project.name}\nINSTRUKSI USER: ${instruction}\nTARGET FILE (${fileIdx + 1}/${plannedTargetFiles.length}): ${targetPath}\nSEMUA FILE RENCANA: ${plannedTargetFiles.join(', ')}\nRENCANA LENGKAP: ${JSON.stringify(planItems)}\n${existingContent ? `\nISI FILE SAAT INI (${targetPath}):\n${existingContent}\n` : ''}\nFILE YANG SUDAH DIBUAT DI SESI INI:\n${prevFilesSummary}\n${agentExternalRagNote ? `\n${agentExternalRagNote}\n` : ''}${agentInternetNote ? `\n${agentInternetNote}\n` : ''}\nKONTEKS PROJECT:\n${ctx.contextText.slice(0, 12000)}\n\n${agentLangInstruction}\n\nHasilkan HANYA JSON VALID untuk file "${targetPath}" dengan skema EXACT:\n{\n  "action": "create" | "update" | "delete",\n  "path": "${targetPath}",\n  "reason": "Alasan perubahan",\n  "content": "ISI FILE LENGKAP jika create/update, kosongkan jika delete"\n}\nATURAN KERAS:\n- Path wajib persis "${targetPath}".\n- Tulis kode lengkap, produksi-siap, konsisten dengan file lain di rencana.`;
 
         let fileCandidate = await callAgentJson(
           `Kamu adalah generator file Ocong AI (${fileIdx + 1}/${plannedTargetFiles.length}). Keluarkan HANYA JSON valid untuk 1 file "${targetPath}".`,
@@ -12243,7 +12923,6 @@ app.post('/api/agent/run', requireAuth, async (req: AuthedRequest, res: Response
     } else {
       const agentLangInstruction = agentLangDirective;
       const editPrompt = `PROJECT: ${project.name}
-MEMORY: ${memoryContext}
 INSTRUKSI USER: ${instruction}
 RENCANA: ${JSON.stringify(planItems)}
 ${agentExternalRagNote ? `\n${agentExternalRagNote}\n` : ''}${agentInternetNote ? `\n${agentInternetNote}\n` : ''}

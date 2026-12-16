@@ -31,8 +31,20 @@
     suppressEditorChange: false,
     autosaveTimer: null,
     lastIndex: null,
-    memory: null,
     checkpoints: [],
+    github: {
+      connected: false,
+      oauthAvailable: false,
+      account: null,
+      repos: [],
+      branches: [],
+      selectedRepoFullName: '',
+      selectedBranch: '',
+      repoFilter: '',
+      projectLink: null,
+      busy: false,
+      popup: null
+    },
     fileVersions: [],
     previewViewport: 'desktop',
     previewEntry: '',
@@ -229,7 +241,6 @@
       const data = await bridge.apiFetch(`/api/projects/${encodeURIComponent(projectId)}`);
       ws.activeProject = data.project || null;
       ws.files = Array.isArray(data.files) ? data.files : [];
-      ws.memory = data.memory || null;
       ws.virtualFolders = new Set();
       ws.dirtyNonTabFiles = false;
       ws.previewStale = false;
@@ -290,9 +301,9 @@
       updateEditorStatusbar();
       await Promise.all([
         loadProjectIndex().catch(() => {}),
-        loadProjectMemory().catch(() => {}),
         loadCheckpoints().catch(() => {}),
-        loadAgentRuns().catch(() => {})
+        loadAgentRuns().catch(() => {}),
+        loadProjectGitHubLink().catch(() => {})
       ]);
       scheduleLivePreviewRender(true);
       connectTerminalForProject(ws.activeProject?.id || '', { restart: false }).catch(() => {});
@@ -308,8 +319,10 @@
 
     const disableIds = [
       'ws-new-project-btn', 'ws-rename-project-btn', 'ws-delete-project-btn',
-      'ws-import-zip-btn', 'ws-export-zip-btn', 'ws-new-file-btn', 'ws-new-folder-btn',
-      'ws-save-file-btn', 'ws-memory-save-btn', 'ws-checkpoint-create-btn',
+      'ws-import-zip-btn', 'ws-export-zip-btn', 'ws-github-project-btn', 'ws-new-file-btn', 'ws-new-folder-btn',
+      'ws-save-file-btn', 'ws-checkpoint-create-btn',
+      'ws-github-connect-btn', 'ws-github-oauth-btn', 'ws-github-link-btn',
+      'ws-github-import-new-btn', 'ws-github-pull-btn', 'ws-github-push-btn',
       'ws-agent-start-btn', 'ws-empty-new-file-btn', 'ws-empty-import-zip-btn'
     ];
     disableIds.forEach((id) => {
@@ -347,6 +360,7 @@
     renderPreviewEntryOptions();
     renderReopenTabButton();
     renderSourceControlHook();
+    renderGitHubPanel();
     updateEditorStatusbar();
   }
 
@@ -2499,6 +2513,540 @@
         });
       }
     }
+    const scNote = $('ws-sc-hook-note');
+    if (scNote) {
+      const link = ws.github.projectLink;
+      scNote.textContent = link
+        ? `Terhubung ke GitHub: ${link.fullName} (${link.branch})${link.lastCommitSha ? ` · ${link.lastCommitSha.slice(0, 7)}` : ''}`
+        : 'Hubungkan repository melalui tab GitHub di sidebar Workspace untuk Pull & Push langsung.';
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // GitHub Workspace Integration (PAT + OAuth, Repo/Branch Link, Pull & Push)
+  // ---------------------------------------------------------------------------
+
+  function parseRepoFullName(fullName) {
+    const clean = String(fullName || '').trim();
+    const slash = clean.indexOf('/');
+    if (slash <= 0 || slash >= clean.length - 1) return null;
+    return { owner: clean.slice(0, slash), repo: clean.slice(slash + 1) };
+  }
+
+  function renderGitHubPanel() {
+    const statusBox = $('ws-github-status-box');
+    const accountLabel = $('ws-github-account-label');
+    const connectBox = $('ws-github-connect-box');
+    const connectedActions = $('ws-github-connected-actions');
+    const oauthBtn = $('ws-github-oauth-btn');
+    const repoCard = $('ws-github-repo-card');
+    const syncCard = $('ws-github-sync-card');
+    const repoSelect = $('ws-github-repo-select');
+    const branchSelect = $('ws-github-branch-select');
+    const linkedBadge = $('ws-github-linked-badge');
+    const linkBtn = $('ws-github-link-btn');
+    const unlinkBtn = $('ws-github-unlink-btn');
+    const importBtn = $('ws-github-import-new-btn');
+    const pullBtn = $('ws-github-pull-btn');
+    const pushBtn = $('ws-github-push-btn');
+    const syncMeta = $('ws-github-sync-meta');
+
+    if (!statusBox && !repoCard) return;
+
+    const gh = ws.github;
+    const connected = Boolean(gh.connected && gh.account);
+    const link = gh.projectLink;
+    const hasCloudProject = Boolean(ws.activeProject && !isLocalProjectActive());
+
+    if (statusBox) {
+      statusBox.textContent = connected ? `@${gh.account.login}` : 'Belum Terhubung';
+      statusBox.classList.toggle('connected', connected);
+    }
+    if (accountLabel) {
+      accountLabel.textContent = connected
+        ? `Terhubung sebagai @${gh.account.login}${gh.account.tokenHint ? ` (${gh.account.tokenHint})` : ''}.`
+        : 'Hubungkan dengan GitHub Personal Access Token (scope repo) untuk sinkronisasi repository.';
+    }
+    if (connectBox) connectBox.classList.toggle('hidden', connected);
+    if (connectedActions) connectedActions.classList.toggle('hidden', !connected);
+    if (oauthBtn) oauthBtn.classList.toggle('hidden', connected || !gh.oauthAvailable);
+    if (repoCard) repoCard.classList.toggle('hidden', !connected);
+    if (syncCard) syncCard.classList.toggle('hidden', !connected);
+
+    if (repoSelect) {
+      repoSelect.innerHTML = '';
+      const q = String(gh.repoFilter || '').trim().toLowerCase();
+      const filteredRepos = q
+        ? gh.repos.filter((r) => `${r.fullName} ${r.description || ''}`.toLowerCase().includes(q))
+        : gh.repos;
+
+      if (filteredRepos.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = gh.repos.length === 0 ? '-- Klik Muat Repo --' : '-- Tidak ada repo cocok --';
+        repoSelect.appendChild(opt);
+      } else {
+        filteredRepos.forEach((r) => {
+          const opt = document.createElement('option');
+          opt.value = r.fullName;
+          opt.textContent = `${r.fullName}${r.isPrivate ? ' (Private)' : ''}`;
+          if (r.fullName === gh.selectedRepoFullName) opt.selected = true;
+          repoSelect.appendChild(opt);
+        });
+        if (!gh.selectedRepoFullName && filteredRepos[0]) {
+          gh.selectedRepoFullName = filteredRepos[0].fullName;
+          repoSelect.value = gh.selectedRepoFullName;
+        }
+      }
+    }
+
+    if (branchSelect) {
+      branchSelect.innerHTML = '';
+      const branches = gh.branches.length > 0
+        ? gh.branches
+        : (gh.selectedBranch ? [{ name: gh.selectedBranch }] : (link?.branch ? [{ name: link.branch }] : []));
+      if (branches.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = 'main';
+        opt.textContent = 'main';
+        branchSelect.appendChild(opt);
+      } else {
+        branches.forEach((b) => {
+          const opt = document.createElement('option');
+          opt.value = b.name;
+          opt.textContent = b.name;
+          if (b.name === gh.selectedBranch) opt.selected = true;
+          branchSelect.appendChild(opt);
+        });
+      }
+    }
+
+    if (linkedBadge) {
+      linkedBadge.textContent = link ? `${link.fullName} (${link.branch})` : 'Belum Ditautkan';
+    }
+    if (linkBtn) {
+      linkBtn.disabled = gh.busy || !hasCloudProject || !gh.selectedRepoFullName;
+      linkBtn.textContent = link ? 'Perbarui Tautan Repo' : 'Tautkan ke Proyek';
+    }
+    if (unlinkBtn) {
+      unlinkBtn.classList.toggle('hidden', !link || !hasCloudProject);
+      unlinkBtn.disabled = gh.busy;
+    }
+    if (importBtn) {
+      importBtn.disabled = gh.busy || !gh.selectedRepoFullName;
+    }
+
+    const canSyncTarget = Boolean(connected && ws.activeProject && (link || parseRepoFullName(gh.selectedRepoFullName)));
+    if (pullBtn) pullBtn.disabled = gh.busy || !canSyncTarget;
+    if (pushBtn) pushBtn.disabled = gh.busy || !canSyncTarget;
+    if (syncMeta) {
+      if (link) {
+        syncMeta.textContent = `Repo tertaut: ${link.fullName} @ ${link.branch}${link.lastCommitSha ? ` (commit ${link.lastCommitSha.slice(0, 7)})` : ''}.`;
+      } else if (ws.activeProject) {
+        const chosen = gh.selectedRepoFullName || '(pilih repo di atas)';
+        syncMeta.textContent = `Target sync: ${chosen}. Tautkan atau langsung Pull / Push ke proyek "${ws.activeProject.name}".`;
+      } else {
+        syncMeta.textContent = 'Pilih proyek atau klik "Import sebagai Proyek Baru".';
+      }
+    }
+  }
+
+  async function loadGitHubStatus({ loadReposIfConnected = false } = {}) {
+    const bridge = getBridge();
+    if (!bridge || !hasWorkspaceAccess()) return;
+    try {
+      const data = await bridge.apiFetch('/api/github/status');
+      ws.github.connected = Boolean(data.connected);
+      ws.github.oauthAvailable = Boolean(data.oauthAvailable);
+      ws.github.account = data.account || null;
+      renderGitHubPanel();
+      if (ws.github.connected && loadReposIfConnected && ws.github.repos.length === 0) {
+        await loadGitHubRepos();
+      }
+    } catch {
+      renderGitHubPanel();
+    }
+  }
+
+  async function loadProjectGitHubLink() {
+    const bridge = getBridge();
+    if (!bridge || !ws.activeProject || isLocalProjectActive() || !hasWorkspaceAccess()) {
+      ws.github.projectLink = null;
+      renderGitHubPanel();
+      renderSourceControlHook();
+      return;
+    }
+    try {
+      const data = await bridge.apiFetch(`/api/projects/${encodeURIComponent(ws.activeProject.id)}/github`);
+      ws.github.projectLink = data.link || null;
+      if (ws.github.projectLink) {
+        ws.github.selectedRepoFullName = ws.github.projectLink.fullName;
+        ws.github.selectedBranch = ws.github.projectLink.branch;
+      }
+    } catch {
+      ws.github.projectLink = null;
+    }
+    renderGitHubPanel();
+    renderSourceControlHook();
+  }
+
+  async function loadGitHubRepos() {
+    const bridge = getBridge();
+    if (!bridge || !ws.github.connected) return;
+    ws.github.busy = true;
+    renderGitHubPanel();
+    try {
+      const data = await bridge.apiFetch('/api/github/repos');
+      ws.github.repos = Array.isArray(data.repos) ? data.repos : [];
+      if (ws.github.projectLink?.fullName) {
+        ws.github.selectedRepoFullName = ws.github.projectLink.fullName;
+      } else if (!ws.github.selectedRepoFullName && ws.github.repos[0]) {
+        ws.github.selectedRepoFullName = ws.github.repos[0].fullName;
+      }
+      const parsed = parseRepoFullName(ws.github.selectedRepoFullName);
+      if (parsed) {
+        await loadGitHubBranches(parsed.owner, parsed.repo, ws.github.projectLink?.branch || '');
+      }
+    } catch (err) {
+      bridge.showToast(err.message || 'Gagal memuat repository GitHub.', 'error');
+    } finally {
+      ws.github.busy = false;
+      renderGitHubPanel();
+    }
+  }
+
+  async function loadGitHubBranches(owner, repo, preferredBranch = '') {
+    const bridge = getBridge();
+    if (!bridge || !owner || !repo) return;
+    try {
+      const data = await bridge.apiFetch(
+        `/api/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches`
+      );
+      ws.github.branches = Array.isArray(data.branches) ? data.branches : [];
+      const fallback = data.repo?.defaultBranch || ws.github.branches[0]?.name || 'main';
+      if (preferredBranch && ws.github.branches.some((b) => b.name === preferredBranch)) {
+        ws.github.selectedBranch = preferredBranch;
+      } else if (ws.github.branches.some((b) => b.name === fallback)) {
+        ws.github.selectedBranch = fallback;
+      } else {
+        ws.github.selectedBranch = ws.github.branches[0]?.name || fallback;
+      }
+    } catch {
+      ws.github.branches = [];
+    }
+    renderGitHubPanel();
+  }
+
+  async function connectGitHubToken() {
+    const bridge = getBridge();
+    const input = $('ws-github-pat-input');
+    const token = String(input?.value || '').trim();
+    if (!token) {
+      bridge?.showToast?.('Masukkan Personal Access Token GitHub terlebih dahulu.', 'error');
+      return;
+    }
+    ws.github.busy = true;
+    renderGitHubPanel();
+    try {
+      const data = await bridge.apiFetch('/api/github/connect', {
+        method: 'POST',
+        body: JSON.stringify({ token })
+      });
+      if (input) input.value = '';
+      ws.github.connected = Boolean(data.connected);
+      ws.github.account = data.account || null;
+      bridge.showToast(`GitHub terhubung (@${data.account?.login || 'user'}).`, 'success');
+      await loadGitHubRepos();
+    } catch (err) {
+      bridge.showToast(err.message || 'Gagal menghubungkan GitHub.', 'error');
+    } finally {
+      ws.github.busy = false;
+      renderGitHubPanel();
+    }
+  }
+
+  async function startGitHubOAuth() {
+    const bridge = getBridge();
+    if (!bridge || !hasWorkspaceAccess()) return;
+    const width = 540;
+    const height = 680;
+    const left = Math.max(0, Math.round((window.screen.width - width) / 2));
+    const top = Math.max(0, Math.round((window.screen.height - height) / 2));
+    const popup = window.open(
+      '',
+      'ocong_github_auth',
+      `width=${width},height=${height},left=${left},top=${top},menubar=no,toolbar=no,location=yes,status=no,resizable=yes,scrollbars=yes`
+    );
+    if (!popup || popup.closed) {
+      bridge.showToast('Popup diblokir browser. Gunakan PAT atau izinkan popup.', 'error');
+      return;
+    }
+    ws.github.popup = popup;
+    try {
+      const data = await bridge.apiFetch(`/api/github/oauth/url?clientOrigin=${encodeURIComponent(window.location.origin)}`);
+      if (!data?.url) throw new Error('URL otorisasi GitHub tidak diterima.');
+      popup.location.href = data.url;
+    } catch (err) {
+      try { popup.close(); } catch {}
+      ws.github.popup = null;
+      bridge.showToast(err.message || 'Gagal memulai GitHub OAuth.', 'error');
+    }
+  }
+
+  async function disconnectGitHub() {
+    const bridge = getBridge();
+    if (!bridge) return;
+    try {
+      await bridge.apiFetch('/api/github/disconnect', { method: 'DELETE' });
+      ws.github.connected = false;
+      ws.github.account = null;
+      ws.github.repos = [];
+      ws.github.branches = [];
+      ws.github.selectedRepoFullName = '';
+      ws.github.selectedBranch = '';
+      renderGitHubPanel();
+      bridge.showToast('Koneksi akun GitHub diputus.', 'success');
+    } catch (err) {
+      bridge.showToast(err.message || 'Gagal memutus GitHub.', 'error');
+    }
+  }
+
+  async function linkGitHubRepo() {
+    const bridge = getBridge();
+    if (!bridge || !ws.activeProject || isLocalProjectActive()) return;
+    const parsed = parseRepoFullName(ws.github.selectedRepoFullName);
+    if (!parsed) {
+      bridge.showToast('Pilih repository GitHub terlebih dahulu.', 'error');
+      return;
+    }
+    ws.github.busy = true;
+    renderGitHubPanel();
+    try {
+      const data = await bridge.apiFetch(`/api/projects/${encodeURIComponent(ws.activeProject.id)}/github/link`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          owner: parsed.owner,
+          repo: parsed.repo,
+          branch: ws.github.selectedBranch || undefined
+        })
+      });
+      ws.github.projectLink = data.link || null;
+      renderSourceControlHook();
+      bridge.showToast(`Proyek ditautkan ke ${data.link?.fullName || parsed.owner + '/' + parsed.repo}.`, 'success');
+    } catch (err) {
+      bridge.showToast(err.message || 'Gagal menautkan repository.', 'error');
+    } finally {
+      ws.github.busy = false;
+      renderGitHubPanel();
+    }
+  }
+
+  async function unlinkGitHubRepo() {
+    const bridge = getBridge();
+    if (!bridge || !ws.activeProject || isLocalProjectActive()) return;
+    ws.github.busy = true;
+    renderGitHubPanel();
+    try {
+      await bridge.apiFetch(`/api/projects/${encodeURIComponent(ws.activeProject.id)}/github/link`, {
+        method: 'DELETE'
+      });
+      ws.github.projectLink = null;
+      renderSourceControlHook();
+      bridge.showToast('Tautan GitHub dilepas dari proyek.', 'success');
+    } catch (err) {
+      bridge.showToast(err.message || 'Gagal melepas tautan GitHub.', 'error');
+    } finally {
+      ws.github.busy = false;
+      renderGitHubPanel();
+    }
+  }
+
+  async function pullGitHubRepo() {
+    const bridge = getBridge();
+    if (!bridge || !ws.activeProject) return;
+    const parsed = parseRepoFullName(ws.github.selectedRepoFullName || ws.github.projectLink?.fullName || '');
+    if (!parsed) {
+      bridge.showToast('Pilih atau tautkan repository GitHub terlebih dahulu.', 'error');
+      return;
+    }
+    const targetBranch = ws.github.selectedBranch || ws.github.projectLink?.branch || '';
+
+    const runPull = async () => {
+      ws.github.busy = true;
+      renderGitHubPanel();
+      try {
+        if (isLocalProjectActive()) {
+          const data = await bridge.apiFetch(
+            `/api/github/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/pull-files`,
+            { method: 'POST', body: JSON.stringify({ branch: targetBranch }) }
+          );
+          for (const f of data.files || []) {
+            await writeLocalFileByPath(f.path, f.content || '');
+          }
+          await reloadLocalProjectFiles();
+          ws.github.projectLink = {
+            projectId: ws.activeProject.id,
+            owner: data.owner,
+            repo: data.repo,
+            fullName: data.fullName,
+            branch: data.branch,
+            defaultBranch: data.defaultBranch,
+            isPrivate: Boolean(data.isPrivate),
+            lastCommitSha: data.commitSha || ''
+          };
+          logWorkspaceOutput(`GitHub Pull lokal selesai: ${data.files?.length || 0} file dari ${data.fullName} (${data.branch}).`);
+          bridge.showToast(`Pull selesai: ${(data.files || []).length} file dimuat ke folder lokal.`, 'success');
+          return;
+        }
+
+        const data = await bridge.apiFetch(`/api/projects/${encodeURIComponent(ws.activeProject.id)}/github/pull`, {
+          method: 'POST',
+          body: JSON.stringify({
+            owner: parsed.owner,
+            repo: parsed.repo,
+            branch: targetBranch || undefined
+          })
+        });
+        ws.github.projectLink = data.link || null;
+        ws.openTabs = [];
+        await loadProject(ws.activeProject.id);
+        logWorkspaceOutput(
+          `GitHub Pull: ${data.importedCount || 0} file baru, ${data.updatedCount || 0} diperbarui dari ${parsed.owner}/${parsed.repo} (${targetBranch || data.link?.branch || 'default'}).`
+        );
+        bridge.showToast(
+          `Pull selesai: ${data.importedCount || 0} baru, ${data.updatedCount || 0} diperbarui.`,
+          'success'
+        );
+      } catch (err) {
+        bridge.showToast(err.message || 'Gagal pull dari GitHub.', 'error');
+      } finally {
+        ws.github.busy = false;
+        renderGitHubPanel();
+        renderSourceControlHook();
+      }
+    };
+
+    const hasDirty = ws.openTabs.some((t) => t.dirty);
+    if (hasDirty) {
+      bridge.showConfirm(
+        'Pull dari GitHub?',
+        'Ada tab yang belum disimpan. Pull akan menimpa file yang sama dari GitHub (checkpoint otomatis dibuat untuk Cloud Workspace). Lanjutkan?',
+        runPull
+      );
+    } else {
+      await runPull();
+    }
+  }
+
+  async function pushGitHubRepo() {
+    const bridge = getBridge();
+    if (!bridge || !ws.activeProject) return;
+    const parsed = parseRepoFullName(ws.github.selectedRepoFullName || ws.github.projectLink?.fullName || '');
+    if (!parsed) {
+      bridge.showToast('Pilih atau tautkan repository GitHub terlebih dahulu.', 'error');
+      return;
+    }
+    const targetBranch = ws.github.selectedBranch || ws.github.projectLink?.branch || '';
+    const commitMsgInput = $('ws-github-commit-msg');
+    const message = String(commitMsgInput?.value || '').trim() || `Update ${ws.activeProject.name} dari Chat Ocong Workspace`;
+
+    ws.github.busy = true;
+    renderGitHubPanel();
+    try {
+      // Save any dirty open tab first so pushed files reflect latest edits
+      const dirtyTab = ws.openTabs.find((t) => t.dirty);
+      if (dirtyTab && ws.activeFilePath === dirtyTab.path) {
+        await saveActiveFile(true);
+      }
+
+      if (isLocalProjectActive()) {
+        const localFiles = ws.files.map((f) => {
+          const openTab = ws.openTabs.find((t) => t.path === f.path);
+          return { path: f.path, content: openTab ? openTab.draftContent : (f.content || '') };
+        });
+        const data = await bridge.apiFetch(
+          `/api/github/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/push-files`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              branch: targetBranch || undefined,
+              message,
+              files: localFiles
+            })
+          }
+        );
+        if (commitMsgInput) commitMsgInput.value = '';
+        ws.github.projectLink = {
+          projectId: ws.activeProject.id,
+          owner: data.owner,
+          repo: data.repo,
+          fullName: data.fullName,
+          branch: data.branch,
+          defaultBranch: data.defaultBranch,
+          isPrivate: Boolean(data.isPrivate),
+          lastCommitSha: data.commitSha || ''
+        };
+        logWorkspaceOutput(`GitHub Push lokal: ${data.filesPushed || localFiles.length} file ke ${data.fullName}@${data.branch} (${String(data.commitSha || '').slice(0, 7)}).`);
+        bridge.showToast(`Push berhasil (${String(data.commitSha || '').slice(0, 7)}).`, 'success');
+        return;
+      }
+
+      const data = await bridge.apiFetch(`/api/projects/${encodeURIComponent(ws.activeProject.id)}/github/push`, {
+        method: 'POST',
+        body: JSON.stringify({
+          owner: parsed.owner,
+          repo: parsed.repo,
+          branch: targetBranch || undefined,
+          message
+        })
+      });
+      if (commitMsgInput) commitMsgInput.value = '';
+      ws.github.projectLink = data.link || ws.github.projectLink;
+      logWorkspaceOutput(
+        `GitHub Push: ${data.filesPushed || 0} file di-commit ke ${data.link?.fullName || parsed.owner + '/' + parsed.repo}@${data.branch} (${String(data.commitSha || '').slice(0, 7)}).`
+      );
+      bridge.showToast(`Push berhasil (${String(data.commitSha || '').slice(0, 7)}).`, 'success');
+    } catch (err) {
+      bridge.showToast(err.message || 'Gagal push ke GitHub.', 'error');
+    } finally {
+      ws.github.busy = false;
+      renderGitHubPanel();
+      renderSourceControlHook();
+    }
+  }
+
+  async function importGitHubAsNewProject() {
+    const bridge = getBridge();
+    if (!bridge || !hasWorkspaceAccess()) return;
+    const parsed = parseRepoFullName(ws.github.selectedRepoFullName);
+    if (!parsed) {
+      bridge.showToast('Pilih repository GitHub terlebih dahulu.', 'error');
+      return;
+    }
+    ws.github.busy = true;
+    renderGitHubPanel();
+    try {
+      const data = await bridge.apiFetch('/api/github/import-project', {
+        method: 'POST',
+        body: JSON.stringify({
+          owner: parsed.owner,
+          repo: parsed.repo,
+          branch: ws.github.selectedBranch || undefined
+        })
+      });
+      ws.openTabs = [];
+      ws.activeFilePath = '';
+      ws.github.projectLink = data.link || null;
+      await refreshProjects(data.project?.id || '');
+      setExplorerTab('files');
+      logWorkspaceOutput(`Import repo GitHub "${parsed.owner}/${parsed.repo}" selesai (${data.importedCount || 0} file).`);
+      bridge.showToast(`Proyek "${data.project?.name || parsed.repo}" dibuat dari GitHub.`, 'success');
+    } catch (err) {
+      bridge.showToast(err.message || 'Gagal mengimpor repository GitHub.', 'error');
+    } finally {
+      ws.github.busy = false;
+      renderGitHubPanel();
+    }
   }
 
   function renderReopenTabButton() {
@@ -2969,55 +3517,6 @@
       });
     } catch (err) {
       bridge.showToast(err.message || 'Gagal mencari codebase.', 'error');
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Project Memory
-  // ---------------------------------------------------------------------------
-
-  async function loadProjectMemory() {
-    const bridge = getBridge();
-    if (!ws.activeProject || !hasWorkspaceAccess()) return;
-    try {
-      const data = await bridge.apiFetch(`/api/projects/${encodeURIComponent(ws.activeProject.id)}/memory`);
-      const m = data.memory || {};
-      ws.memory = m;
-      if ($('ws-mem-lang')) $('ws-mem-lang').value = m.programming_language || '';
-      if ($('ws-mem-framework')) $('ws-mem-framework').value = m.framework || '';
-      if ($('ws-mem-goal')) $('ws-mem-goal').value = m.project_goal || '';
-      if ($('ws-mem-structure')) $('ws-mem-structure').value = m.structure_summary || '';
-      const rawDeps = String(m.dependencies_json || '').trim();
-      if ($('ws-mem-deps')) $('ws-mem-deps').value = (!rawDeps || rawDeps === '[]') ? '' : rawDeps;
-      if ($('ws-mem-conventions')) $('ws-mem-conventions').value = m.coding_conventions || '';
-      if ($('ws-mem-arch')) $('ws-mem-arch').value = m.architecture_decisions || '';
-      if ($('ws-mem-prefs')) $('ws-mem-prefs').value = m.preferences || '';
-    } catch {}
-  }
-
-  async function saveProjectMemory(e) {
-    e.preventDefault();
-    const bridge = getBridge();
-    if (!ws.activeProject || !hasWorkspaceAccess()) return;
-    try {
-      const payload = {
-        programming_language: $('ws-mem-lang')?.value || '',
-        framework: $('ws-mem-framework')?.value || '',
-        project_goal: $('ws-mem-goal')?.value || '',
-        structure_summary: $('ws-mem-structure')?.value || '',
-        dependencies_json: ($('ws-mem-deps')?.value || '').trim() || '[]',
-        coding_conventions: $('ws-mem-conventions')?.value || '',
-        architecture_decisions: $('ws-mem-arch')?.value || '',
-        preferences: $('ws-mem-prefs')?.value || ''
-      };
-      const data = await bridge.apiFetch(`/api/projects/${encodeURIComponent(ws.activeProject.id)}/memory`, {
-        method: 'PUT',
-        body: JSON.stringify(payload)
-      });
-      ws.memory = data.memory;
-      bridge.showToast('Project Memory disimpan & terisolasi untuk proyek ini.', 'success');
-    } catch (err) {
-      bridge.showToast(err.message || 'Gagal menyimpan Project Memory.', 'error');
     }
   }
 
@@ -5644,6 +6143,7 @@
       { id: 'terminal-focus', label: 'Buka & Fokus Terminal Linux (Bash / Python)', group: 'Workspace', shortcut: '', action: () => { bridge.enterWorkspaceView(ws.activeProject?.id || ''); if (isDrawerTerminalLayout()) { setEditorBottomDrawer(false, 'terminal'); } else { setWorkbenchTab('preview'); setConsoleTab('terminal'); } $('ws-terminal-input')?.focus(); } },
       { id: 'agent-open', label: 'Buka Agentic Coding', group: 'Workspace', shortcut: '', action: () => { bridge.enterWorkspaceView(ws.activeProject?.id || ''); setWorkbenchTab('agent'); $('ws-agent-input')?.focus(); } },
       { id: 'intel-open', label: 'Cari Simbol & Codebase Intelligence', group: 'Workspace', shortcut: '', action: () => { bridge.enterWorkspaceView(ws.activeProject?.id || ''); setExplorerTab('intel'); $('ws-intel-search')?.focus(); } },
+      { id: 'github-open', label: 'GitHub: Hubungkan / Sync Repository', group: 'Workspace', shortcut: '', action: () => { bridge.enterWorkspaceView(ws.activeProject?.id || ''); setExplorerTab('github'); } },
       { id: 'feat-gambar', label: 'Buka Gambar & Media Lampiran', group: 'Fitur', shortcut: '', action: () => { bridge.leaveWorkspaceView(); bridge.openFeatureView('gambar'); } },
       { id: 'feat-terjadwal', label: 'Buka Audit Terjadwal', group: 'Fitur', shortcut: '', action: () => { bridge.leaveWorkspaceView(); bridge.openFeatureView('terjadwal'); } },
       { id: 'feat-pustaka', label: 'Buka Pustaka Perbaikan Kode', group: 'Fitur', shortcut: '', action: () => { bridge.leaveWorkspaceView(); bridge.openFeatureView('pustaka'); } },
@@ -5804,11 +6304,14 @@
     document.querySelectorAll('.ws-subtab[data-ws-ex]').forEach((b) => {
       b.classList.toggle('active', b.dataset.wsEx === tab);
     });
-    ['files', 'intel', 'memory', 'history'].forEach((k) => {
+    ['files', 'intel', 'github', 'history'].forEach((k) => {
       $(`ws-ex-${k}`)?.classList.toggle('hidden', k !== tab);
     });
     if (tab === 'intel') loadProjectIndex().then(() => performCodebaseSearch($('ws-intel-search')?.value || ''));
-    if (tab === 'memory') loadProjectMemory();
+    if (tab === 'github') {
+      loadGitHubStatus({ loadReposIfConnected: true });
+      loadProjectGitHubLink();
+    }
     if (tab === 'history') {
       loadCheckpoints();
       renderSourceControlHook();
@@ -6237,6 +6740,61 @@
       try { ws.zipImportState.abortController?.abort?.(); } catch {}
     }, listenerOpts);
     $('ws-export-zip-btn')?.addEventListener('click', () => { closeAllFloatingMenus(); handleExportZip(); }, listenerOpts);
+    $('ws-github-project-btn')?.addEventListener('click', () => { closeAllFloatingMenus(); setExplorerTab('github'); }, listenerOpts);
+
+    // GitHub Workspace Integration events
+    $('ws-github-connect-btn')?.addEventListener('click', connectGitHubToken, listenerOpts);
+    $('ws-github-pat-input')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        connectGitHubToken();
+      }
+    }, listenerOpts);
+    $('ws-github-oauth-btn')?.addEventListener('click', startGitHubOAuth, listenerOpts);
+    $('ws-github-disconnect-btn')?.addEventListener('click', disconnectGitHub, listenerOpts);
+    $('ws-github-refresh-repos-btn')?.addEventListener('click', loadGitHubRepos, listenerOpts);
+    $('ws-github-repo-filter')?.addEventListener('input', (e) => {
+      ws.github.repoFilter = e.target.value || '';
+      renderGitHubPanel();
+    }, listenerOpts);
+    $('ws-github-repo-select')?.addEventListener('change', async (e) => {
+      ws.github.selectedRepoFullName = e.target.value || '';
+      const parsed = parseRepoFullName(ws.github.selectedRepoFullName);
+      if (parsed) {
+        await loadGitHubBranches(parsed.owner, parsed.repo);
+      } else {
+        ws.github.branches = [];
+        renderGitHubPanel();
+      }
+    }, listenerOpts);
+    $('ws-github-branch-select')?.addEventListener('change', (e) => {
+      ws.github.selectedBranch = e.target.value || '';
+      renderGitHubPanel();
+    }, listenerOpts);
+    $('ws-github-link-btn')?.addEventListener('click', linkGitHubRepo, listenerOpts);
+    $('ws-github-unlink-btn')?.addEventListener('click', unlinkGitHubRepo, listenerOpts);
+    $('ws-github-import-new-btn')?.addEventListener('click', importGitHubAsNewProject, listenerOpts);
+    $('ws-github-pull-btn')?.addEventListener('click', pullGitHubRepo, listenerOpts);
+    $('ws-github-push-btn')?.addEventListener('click', pushGitHubRepo, listenerOpts);
+
+    window.addEventListener('message', async (event) => {
+      const data = event.data;
+      if (!data || typeof data !== 'object' || data.source !== 'ocong-github-auth') return;
+      const popup = ws.github.popup;
+      ws.github.popup = null;
+      if (popup && !popup.closed) {
+        try { popup.close(); } catch {}
+      }
+      if (data.ok && data.connected) {
+        ws.github.connected = true;
+        ws.github.account = data.account || null;
+        getBridge()?.showToast?.(`GitHub terhubung (@${data.account?.login || 'user'}).`, 'success');
+        await loadGitHubRepos();
+      } else if (data.error) {
+        getBridge()?.showToast?.(data.error, 'error');
+      }
+      renderGitHubPanel();
+    }, listenerOpts);
 
     document.querySelectorAll('.ws-layout-btn[data-ws-layout]').forEach((btn) => {
       btn.addEventListener('click', () => setWorkspaceLayout(btn.dataset.wsLayout || 'split'), listenerOpts);
@@ -6346,9 +6904,6 @@
       await performCodebaseSearch($('ws-intel-search')?.value || '');
       getBridge()?.showToast?.('Index codebase diperbarui.', 'success');
     }, listenerOpts);
-
-    // Project Memory form
-    $('ws-memory-form')?.addEventListener('submit', saveProjectMemory, listenerOpts);
 
     // Manual Checkpoint button
     $('ws-checkpoint-create-btn')?.addEventListener('click', async () => {

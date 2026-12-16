@@ -37,12 +37,6 @@
     <string name="placeholder_agent_task">Hướng dẫn chỉnh sửa nhiều tệp cho Ocong AI...</string>
     <string name="placeholder_agent_task_example">VD: Thêm kiểm tra biểu mẫu &amp; chế độ tối trong app.js</string>
     <string name="placeholder_command_palette">Tìm lệnh (lưu, xem trước, focus, zip)...</string>
-    <string name="placeholder_memory_framework">VD: PHP, React, Vanilla JS</string>
-    <string name="placeholder_memory_language">VD: TypeScript, Kotlin, PHP</string>
-    <string name="placeholder_memory_goal">Mô tả mục tiêu chính của dự án này...</string>
-    <string name="placeholder_memory_summary">Tóm tắt thư mục &amp; mô-đun chính...</string>
-    <string name="placeholder_memory_conventions">VD: 2 dấu cách, camelCase, kiểu chặt chẽ</string>
-    <string name="placeholder_memory_architecture">VD: Clean Architecture + Repository</string>
     <string name="placeholder_explorer_search">Tìm tệp, hàm hoặc nội dung mã...</string>
     <string name="placeholder_explorer_new_file">VD: src/main.js</string>
     <string name="placeholder_explorer_new_folder">VD: src/components</string>
@@ -58,4 +52,7 @@
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
     <string name="placeholder_project_chat_default_target">dự án này</string>
     <string name="placeholder_project_chat">Hỏi AI về %1$s...</string>
+    <string name="placeholder_github_pat">Dán GitHub PAT (ghp_... hoặc github_pat_...)</string>
+    <string name="placeholder_github_repo_filter">Lọc tên kho lưu trữ GitHub...</string>
+    <string name="placeholder_github_commit">Thông điệp commit (VD: Cập nhật từ Chat Ocong)</string>
 </resources>

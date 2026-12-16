@@ -37,12 +37,6 @@
     <string name="placeholder_agent_task">Instrucciones de cambio multiarchivo para Ocong AI...</string>
     <string name="placeholder_agent_task_example">Ej.: Añadir validación de formulario y modo oscuro en app.js</string>
     <string name="placeholder_command_palette">Buscar comandos (guardar, vista previa, enfoque, zip)...</string>
-    <string name="placeholder_memory_framework">Ej.: PHP, React, Vanilla JS</string>
-    <string name="placeholder_memory_language">Ej.: TypeScript, Kotlin, PHP</string>
-    <string name="placeholder_memory_goal">Describe el objetivo principal de este proyecto...</string>
-    <string name="placeholder_memory_summary">Resumen de carpetas y módulos principales...</string>
-    <string name="placeholder_memory_conventions">Ej.: 2 espacios, camelCase, tipos estrictos</string>
-    <string name="placeholder_memory_architecture">Ej.: Clean Architecture + Repository</string>
     <string name="placeholder_explorer_search">Buscar archivos, funciones o código...</string>
     <string name="placeholder_explorer_new_file">Ej.: src/main.js</string>
     <string name="placeholder_explorer_new_folder">Ej.: src/components</string>
@@ -58,4 +52,7 @@
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
     <string name="placeholder_project_chat_default_target">este proyecto</string>
     <string name="placeholder_project_chat">Pregunta a la IA sobre %1$s...</string>
+    <string name="placeholder_github_pat">Pega tu PAT de GitHub (ghp_... o github_pat_...)</string>
+    <string name="placeholder_github_repo_filter">Filtrar repositorio de GitHub...</string>
+    <string name="placeholder_github_commit">Mensaje de commit (ej. Actualización desde Chat Ocong)</string>
 </resources>

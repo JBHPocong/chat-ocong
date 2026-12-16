@@ -37,12 +37,6 @@
     <string name="placeholder_agent_task">Ocong AI용 다중 파일 변경 지침...</string>
     <string name="placeholder_agent_task_example">예: app.js에 폼 검증 및 다크 토글 추가</string>
     <string name="placeholder_command_palette">명령 검색 (저장, 미리보기, 포커스, zip)...</string>
-    <string name="placeholder_memory_framework">예: PHP, React, Vanilla JS</string>
-    <string name="placeholder_memory_language">예: TypeScript, Kotlin, PHP</string>
-    <string name="placeholder_memory_goal">이 프로젝트의 주요 목표를 설명하세요...</string>
-    <string name="placeholder_memory_summary">주요 폴더 및 모듈 요약...</string>
-    <string name="placeholder_memory_conventions">예: 공백 2칸, camelCase, 엄격한 타입</string>
-    <string name="placeholder_memory_architecture">예: Clean Architecture + Repository</string>
     <string name="placeholder_explorer_search">파일, 함수 또는 코드 내용 검색...</string>
     <string name="placeholder_explorer_new_file">예: src/main.js</string>
     <string name="placeholder_explorer_new_folder">예: src/components</string>
@@ -58,4 +52,7 @@
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
     <string name="placeholder_project_chat_default_target">이 프로젝트</string>
     <string name="placeholder_project_chat">%1$s에 대해 AI에게 질문...</string>
+    <string name="placeholder_github_pat">GitHub PAT 붙여넣기 (ghp_... 또는 github_pat_...)</string>
+    <string name="placeholder_github_repo_filter">GitHub 저장소 이름 필터링...</string>
+    <string name="placeholder_github_commit">커밋 메시지 (예: Chat Ocong에서 업데이트)</string>
 </resources>

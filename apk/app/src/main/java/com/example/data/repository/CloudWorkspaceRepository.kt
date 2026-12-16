@@ -18,7 +18,19 @@ import com.example.core.network.CreateProjectFileRequest
 import com.example.core.network.CreateProjectRequest
 import com.example.core.network.DuplicateFileRequest
 import com.example.core.network.FileVersionDto
+import com.example.core.network.GitHubBranchesResponse
+import com.example.core.network.GitHubConnectRequest
+import com.example.core.network.GitHubImportProjectRequest
+import com.example.core.network.GitHubImportProjectResponse
+import com.example.core.network.GitHubProjectLinkDto
+import com.example.core.network.GitHubPullRequest
+import com.example.core.network.GitHubPullResponse
+import com.example.core.network.GitHubPushRequest
+import com.example.core.network.GitHubPushResponse
+import com.example.core.network.GitHubRepoDto
+import com.example.core.network.GitHubStatusResponse
 import com.example.core.network.ImportZipRequest
+import com.example.core.network.LinkGitHubRepoRequest
 import com.example.core.network.NetworkClient
 import com.example.core.network.PatchOperationDto
 import com.example.core.network.PhpPreviewRequest
@@ -27,7 +39,6 @@ import com.example.core.network.ProjectCheckpointDto
 import com.example.core.network.ProjectDto
 import com.example.core.network.ProjectFileDto
 import com.example.core.network.ProjectIndexResponse
-import com.example.core.network.ProjectMemoryDto
 import com.example.core.network.ProjectSearchResponse
 import com.example.core.network.ProjectSingleResponse
 import com.example.core.network.RestoreVersionRequest
@@ -395,12 +406,6 @@ class CloudWorkspaceRepository(
   suspend fun searchProject(projectId: String, query: String): Result<ProjectSearchResponse> =
     safeApiCall { api.searchProjectCloud(projectId, query) }
 
-  suspend fun getProjectMemory(projectId: String): Result<ProjectMemoryDto> =
-    safeApiCall { api.getProjectMemory(projectId).memory ?: ProjectMemoryDto() }
-
-  suspend fun updateProjectMemory(projectId: String, memory: ProjectMemoryDto): Result<ProjectMemoryDto> =
-    safeApiCall { api.updateProjectMemory(projectId, memory).memory ?: memory }
-
   suspend fun getCheckpoints(projectId: String): Result<List<ProjectCheckpointDto>> =
     safeApiCall { api.getCheckpoints(projectId).checkpoints }
 
@@ -633,6 +638,106 @@ class CloudWorkspaceRepository(
     appliedPaths: List<String>,
   ): Result<String> =
     safeApiCall { api.runAgentReview(AgentReviewRequest(projectId, runId, appliedPaths)).review }
+
+  // -------------------- GitHub Workspace Integration --------------------
+
+  suspend fun getGitHubStatus(): Result<GitHubStatusResponse> =
+    safeApiCall { api.getGitHubStatus() }
+
+  suspend fun connectGitHubToken(token: String): Result<GitHubStatusResponse> =
+    safeApiCall { api.connectGitHubToken(GitHubConnectRequest(token = token.trim())) }
+
+  suspend fun disconnectGitHub(): Result<GitHubStatusResponse> =
+    safeApiCall { api.disconnectGitHub() }
+
+  suspend fun listGitHubRepos(query: String = "", page: Int = 1): Result<List<GitHubRepoDto>> =
+    safeApiCall { api.listGitHubRepos(query = query.trim().ifEmpty { null }, page = page).repos }
+
+  suspend fun listGitHubBranches(owner: String, repo: String): Result<GitHubBranchesResponse> =
+    safeApiCall { api.listGitHubBranches(owner = owner.trim(), repo = repo.trim()) }
+
+  suspend fun getProjectGitHubLink(projectId: String): Result<GitHubProjectLinkDto?> =
+    safeApiCall { api.getProjectGitHubLink(projectId).link }
+
+  suspend fun linkProjectGitHub(
+    projectId: String,
+    owner: String,
+    repo: String,
+    branch: String? = null,
+  ): Result<GitHubProjectLinkDto?> =
+    safeApiCall {
+      api.linkProjectGitHub(
+        projectId = projectId,
+        body = LinkGitHubRepoRequest(
+          owner = owner.trim(),
+          repo = repo.trim(),
+          branch = branch?.trim()?.ifEmpty { null },
+        ),
+      ).link
+    }
+
+  suspend fun unlinkProjectGitHub(projectId: String): Result<Unit> =
+    safeApiCall {
+      api.unlinkProjectGitHub(projectId)
+      Unit
+    }
+
+  suspend fun pullProjectGitHub(
+    projectId: String,
+    owner: String? = null,
+    repo: String? = null,
+    branch: String? = null,
+    replaceAll: Boolean = false,
+  ): Result<GitHubPullResponse> =
+    safeApiCall {
+      api.pullProjectGitHub(
+        projectId = projectId,
+        body = GitHubPullRequest(
+          owner = owner?.trim()?.ifEmpty { null },
+          repo = repo?.trim()?.ifEmpty { null },
+          branch = branch?.trim()?.ifEmpty { null },
+          replaceAll = replaceAll,
+        ),
+      )
+    }
+
+  suspend fun pushProjectGitHub(
+    projectId: String,
+    owner: String? = null,
+    repo: String? = null,
+    branch: String? = null,
+    message: String = "",
+    deleteMissing: Boolean = false,
+  ): Result<GitHubPushResponse> =
+    safeApiCall {
+      api.pushProjectGitHub(
+        projectId = projectId,
+        body = GitHubPushRequest(
+          owner = owner?.trim()?.ifEmpty { null },
+          repo = repo?.trim()?.ifEmpty { null },
+          branch = branch?.trim()?.ifEmpty { null },
+          message = message.trim(),
+          deleteMissing = deleteMissing,
+        ),
+      )
+    }
+
+  suspend fun importGitHubProject(
+    owner: String,
+    repo: String,
+    branch: String? = null,
+    projectName: String? = null,
+  ): Result<GitHubImportProjectResponse> =
+    safeApiCall {
+      api.importGitHubProject(
+        GitHubImportProjectRequest(
+          owner = owner.trim(),
+          repo = repo.trim(),
+          branch = branch?.trim()?.ifEmpty { null },
+          projectName = projectName?.trim()?.ifEmpty { null },
+        ),
+      )
+    }
 
   private suspend fun <T> safeApiCall(block: suspend () -> T): Result<T> =
     try {

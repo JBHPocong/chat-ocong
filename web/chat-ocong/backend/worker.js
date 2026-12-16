@@ -48,6 +48,17 @@ import {
   executeRegisteredToolCall
 } from './tool-registry.js';
 import {
+  isValidGitHubOwner,
+  isValidGitHubRepo,
+  isValidGitHubBranch,
+  fetchGitHubUser,
+  listGitHubRepos,
+  fetchGitHubRepoInfo,
+  listGitHubBranches,
+  pullGitHubRepoFiles,
+  pushWorkspaceFilesToGitHub
+} from './github-workspace.js';
+import {
   DEFAULT_NVIDIA_MAX_TOOL_ROUNDS,
   TASK_CATEGORIES,
   NVIDIA_DIAGNOSTIC_CODES,
@@ -1829,6 +1840,8 @@ async function ensureD1Schema(env) {
           await env.DB.prepare('SELECT vector_synced FROM rag_documents LIMIT 1').first();
           await env.DB.prepare('SELECT embedding_json FROM rag_chunks LIMIT 1').first();
           await env.DB.prepare('SELECT id FROM terminal_history LIMIT 1').first();
+          await env.DB.prepare('SELECT user_id FROM user_github_connections LIMIT 1').first();
+          await env.DB.prepare('SELECT project_id FROM project_github_links LIMIT 1').first();
           d1SchemaReadyDbs.add(env.DB);
           return;
         } catch {
@@ -2168,26 +2181,6 @@ async function ensureD1Schema(env) {
         await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_file_versions_file_created ON project_file_versions(file_id, created_at DESC)`).run();
 
         await env.DB.prepare(
-          `CREATE TABLE IF NOT EXISTS project_memory (
-             id TEXT PRIMARY KEY,
-             project_id TEXT NOT NULL,
-             user_id INTEGER NOT NULL,
-             programming_language TEXT DEFAULT '',
-             framework TEXT DEFAULT '',
-             structure_summary TEXT DEFAULT '',
-             dependencies_json TEXT DEFAULT '[]',
-             coding_conventions TEXT DEFAULT '',
-             project_goal TEXT DEFAULT '',
-             architecture_decisions TEXT DEFAULT '',
-             preferences TEXT DEFAULT '',
-             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-             UNIQUE(project_id, user_id),
-             FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
-             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-           )`
-        ).run();
-
-        await env.DB.prepare(
           `CREATE TABLE IF NOT EXISTS project_checkpoints (
              id TEXT PRIMARY KEY,
              project_id TEXT NOT NULL,
@@ -2387,6 +2380,39 @@ async function ensureD1Schema(env) {
         ).run();
         await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_user_identities_user ON user_identities(user_id)`).run();
         await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_user_identities_provider_email ON user_identities(provider, email)`).run();
+
+        await env.DB.prepare(
+          `CREATE TABLE IF NOT EXISTS user_github_connections (
+             user_id INTEGER PRIMARY KEY,
+             github_user_id TEXT NOT NULL DEFAULT '',
+             github_login TEXT NOT NULL,
+             avatar_url TEXT DEFAULT '',
+             token_enc TEXT NOT NULL,
+             token_hint TEXT DEFAULT '',
+             scope TEXT DEFAULT '',
+             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+           )`
+        ).run();
+
+        await env.DB.prepare(
+          `CREATE TABLE IF NOT EXISTS project_github_links (
+             project_id TEXT PRIMARY KEY,
+             user_id INTEGER NOT NULL,
+             owner TEXT NOT NULL,
+             repo TEXT NOT NULL,
+             full_name TEXT NOT NULL,
+             branch TEXT NOT NULL DEFAULT 'main',
+             default_branch TEXT NOT NULL DEFAULT 'main',
+             is_private INTEGER NOT NULL DEFAULT 0,
+             last_commit_sha TEXT DEFAULT '',
+             last_synced_at DATETIME,
+             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+             FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+           )`
+        ).run();
+        await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_project_github_links_user ON project_github_links(user_id, updated_at DESC)`).run();
 
         await ensureExternalRagSchema(env.DB);
         await ensureUnifiedIdentitiesBackfilledD1(env.DB);
@@ -6010,18 +6036,11 @@ async function handleChatStream(request, env, user, origin, extraHeaders = {}) {
     ? OCONG_ADMIN_SYSTEM_PROMPT
     : ((isProPlan || isByokActive) ? OCONG_PREMIUM_SYSTEM_PROMPT : OCONG_SYSTEM_PROMPT);
 
-  let projMemory = null;
   let projectCodebaseContext = '';
   if (linkedProject && hasCodingAccess) {
-    const [memRow, projFilesRes] = await Promise.all([
-      env.DB.prepare(
-        'SELECT programming_language, framework, structure_summary, dependencies_json, coding_conventions, project_goal, architecture_decisions, preferences FROM project_memory WHERE project_id = ? AND user_id = ?'
-      ).bind(linkedProject.id, user.id).first(),
-      env.DB.prepare(
-        'SELECT id, path, content, language, size_bytes, updated_at FROM project_files WHERE project_id = ? AND user_id = ? ORDER BY path ASC'
-      ).bind(linkedProject.id, user.id).all()
-    ]);
-    projMemory = memRow || null;
+    const projFilesRes = await env.DB.prepare(
+      'SELECT id, path, content, language, size_bytes, updated_at FROM project_files WHERE project_id = ? AND user_id = ? ORDER BY path ASC'
+    ).bind(linkedProject.id, user.id).all();
     const projFiles = projFilesRes?.results || [];
     if (projFiles.length > 0) {
       const idx = buildProjectIndex(projFiles);
@@ -6248,7 +6267,6 @@ async function handleChatStream(request, env, user, origin, extraHeaders = {}) {
   effectiveSystemPrompt = buildUnifiedContext({
     baseSystemPrompt,
     memoryItems,
-    projectMemory: projMemory,
     projectName: linkedProject?.name || '',
     projectCodebaseContext,
     externalRagNotes: combinedExternalRagNotes,
@@ -8303,19 +8321,6 @@ async function handleProjectsCollection(request, env, user, origin, extraHeaders
         .run();
     }
 
-    await env.DB.prepare(
-      `INSERT INTO project_memory (id, project_id, user_id, programming_language, framework, structure_summary, project_goal)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).bind(
-      generateId('pmem'),
-      projectId,
-      user.id,
-      template === 'node' ? 'JavaScript (Node.js)' : 'HTML / CSS / JavaScript',
-      template === 'node' ? 'Node.js ESM' : 'Vanilla Web',
-      starterFiles.map((f) => f.path).join(', '),
-      description || name
-    ).run();
-
     const project = await getOwnedProjectD1(env, projectId, user.id);
     const filesRes = await env.DB.prepare('SELECT id, project_id, path, content, language, size_bytes, updated_at FROM project_files WHERE project_id = ? ORDER BY path ASC')
       .bind(projectId)
@@ -8365,16 +8370,10 @@ async function handleProjectDetail(request, env, user, projectId, origin, extraH
     )
       .bind(project.id, user.id)
       .all();
-    const memory = await env.DB.prepare(
-      'SELECT * FROM project_memory WHERE project_id = ? AND user_id = ?'
-    )
-      .bind(project.id, user.id)
-      .first();
     return jsonResponse(
       {
         project,
-        files: filesRes.results || [],
-        memory: memory || null
+        files: filesRes.results || []
       },
       200,
       origin,
@@ -9120,6 +9119,620 @@ async function handleProjectExportZip(env, user, projectId, origin, extraHeaders
   });
 }
 
+function getGitHubOAuthConfigWorker(env) {
+  const clientId = String(env.GITHUB_CLIENT_ID || '').trim();
+  const clientSecret = String(env.GITHUB_CLIENT_SECRET || '').trim();
+  if (!clientId || !clientSecret) return null;
+  return { clientId, clientSecret };
+}
+
+function buildGitHubCallbackResponseWorker(statusCode, targetOrigin, payload, heading, description) {
+  const nonceBytes = new Uint8Array(16);
+  crypto.getRandomValues(nonceBytes);
+  const nonce = Array.from(nonceBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const safeJson = JSON.stringify({
+    targetOrigin: targetOrigin || null,
+    payload: { source: 'ocong-github-auth', ...payload }
+  })
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026');
+  const html = `<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hubungkan GitHub — Chat Ocong</title>
+  <style nonce="${nonce}">
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#0f0f10;color:#ececec;font-family:system-ui,-apple-system,sans-serif}
+    .card{width:100%;max-width:380px;background:#17171a;border:1px solid #2e2e34;border-radius:14px;padding:24px;text-align:center}
+    h1{margin:0 0 8px;font-size:18px;font-weight:700}
+    p{margin:0 0 18px;font-size:14px;line-height:1.5;color:#a1a1aa}
+    button{padding:10px 18px;border-radius:8px;border:1px solid #3f3f46;background:#26262b;color:#fff;font-size:13.5px;font-weight:600;cursor:pointer}
+    button:hover{background:#323239}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${escapeHtmlSafe(heading)}</h1>
+    <p>${escapeHtmlSafe(description)}</p>
+    <button type="button" id="close-btn">Tutup Jendela</button>
+  </div>
+  <script type="application/json" id="gh-oauth-result">${safeJson}</script>
+  <script nonce="${nonce}">
+    (function () {
+      var closeBtn = document.getElementById('close-btn');
+      if (closeBtn) closeBtn.addEventListener('click', function () { window.close(); });
+      try {
+        var raw = document.getElementById('gh-oauth-result').textContent || '{}';
+        var data = JSON.parse(raw);
+        if (window.opener && !window.opener.closed && data.targetOrigin) {
+          window.opener.postMessage(data.payload, data.targetOrigin);
+          setTimeout(function () { window.close(); }, 150);
+        }
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>`;
+  return new Response(html, {
+    status: statusCode,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none';`
+    }
+  });
+}
+
+function escapeHtmlSafe(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatSafeGitHubAccountD1(row) {
+  if (!row || !row.github_login) return null;
+  return {
+    githubUserId: String(row.github_user_id || ''),
+    login: String(row.github_login || ''),
+    avatarUrl: String(row.avatar_url || ''),
+    scope: String(row.scope || ''),
+    tokenHint: String(row.token_hint || ''),
+    updatedAt: String(row.updated_at || '')
+  };
+}
+
+function formatProjectGitHubLinkD1(row) {
+  if (!row || !row.owner || !row.repo) return null;
+  return {
+    projectId: String(row.project_id || ''),
+    owner: String(row.owner || ''),
+    repo: String(row.repo || ''),
+    fullName: String(row.full_name || `${row.owner}/${row.repo}`),
+    branch: String(row.branch || 'main'),
+    defaultBranch: String(row.default_branch || 'main'),
+    isPrivate: Boolean(row.is_private),
+    lastCommitSha: String(row.last_commit_sha || ''),
+    lastSyncedAt: row.last_synced_at ? String(row.last_synced_at) : null,
+    updatedAt: row.updated_at ? String(row.updated_at) : null
+  };
+}
+
+async function resolveUserGitHubTokenD1(env, userId) {
+  const row = await env.DB.prepare('SELECT * FROM user_github_connections WHERE user_id = ?').bind(userId).first();
+  if (!row || !row.token_enc) return null;
+  try {
+    const token = await decryptByokApiKey(String(row.token_enc), userId, resolveByokEncryptionEnv(env));
+    if (!token) return null;
+    return { token, row };
+  } catch {
+    return null;
+  }
+}
+
+async function upsertUserGitHubConnectionD1(env, userId, token, ghUser) {
+  const encToken = await encryptByokApiKey(token, userId, resolveByokEncryptionEnv(env));
+  const hint = maskApiKey(token);
+  await env.DB.prepare(
+    `INSERT INTO user_github_connections (user_id, github_user_id, github_login, avatar_url, token_enc, token_hint, scope, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+     ON CONFLICT(user_id) DO UPDATE SET
+       github_user_id = excluded.github_user_id,
+       github_login = excluded.github_login,
+       avatar_url = excluded.avatar_url,
+       token_enc = excluded.token_enc,
+       token_hint = excluded.token_hint,
+       scope = excluded.scope,
+       updated_at = CURRENT_TIMESTAMP`
+  ).bind(userId, ghUser.githubUserId, ghUser.login, ghUser.avatarUrl, encToken, hint, ghUser.scope || '').run();
+  return await env.DB.prepare('SELECT * FROM user_github_connections WHERE user_id = ?').bind(userId).first();
+}
+
+function pickWorkspaceEntryFileD1(files, currentEntry = '') {
+  const paths = new Set((files || []).map((f) => f.path));
+  if (currentEntry && paths.has(currentEntry)) return currentEntry;
+  const preferred = [
+    'index.html', 'src/index.html', 'public/index.html', 'index.php',
+    'src/App.tsx', 'src/App.jsx', 'src/main.ts', 'src/index.js', 'index.js', 'app.js', 'README.md'
+  ];
+  for (const p of preferred) {
+    if (paths.has(p)) return p;
+  }
+  const htmlFirst = (files || []).find((f) => /\.html?$/i.test(f.path));
+  if (htmlFirst) return htmlFirst.path;
+  return files?.[0]?.path || 'index.html';
+}
+
+async function handleGitHubOAuthCallbackD1(url, env) {
+  await ensureD1Schema(env);
+  const ghCfg = getGitHubOAuthConfigWorker(env);
+  const rawState = String(url.searchParams.get('state') || '').trim();
+  const oauthError = String(url.searchParams.get('error') || '').trim();
+  const code = String(url.searchParams.get('code') || '').trim();
+
+  const stateData = env.JWT_SECRET
+    ? await verifyScopedToken(rawState, 'github_oauth_state', env.JWT_SECRET)
+    : null;
+  const allowedOrigins = parseAllowedOrigins(env);
+  const stateOriginOk = Boolean(
+    stateData?.clientOrigin &&
+    (stateData.clientOrigin === url.origin || allowedOrigins.includes(stateData.clientOrigin))
+  );
+  if (!stateData || !stateData.userId || !stateOriginOk) {
+    return buildGitHubCallbackResponseWorker(
+      400,
+      null,
+      { ok: false, error: 'Sesi otorisasi GitHub tidak valid atau kedaluwarsa.' },
+      'Sesi GitHub Tidak Valid',
+      'State otorisasi GitHub kedaluwarsa. Tutup jendela ini dan coba hubungkan ulang.'
+    );
+  }
+  const targetOrigin = stateData.clientOrigin;
+  if (oauthError || !code) {
+    return buildGitHubCallbackResponseWorker(
+      400,
+      targetOrigin,
+      { ok: false, error: oauthError === 'access_denied' ? 'Akses GitHub dibatalkan.' : 'Kode OAuth GitHub tidak diterima.' },
+      'Otorisasi Dibatalkan',
+      'Penautan akun GitHub dibatalkan atau gagal.'
+    );
+  }
+  if (!ghCfg) {
+    return buildGitHubCallbackResponseWorker(
+      503,
+      targetOrigin,
+      { ok: false, error: 'GitHub OAuth belum dikonfigurasi di server.' },
+      'Konfigurasi Belum Lengkap',
+      'GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET belum tersedia di server.'
+    );
+  }
+  try {
+    const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_id: ghCfg.clientId,
+        client_secret: ghCfg.clientSecret,
+        code,
+        redirect_uri: stateData.redirectUri
+      })
+    });
+    const tokenData = await tokenRes.json().catch(() => ({}));
+    const accessToken = String(tokenData?.access_token || '').trim();
+    if (!tokenRes.ok || !accessToken) {
+      throw new Error(tokenData?.error_description || 'Gagal menukar kode OAuth GitHub.');
+    }
+    const ghUser = await fetchGitHubUser(accessToken);
+    if (tokenData.scope && !ghUser.scope) ghUser.scope = String(tokenData.scope);
+    const saved = await upsertUserGitHubConnectionD1(env, Number(stateData.userId), accessToken, ghUser);
+    return buildGitHubCallbackResponseWorker(
+      200,
+      targetOrigin,
+      { ok: true, connected: true, account: formatSafeGitHubAccountD1(saved) },
+      'GitHub Terhubung',
+      `Akun @${ghUser.login} berhasil dihubungkan ke Chat Ocong Workspace.`
+    );
+  } catch (err) {
+    return buildGitHubCallbackResponseWorker(
+      400,
+      targetOrigin,
+      { ok: false, error: err instanceof Error ? err.message : 'Gagal menghubungkan GitHub.' },
+      'Gagal Menghubungkan GitHub',
+      err instanceof Error ? err.message : 'Terjadi kesalahan saat menukar token GitHub.'
+    );
+  }
+}
+
+async function handleGitHubAccountRoutesD1(request, url, env, user, origin, authHeaders = {}) {
+  await ensureD1Schema(env);
+  const path = url.pathname;
+
+  if (path === '/api/github/status' && request.method === 'GET') {
+    const row = await env.DB.prepare(
+      'SELECT user_id, github_user_id, github_login, avatar_url, token_hint, scope, updated_at FROM user_github_connections WHERE user_id = ?'
+    ).bind(user.id).first();
+    const account = formatSafeGitHubAccountD1(row);
+    return jsonResponse({
+      ok: true,
+      connected: Boolean(account),
+      account,
+      oauthAvailable: Boolean(getGitHubOAuthConfigWorker(env))
+    }, 200, origin, env, authHeaders);
+  }
+
+  if (path === '/api/github/connect' && request.method === 'POST') {
+    const body = await request.json().catch(() => null);
+    const rawToken = String(body?.token || '').trim();
+    if (!rawToken) {
+      return jsonResponse({ error: 'Personal Access Token (PAT) GitHub wajib diisi.' }, 400, origin, env, authHeaders);
+    }
+    try {
+      const ghUser = await fetchGitHubUser(rawToken);
+      const saved = await upsertUserGitHubConnectionD1(env, user.id, rawToken, ghUser);
+      return jsonResponse({
+        ok: true,
+        connected: true,
+        account: formatSafeGitHubAccountD1(saved),
+        oauthAvailable: Boolean(getGitHubOAuthConfigWorker(env))
+      }, 200, origin, env, authHeaders);
+    } catch (err) {
+      const status = Number(err?.statusCode || 400);
+      return jsonResponse({ error: err instanceof Error ? err.message : 'Gagal menghubungkan akun GitHub.' }, status, origin, env, authHeaders);
+    }
+  }
+
+  if (path === '/api/github/disconnect' && request.method === 'DELETE') {
+    await env.DB.prepare('DELETE FROM user_github_connections WHERE user_id = ?').bind(user.id).run();
+    return jsonResponse({ ok: true, connected: false, account: null }, 200, origin, env, authHeaders);
+  }
+
+  if (path === '/api/github/oauth/url' && request.method === 'GET') {
+    const ghCfg = getGitHubOAuthConfigWorker(env);
+    if (!ghCfg) {
+      return jsonResponse({ error: 'GitHub OAuth di server belum dikonfigurasi. Gunakan Personal Access Token (PAT) GitHub.' }, 503, origin, env, authHeaders);
+    }
+    const redirectUri = `${url.origin}/api/github/oauth/callback`;
+    const allowedOrigins = parseAllowedOrigins(env);
+    const requestedOrigin = String(url.searchParams.get('clientOrigin') || origin || '').trim();
+    let clientOrigin = allowedOrigins[0] || url.origin;
+    if (requestedOrigin) {
+      try {
+        const parsed = new URL(requestedOrigin).origin;
+        if (parsed === url.origin || allowedOrigins.includes(parsed)) clientOrigin = parsed;
+      } catch {}
+    }
+    const stateToken = await signScopedToken({
+      typ: 'github_oauth_state',
+      userId: user.id,
+      clientOrigin,
+      redirectUri
+    }, 600, env.JWT_SECRET);
+    const authUrl = new URL('https://github.com/login/oauth/authorize');
+    authUrl.searchParams.set('client_id', ghCfg.clientId);
+    authUrl.searchParams.set('redirect_uri', redirectUri);
+    authUrl.searchParams.set('scope', 'repo read:user');
+    authUrl.searchParams.set('state', stateToken);
+    return jsonResponse({ url: authUrl.toString() }, 200, origin, env, authHeaders);
+  }
+
+  if (path === '/api/github/repos' && request.method === 'GET') {
+    const conn = await resolveUserGitHubTokenD1(env, user.id);
+    if (!conn) return jsonResponse({ error: 'Akun GitHub belum dihubungkan.' }, 400, origin, env, authHeaders);
+    try {
+      const query = String(url.searchParams.get('q') || '').trim();
+      const page = Number(url.searchParams.get('page') || 1);
+      const repos = await listGitHubRepos(conn.token, { query, page });
+      return jsonResponse({ ok: true, repos }, 200, origin, env, authHeaders);
+    } catch (err) {
+      return jsonResponse({ error: err instanceof Error ? err.message : 'Gagal mengambil repository GitHub.' }, Number(err?.statusCode || 502), origin, env, authHeaders);
+    }
+  }
+
+  const branchesMatch = path.match(/^\/api\/github\/repos\/([^/]+)\/([^/]+)\/branches$/);
+  if (branchesMatch && request.method === 'GET') {
+    const conn = await resolveUserGitHubTokenD1(env, user.id);
+    if (!conn) return jsonResponse({ error: 'Akun GitHub belum dihubungkan.' }, 400, origin, env, authHeaders);
+    const owner = decodeURIComponent(branchesMatch[1]);
+    const repo = decodeURIComponent(branchesMatch[2]);
+    try {
+      const data = await listGitHubBranches(conn.token, owner, repo);
+      return jsonResponse({ ok: true, repo: data.repo, branches: data.branches }, 200, origin, env, authHeaders);
+    } catch (err) {
+      return jsonResponse({ error: err instanceof Error ? err.message : 'Gagal mengambil daftar branch GitHub.' }, Number(err?.statusCode || 502), origin, env, authHeaders);
+    }
+  }
+
+  const pullFilesMatch = path.match(/^\/api\/github\/repos\/([^/]+)\/([^/]+)\/pull-files$/);
+  if (pullFilesMatch && request.method === 'POST') {
+    const conn = await resolveUserGitHubTokenD1(env, user.id);
+    if (!conn) return jsonResponse({ error: 'Akun GitHub belum dihubungkan.' }, 400, origin, env, authHeaders);
+    const owner = decodeURIComponent(pullFilesMatch[1]);
+    const repo = decodeURIComponent(pullFilesMatch[2]);
+    const body = await request.json().catch(() => ({}));
+    try {
+      const pulled = await pullGitHubRepoFiles(conn.token, { owner, repo, branch: String(body?.branch || '').trim() });
+      return jsonResponse({ ok: true, ...pulled }, 200, origin, env, authHeaders);
+    } catch (err) {
+      return jsonResponse({ error: err instanceof Error ? err.message : 'Gagal menarik file dari GitHub.' }, Number(err?.statusCode || 502), origin, env, authHeaders);
+    }
+  }
+
+  const pushFilesMatch = path.match(/^\/api\/github\/repos\/([^/]+)\/([^/]+)\/push-files$/);
+  if (pushFilesMatch && request.method === 'POST') {
+    const conn = await resolveUserGitHubTokenD1(env, user.id);
+    if (!conn) return jsonResponse({ error: 'Akun GitHub belum dihubungkan.' }, 400, origin, env, authHeaders);
+    const owner = decodeURIComponent(pushFilesMatch[1]);
+    const repo = decodeURIComponent(pushFilesMatch[2]);
+    const body = await request.json().catch(() => ({}));
+    try {
+      const pushed = await pushWorkspaceFilesToGitHub(conn.token, {
+        owner,
+        repo,
+        branch: String(body?.branch || '').trim(),
+        message: String(body?.message || '').trim(),
+        files: Array.isArray(body?.files) ? body.files : [],
+        deleteMissing: Boolean(body?.deleteMissing)
+      });
+      return jsonResponse({ ok: true, ...pushed }, 200, origin, env, authHeaders);
+    } catch (err) {
+      return jsonResponse({ error: err instanceof Error ? err.message : 'Gagal push file ke GitHub.' }, Number(err?.statusCode || 502), origin, env, authHeaders);
+    }
+  }
+
+  if (path === '/api/github/import-project' && request.method === 'POST') {
+    const conn = await resolveUserGitHubTokenD1(env, user.id);
+    if (!conn) return jsonResponse({ error: 'Hubungkan akun GitHub Anda terlebih dahulu.' }, 400, origin, env, authHeaders);
+    const body = await request.json().catch(() => ({}));
+    const owner = String(body?.owner || '').trim();
+    const repo = String(body?.repo || '').trim();
+    const branch = String(body?.branch || '').trim();
+    const customName = String(body?.projectName || '').trim().slice(0, 80);
+    if (!isValidGitHubOwner(owner) || !isValidGitHubRepo(repo)) {
+      return jsonResponse({ error: 'Owner dan repository GitHub tidak valid.' }, 400, origin, env, authHeaders);
+    }
+    try {
+      const pulled = await pullGitHubRepoFiles(conn.token, { owner, repo, branch });
+      const projectId = generateId('proj');
+      const projectName = (customName || `${pulled.owner}/${pulled.repo}`).slice(0, 80);
+      const starterFiles = pulled.files.length > 0
+        ? pulled.files
+        : [{
+            path: 'README.md',
+            content: `# ${pulled.fullName}\n\nRepository GitHub kosong diimport ke Chat Ocong Workspace.\n`,
+            language: 'markdown',
+            size_bytes: 0
+          }];
+      const entryFile = pickWorkspaceEntryFileD1(starterFiles);
+
+      await env.DB.prepare('INSERT INTO projects (id, user_id, name, description, entry_file) VALUES (?, ?, ?, ?, ?)')
+        .bind(projectId, user.id, projectName, `GitHub: ${pulled.fullName} (${pulled.branch})`, entryFile)
+        .run();
+
+      for (const f of starterFiles) {
+        const sizeBytes = new TextEncoder().encode(String(f.content || '')).byteLength;
+        await env.DB.prepare(
+          'INSERT INTO project_files (id, project_id, user_id, path, content, language, size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        ).bind(generateId('pf'), projectId, user.id, f.path, f.content, f.language || detectLanguageFromPath(f.path), sizeBytes).run();
+      }
+
+      await env.DB.prepare(
+        `INSERT INTO project_github_links (project_id, user_id, owner, repo, full_name, branch, default_branch, is_private, last_commit_sha, last_synced_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+      ).bind(
+        projectId, user.id, pulled.owner, pulled.repo, pulled.fullName, pulled.branch,
+        pulled.defaultBranch, pulled.isPrivate ? 1 : 0, pulled.commitSha || ''
+      ).run();
+
+      const project = await getOwnedProjectD1(env, projectId, user.id);
+      const filesRes = await env.DB.prepare('SELECT id, project_id, path, content, language, size_bytes, updated_at FROM project_files WHERE project_id = ? ORDER BY path ASC')
+        .bind(projectId).all();
+      const linkRow = await env.DB.prepare('SELECT * FROM project_github_links WHERE project_id = ? AND user_id = ?')
+        .bind(projectId, user.id).first();
+
+      return jsonResponse({
+        ok: true,
+        project,
+        files: filesRes.results || [],
+        link: formatProjectGitHubLinkD1(linkRow),
+        commitSha: pulled.commitSha,
+        importedCount: pulled.files.length,
+        skippedCount: pulled.skipped.length
+      }, 201, origin, env, authHeaders);
+    } catch (err) {
+      return jsonResponse({ error: err instanceof Error ? err.message : 'Gagal mengimpor repository GitHub.' }, Number(err?.statusCode || 502), origin, env, authHeaders);
+    }
+  }
+
+  return jsonResponse({ error: 'Endpoint GitHub tidak ditemukan.' }, 404, origin, env, authHeaders);
+}
+
+async function handleProjectGitHubRoutesD1(request, env, user, projectId, subAction, origin, authHeaders = {}) {
+  await ensureD1Schema(env);
+  const project = await getOwnedProjectD1(env, projectId, user.id);
+  if (!project) return jsonResponse({ error: 'Project tidak ditemukan.' }, 404, origin, env, authHeaders);
+
+  if (!subAction && request.method === 'GET') {
+    const linkRow = await env.DB.prepare('SELECT * FROM project_github_links WHERE project_id = ? AND user_id = ?')
+      .bind(project.id, user.id).first();
+    return jsonResponse({ ok: true, link: formatProjectGitHubLinkD1(linkRow) }, 200, origin, env, authHeaders);
+  }
+
+  if (subAction === 'link' && request.method === 'DELETE') {
+    await env.DB.prepare('DELETE FROM project_github_links WHERE project_id = ? AND user_id = ?').bind(project.id, user.id).run();
+    return jsonResponse({ ok: true, link: null }, 200, origin, env, authHeaders);
+  }
+
+  const conn = await resolveUserGitHubTokenD1(env, user.id);
+  if (!conn) return jsonResponse({ error: 'Hubungkan akun GitHub Anda terlebih dahulu.' }, 400, origin, env, authHeaders);
+
+  if (subAction === 'link' && request.method === 'PUT') {
+    const body = await request.json().catch(() => ({}));
+    const owner = String(body?.owner || '').trim();
+    const repo = String(body?.repo || '').trim();
+    const requestedBranch = String(body?.branch || '').trim();
+    if (!isValidGitHubOwner(owner) || !isValidGitHubRepo(repo)) {
+      return jsonResponse({ error: 'Nama owner atau repository GitHub tidak valid.' }, 400, origin, env, authHeaders);
+    }
+    if (requestedBranch && !isValidGitHubBranch(requestedBranch)) {
+      return jsonResponse({ error: 'Nama branch GitHub tidak valid.' }, 400, origin, env, authHeaders);
+    }
+    try {
+      const repoInfo = await fetchGitHubRepoInfo(conn.token, owner, repo);
+      const branch = requestedBranch || repoInfo.defaultBranch || 'main';
+      await env.DB.prepare(
+        `INSERT INTO project_github_links (project_id, user_id, owner, repo, full_name, branch, default_branch, is_private, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+         ON CONFLICT(project_id) DO UPDATE SET
+           owner = excluded.owner, repo = excluded.repo, full_name = excluded.full_name,
+           branch = excluded.branch, default_branch = excluded.default_branch, is_private = excluded.is_private,
+           updated_at = CURRENT_TIMESTAMP`
+      ).bind(project.id, user.id, repoInfo.owner, repoInfo.name, repoInfo.fullName, branch, repoInfo.defaultBranch, repoInfo.isPrivate ? 1 : 0).run();
+      const linkRow = await env.DB.prepare('SELECT * FROM project_github_links WHERE project_id = ? AND user_id = ?')
+        .bind(project.id, user.id).first();
+      return jsonResponse({ ok: true, link: formatProjectGitHubLinkD1(linkRow) }, 200, origin, env, authHeaders);
+    } catch (err) {
+      return jsonResponse({ error: err instanceof Error ? err.message : 'Gagal menautkan repository GitHub.' }, Number(err?.statusCode || 502), origin, env, authHeaders);
+    }
+  }
+
+  if (subAction === 'pull' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const linkRow = await env.DB.prepare('SELECT * FROM project_github_links WHERE project_id = ? AND user_id = ?')
+      .bind(project.id, user.id).first();
+    const owner = String(body?.owner || linkRow?.owner || '').trim();
+    const repo = String(body?.repo || linkRow?.repo || '').trim();
+    const branch = String(body?.branch || linkRow?.branch || '').trim();
+    const replaceAll = Boolean(body?.replaceAll);
+    if (!owner || !repo) {
+      return jsonResponse({ error: 'Pilih atau tautkan repository GitHub terlebih dahulu.' }, 400, origin, env, authHeaders);
+    }
+    try {
+      const pulled = await pullGitHubRepoFiles(conn.token, { owner, repo, branch });
+      const existingRes = await env.DB.prepare('SELECT id, path, content FROM project_files WHERE project_id = ? AND user_id = ?')
+        .bind(project.id, user.id).all();
+      const existingFiles = existingRes.results || [];
+      const existingByPath = new Map(existingFiles.map((f) => [f.path, f]));
+
+      if (existingFiles.length > 0 && (pulled.files.length > 0 || replaceAll)) {
+        const affected = replaceAll ? existingFiles.map((f) => f.path) : pulled.files.map((f) => f.path);
+        await createProjectCheckpointD1(
+          env, project.id, user.id,
+          `GitHub Pull (${pulled.fullName}:${pulled.branch})`,
+          `Backup otomatis sebelum pull ${pulled.files.length} file dari GitHub`,
+          affected
+        );
+      }
+      const pulledPaths = new Set(pulled.files.map((f) => f.path));
+      if (replaceAll) {
+        for (const ef of existingFiles) {
+          if (!pulledPaths.has(ef.path)) {
+            await env.DB.prepare('DELETE FROM project_files WHERE id = ? AND project_id = ? AND user_id = ?')
+              .bind(ef.id, project.id, user.id).run();
+          }
+        }
+      }
+      let importedCount = 0;
+      let updatedCount = 0;
+      let currentFileCount = existingFiles.filter((f) => !replaceAll || pulledPaths.has(f.path)).length;
+      const enc = new TextEncoder();
+      for (const f of pulled.files) {
+        const sizeBytes = enc.encode(String(f.content || '')).byteLength;
+        const existing = existingByPath.get(f.path);
+        if (existing) {
+          await env.DB.prepare(
+            'UPDATE project_files SET content = ?, language = ?, size_bytes = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND project_id = ? AND user_id = ?'
+          ).bind(f.content, f.language, sizeBytes, existing.id, project.id, user.id).run();
+          updatedCount += 1;
+        } else if (currentFileCount < WORKSPACE_MAX_FILES_PER_PROJECT) {
+          await env.DB.prepare(
+            'INSERT INTO project_files (id, project_id, user_id, path, content, language, size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?)'
+          ).bind(generateId('pf'), project.id, user.id, f.path, f.content, f.language, sizeBytes).run();
+          currentFileCount += 1;
+          importedCount += 1;
+        }
+      }
+      await env.DB.prepare(
+        `INSERT INTO project_github_links (project_id, user_id, owner, repo, full_name, branch, default_branch, is_private, last_commit_sha, last_synced_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+         ON CONFLICT(project_id) DO UPDATE SET
+           owner = excluded.owner, repo = excluded.repo, full_name = excluded.full_name,
+           branch = excluded.branch, default_branch = excluded.default_branch, is_private = excluded.is_private,
+           last_commit_sha = excluded.last_commit_sha, last_synced_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP`
+      ).bind(project.id, user.id, pulled.owner, pulled.repo, pulled.fullName, pulled.branch, pulled.defaultBranch, pulled.isPrivate ? 1 : 0, pulled.commitSha || '').run();
+      await env.DB.prepare('UPDATE projects SET updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(project.id).run();
+
+      const filesRes = await env.DB.prepare('SELECT id, project_id, path, content, language, size_bytes, updated_at FROM project_files WHERE project_id = ? ORDER BY path ASC')
+        .bind(project.id).all();
+      const updatedLink = await env.DB.prepare('SELECT * FROM project_github_links WHERE project_id = ? AND user_id = ?')
+        .bind(project.id, user.id).first();
+      return jsonResponse({
+        ok: true,
+        files: filesRes.results || [],
+        link: formatProjectGitHubLinkD1(updatedLink),
+        commitSha: pulled.commitSha,
+        emptyRepo: pulled.emptyRepo,
+        importedCount,
+        updatedCount,
+        skippedCount: pulled.skipped.length
+      }, 200, origin, env, authHeaders);
+    } catch (err) {
+      return jsonResponse({ error: err instanceof Error ? err.message : 'Gagal pull dari GitHub.' }, Number(err?.statusCode || 502), origin, env, authHeaders);
+    }
+  }
+
+  if (subAction === 'push' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const linkRow = await env.DB.prepare('SELECT * FROM project_github_links WHERE project_id = ? AND user_id = ?')
+      .bind(project.id, user.id).first();
+    const owner = String(body?.owner || linkRow?.owner || '').trim();
+    const repo = String(body?.repo || linkRow?.repo || '').trim();
+    const branch = String(body?.branch || linkRow?.branch || '').trim();
+    const message = String(body?.message || `Update ${project.name} dari Chat Ocong Workspace`).trim();
+    const deleteMissing = Boolean(body?.deleteMissing);
+    if (!owner || !repo) {
+      return jsonResponse({ error: 'Tautkan proyek ke repository GitHub terlebih dahulu.' }, 400, origin, env, authHeaders);
+    }
+    const filesRes = await env.DB.prepare('SELECT path, content FROM project_files WHERE project_id = ? AND user_id = ? ORDER BY path ASC')
+      .bind(project.id, user.id).all();
+    try {
+      const pushed = await pushWorkspaceFilesToGitHub(conn.token, {
+        owner, repo, branch, message,
+        files: filesRes.results || [],
+        deleteMissing
+      });
+      await env.DB.prepare(
+        `INSERT INTO project_github_links (project_id, user_id, owner, repo, full_name, branch, default_branch, is_private, last_commit_sha, last_synced_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+         ON CONFLICT(project_id) DO UPDATE SET
+           owner = excluded.owner, repo = excluded.repo, full_name = excluded.full_name,
+           branch = excluded.branch, default_branch = excluded.default_branch, is_private = excluded.is_private,
+           last_commit_sha = excluded.last_commit_sha, last_synced_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP`
+      ).bind(project.id, user.id, pushed.owner, pushed.repo, pushed.fullName, pushed.branch, pushed.defaultBranch, pushed.isPrivate ? 1 : 0, pushed.commitSha).run();
+      const updatedLink = await env.DB.prepare('SELECT * FROM project_github_links WHERE project_id = ? AND user_id = ?')
+        .bind(project.id, user.id).first();
+      return jsonResponse({
+        ok: true,
+        commitSha: pushed.commitSha,
+        commitUrl: pushed.commitUrl,
+        filesPushed: pushed.filesPushed,
+        branch: pushed.branch,
+        link: formatProjectGitHubLinkD1(updatedLink)
+      }, 200, origin, env, authHeaders);
+    } catch (err) {
+      return jsonResponse({ error: err instanceof Error ? err.message : 'Gagal push perubahan ke GitHub.' }, Number(err?.statusCode || 502), origin, env, authHeaders);
+    }
+  }
+
+  return jsonResponse({ error: 'Endpoint GitHub proyek tidak ditemukan.' }, 404, origin, env, authHeaders);
+}
+
 async function handleProjectIndexOrSearch(request, env, user, projectId, isSearch, origin, extraHeaders = {}) {
   await ensureD1Schema(env);
   const project = await getOwnedProjectD1(env, projectId, user.id);
@@ -9135,68 +9748,6 @@ async function handleProjectIndexOrSearch(request, env, user, projectId, isSearc
   const q = new URL(request.url).searchParams.get('q') || '';
   const results = searchProjectIndex(files, index, q);
   return jsonResponse({ query: q, results }, 200, origin, env, extraHeaders);
-}
-
-async function handleProjectMemory(request, env, user, projectId, origin, extraHeaders = {}) {
-  await ensureD1Schema(env);
-  const project = await getOwnedProjectD1(env, projectId, user.id);
-  if (!project) return jsonResponse({ error: 'Project tidak ditemukan.' }, 404, origin, env, extraHeaders);
-
-  if (request.method === 'GET') {
-    const mem = await env.DB.prepare('SELECT * FROM project_memory WHERE project_id = ? AND user_id = ?').bind(project.id, user.id).first();
-    return jsonResponse({
-      memory: mem || {
-        project_id: project.id,
-        programming_language: '',
-        framework: '',
-        structure_summary: '',
-        dependencies_json: '[]',
-        coding_conventions: '',
-        project_goal: project.description || '',
-        architecture_decisions: '',
-        preferences: ''
-      }
-    }, 200, origin, env, extraHeaders);
-  }
-
-  if (request.method === 'PUT') {
-    const body = (await request.json().catch(() => null)) || {};
-    if (containsSensitiveSecret(JSON.stringify(body))) {
-      return jsonResponse({ error: 'Jangan menyimpan API key, password, atau token sensitif di Project Memory.' }, 400, origin, env, extraHeaders);
-    }
-    const depsJson = Array.isArray(body.dependencies)
-      ? JSON.stringify(body.dependencies.slice(0, 50))
-      : String(body.dependencies_json || '[]').slice(0, 4000);
-    await env.DB.prepare(
-      `INSERT INTO project_memory (id, project_id, user_id, programming_language, framework, structure_summary, dependencies_json, coding_conventions, project_goal, architecture_decisions, preferences, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-       ON CONFLICT(project_id, user_id) DO UPDATE SET
-         programming_language = excluded.programming_language,
-         framework = excluded.framework,
-         structure_summary = excluded.structure_summary,
-         dependencies_json = excluded.dependencies_json,
-         coding_conventions = excluded.coding_conventions,
-         project_goal = excluded.project_goal,
-         architecture_decisions = excluded.architecture_decisions,
-         preferences = excluded.preferences,
-         updated_at = CURRENT_TIMESTAMP`
-    ).bind(
-      generateId('pmem'),
-      project.id,
-      user.id,
-      String(body.programming_language || '').slice(0, 120),
-      String(body.framework || '').slice(0, 120),
-      String(body.structure_summary || '').slice(0, 1000),
-      depsJson,
-      String(body.coding_conventions || '').slice(0, 1500),
-      String(body.project_goal || '').slice(0, 1000),
-      String(body.architecture_decisions || '').slice(0, 1500),
-      String(body.preferences || '').slice(0, 1000)
-    ).run();
-    const saved = await env.DB.prepare('SELECT * FROM project_memory WHERE project_id = ? AND user_id = ?').bind(project.id, user.id).first();
-    return jsonResponse({ ok: true, memory: saved }, 200, origin, env, extraHeaders);
-  }
-  return jsonResponse({ error: 'Method tidak diizinkan.' }, 405, origin, env, extraHeaders);
 }
 
 async function handleProjectCheckpoints(env, user, projectId, origin, extraHeaders = {}) {
@@ -10017,7 +10568,6 @@ async function handleAgentRunStream(request, env, user, origin, extraHeaders = {
         entryFile: project.entry_file || 'index.html',
         charBudget: 24000
       });
-      const projMem = await env.DB.prepare('SELECT * FROM project_memory WHERE project_id = ? AND user_id = ?').bind(project.id, user.id).first();
       await emitLog(`Dipilih ${ctx.includedFiles.length} file relevan (${ctx.usedChars}/${ctx.budgetChars} chars).`);
       await emitStep(3, 'Membaca file relevan sesuai context budget', 'done');
 
@@ -10564,12 +11114,9 @@ async function handleAgentRunStream(request, env, user, origin, extraHeaders = {
       };
 
       await emitStep(4, 'Menyusun rencana eksekusi bertahap', 'running');
-      const memoryContext = projMem
-        ? `Bahasa: ${projMem.programming_language || '-'}, Framework: ${projMem.framework || '-'}, Tujuan: ${projMem.project_goal || '-'}, Konvensi: ${projMem.coding_conventions || '-'}, Arsitektur: ${projMem.architecture_decisions || '-'}`
-        : 'Belum ada memory khusus.';
 
       const planPromptText = buildUnifiedContext({
-        baseSystemPrompt: `PROJECT: ${project.name}\nMEMORY: ${memoryContext}\nINSTRUKSI USER: ${instruction}`,
+        baseSystemPrompt: `PROJECT: ${project.name}\nINSTRUKSI USER: ${instruction}`,
         projectCodebaseContext: ctx.contextText,
         externalRagNotes: agentExternalRagNote,
         internetRetrievalNote: agentInternetNote,
@@ -10679,7 +11226,7 @@ async function handleAgentRunStream(request, env, user, origin, extraHeaders = {
             : '';
 
           const agentLangInstruction = agentLangDirective;
-          const singleFilePrompt = `PROJECT: ${project.name}\nMEMORY: ${memoryContext}\nINSTRUKSI USER: ${instruction}\nTARGET FILE (${fileIdx + 1}/${plannedTargetFiles.length}): ${targetPath}\nSEMUA FILE RENCANA: ${plannedTargetFiles.join(', ')}\nRENCANA LENGKAP: ${JSON.stringify(planItems)}\n${existingContent ? `\nISI FILE SAAT INI (${targetPath}):\n${existingContent}\n` : ''}\nFILE YANG SUDAH DIBUAT DI SESI INI:\n${prevFilesSummary}\n${agentExternalRagNote ? `\n${agentExternalRagNote}\n` : ''}${agentInternetNote ? `\n${agentInternetNote}\n` : ''}\nKONTEKS PROJECT:\n${ctx.contextText.slice(0, 12000)}\n\n${agentLangInstruction}\n\nHasilkan HANYA JSON VALID untuk file "${targetPath}" dengan skema EXACT:\n{\n  "action": "create" | "update" | "delete",\n  "path": "${targetPath}",\n  "reason": "Alasan perubahan",\n  "content": "ISI FILE LENGKAP jika create/update, kosongkan jika delete"\n}\nATURAN KERAS:\n- Path wajib persis "${targetPath}".\n- Tulis kode lengkap, produksi-siap, konsisten dengan file lain di rencana.`;
+          const singleFilePrompt = `PROJECT: ${project.name}\nINSTRUKSI USER: ${instruction}\nTARGET FILE (${fileIdx + 1}/${plannedTargetFiles.length}): ${targetPath}\nSEMUA FILE RENCANA: ${plannedTargetFiles.join(', ')}\nRENCANA LENGKAP: ${JSON.stringify(planItems)}\n${existingContent ? `\nISI FILE SAAT INI (${targetPath}):\n${existingContent}\n` : ''}\nFILE YANG SUDAH DIBUAT DI SESI INI:\n${prevFilesSummary}\n${agentExternalRagNote ? `\n${agentExternalRagNote}\n` : ''}${agentInternetNote ? `\n${agentInternetNote}\n` : ''}\nKONTEKS PROJECT:\n${ctx.contextText.slice(0, 12000)}\n\n${agentLangInstruction}\n\nHasilkan HANYA JSON VALID untuk file "${targetPath}" dengan skema EXACT:\n{\n  "action": "create" | "update" | "delete",\n  "path": "${targetPath}",\n  "reason": "Alasan perubahan",\n  "content": "ISI FILE LENGKAP jika create/update, kosongkan jika delete"\n}\nATURAN KERAS:\n- Path wajib persis "${targetPath}".\n- Tulis kode lengkap, produksi-siap, konsisten dengan file lain di rencana.`;
 
           let fileCandidate = await callAgentJson(
             `Kamu adalah generator file Ocong AI (${fileIdx + 1}/${plannedTargetFiles.length}). Keluarkan HANYA JSON valid untuk 1 file "${targetPath}".`,
@@ -10749,7 +11296,7 @@ async function handleAgentRunStream(request, env, user, origin, extraHeaders = {
         validation = { valid: true, error: '', patches: generatedPatches, warnings: allWarnings };
       } else {
         const agentLangInstruction = agentLangDirective;
-        const editPrompt = `PROJECT: ${project.name}\nMEMORY: ${memoryContext}\nINSTRUKSI USER: ${instruction}\nRENCANA: ${JSON.stringify(planItems)}\n${agentExternalRagNote ? `\n${agentExternalRagNote}\n` : ''}${agentInternetNote ? `\n${agentInternetNote}\n` : ''}\nKONTEKS PROJECT:\n${ctx.contextText}\n\n${agentLangInstruction}\n\nHASILKAN JSON VALID dengan skema EXACT:\n{\n  "summary": "Ringkasan perubahan secara jujur sesuai preferensi bahasa AI",\n  "patches": [\n    {\n      "action": "create" | "update" | "delete",\n      "path": "relative/path.ext",\n      "reason": "Alasan perubahan",\n      "content": "ISI FILE LENGKAP jika create/update, kosongkan jika delete"\n    }\n  ]\n}\nATURAN KERAS:\n- Gunakan path relatif yang aman (tanpa .. atau leading /).\n- Untuk update, sertakan isi file LENGKAP setelah diubah, bukan snippet potongan.\n- Jangan sertakan klaim bahwa test/build telah dijalankan jika belum.`;
+        const editPrompt = `PROJECT: ${project.name}\nINSTRUKSI USER: ${instruction}\nRENCANA: ${JSON.stringify(planItems)}\n${agentExternalRagNote ? `\n${agentExternalRagNote}\n` : ''}${agentInternetNote ? `\n${agentInternetNote}\n` : ''}\nKONTEKS PROJECT:\n${ctx.contextText}\n\n${agentLangInstruction}\n\nHASILKAN JSON VALID dengan skema EXACT:\n{\n  "summary": "Ringkasan perubahan secara jujur sesuai preferensi bahasa AI",\n  "patches": [\n    {\n      "action": "create" | "update" | "delete",\n      "path": "relative/path.ext",\n      "reason": "Alasan perubahan",\n      "content": "ISI FILE LENGKAP jika create/update, kosongkan jika delete"\n    }\n  ]\n}\nATURAN KERAS:\n- Gunakan path relatif yang aman (tanpa .. atau leading /).\n- Untuk update, sertakan isi file LENGKAP setelah diubah, bukan snippet potongan.\n- Jangan sertakan klaim bahwa test/build telah dijalankan jika belum.`;
         rawPatchResp = await callAgentJson(
           'Kamu adalah engine multi-file refactoring Ocong AI. Keluarkan HANYA JSON valid sesuai skema. Pastikan kode bersih, aman, bebas syntax error, dan tanpa API key hardcoded.',
           editPrompt,
@@ -11280,6 +11827,10 @@ export default {
 
       if (path === '/api/auth/google/callback' && request.method === 'GET') {
         return await handleGoogleAuthCallback(url, env);
+      }
+
+      if ((path === '/api/github/oauth/callback' || path === '/api/github/oauth/callback/') && request.method === 'GET') {
+        return await handleGitHubOAuthCallbackD1(url, env);
       }
 
       if (path === '/api/auth/google/link' && request.method === 'POST') {
@@ -12585,6 +13136,23 @@ export default {
         return await handleProjectExportZip(env, user, projectExportZipMatch[1], origin, authHeaders);
       }
 
+      if (path.startsWith('/api/github/')) {
+        return await handleGitHubAccountRoutesD1(request, url, env, user, origin, authHeaders);
+      }
+
+      const projectGitHubActionMatch = path.match(/^\/api\/projects\/([^/]+)\/github(?:\/(link|pull|push))?$/);
+      if (projectGitHubActionMatch) {
+        return await handleProjectGitHubRoutesD1(
+          request,
+          env,
+          user,
+          projectGitHubActionMatch[1],
+          projectGitHubActionMatch[2] || '',
+          origin,
+          authHeaders
+        );
+      }
+
       const projectIndexMatch = path.match(/^\/api\/projects\/([^/]+)\/index$/);
       if (projectIndexMatch && request.method === 'GET') {
         return await handleProjectIndexOrSearch(request, env, user, projectIndexMatch[1], false, origin, authHeaders);
@@ -12593,11 +13161,6 @@ export default {
       const projectSearchMatch = path.match(/^\/api\/projects\/([^/]+)\/search$/);
       if (projectSearchMatch && request.method === 'GET') {
         return await handleProjectIndexOrSearch(request, env, user, projectSearchMatch[1], true, origin, authHeaders);
-      }
-
-      const projectMemoryMatch = path.match(/^\/api\/projects\/([^/]+)\/memory$/);
-      if (projectMemoryMatch) {
-        return await handleProjectMemory(request, env, user, projectMemoryMatch[1], origin, authHeaders);
       }
 
       const projectCheckpointsMatch = path.match(/^\/api\/projects\/([^/]+)\/checkpoints$/);

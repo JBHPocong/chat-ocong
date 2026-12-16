@@ -617,6 +617,7 @@
               <button type="button" id="ws-open-local-folder-btn" class="ws-menu-item" role="menuitem">Buka Folder Lokal</button>
               <button type="button" id="ws-import-zip-btn" class="ws-menu-item" role="menuitem">Import ZIP</button>
               <button type="button" id="ws-export-zip-btn" class="ws-menu-item" role="menuitem">Export ZIP</button>
+              <button type="button" id="ws-github-project-btn" class="ws-menu-item" role="menuitem">Hubungkan GitHub / Repo</button>
               <div class="ws-menu-divider"></div>
               <button type="button" id="ws-delete-project-btn" class="ws-menu-item danger" role="menuitem">Hapus Proyek</button>
             </div>
@@ -668,9 +669,9 @@
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><line x1="21" x2="16.65" y1="21" y2="16.65"/></svg>
                 <span class="ws-act-label">Cari</span>
               </button>
-              <button type="button" class="ws-subtab ws-act-btn" data-ws-ex="memory" title="Project Memory" aria-label="Project Memory">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a4 4 0 0 0-4 4v1a3 3 0 0 0-3 3v1a3 3 0 0 0 0 6v1a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3v-1a3 3 0 0 0 0-6v-1a3 3 0 0 0-3-3V6a4 4 0 0 0-4-4Z"/></svg>
-                <span class="ws-act-label">Memory</span>
+              <button type="button" class="ws-subtab ws-act-btn" data-ws-ex="github" title="Hubungkan GitHub, Pull &amp; Push Repository" aria-label="GitHub Workspace">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg>
+                <span class="ws-act-label">GitHub</span>
               </button>
               <button type="button" class="ws-subtab ws-act-btn" data-ws-ex="history" title="Checkpoints, Versi &amp; Status File" aria-label="History">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
@@ -738,43 +739,60 @@
               <div id="ws-intel-results" class="ws-intel-results"></div>
             </div>
 
-            <!-- Project Memory Panel -->
-            <div id="ws-ex-memory" class="ws-ex-panel hidden">
-              <form id="ws-memory-form" class="ws-memory-form">
+            <!-- GitHub Integration Panel -->
+            <div id="ws-ex-github" class="ws-ex-panel hidden">
+              <div class="ws-github-card">
+                <div class="ws-history-head">
+                  <strong>Akun GitHub</strong>
+                  <span id="ws-github-status-box" class="ws-github-badge">Belum Terhubung</span>
+                </div>
+                <p id="ws-github-account-label" class="ws-sc-note">Hubungkan dengan GitHub Personal Access Token (scope repo) untuk sinkronisasi repository.</p>
+                <div id="ws-github-connect-box" class="ws-github-connect-box">
+                  <input type="password" id="ws-github-pat-input" class="search-input" autocomplete="off" placeholder="Tempel GitHub Personal Access Token (ghp_...)" aria-label="GitHub Personal Access Token" />
+                  <div class="ws-github-btn-row">
+                    <button type="button" id="ws-github-connect-btn" class="btn-primary small">Hubungkan PAT</button>
+                    <button type="button" id="ws-github-oauth-btn" class="btn-secondary small hidden">Login GitHub</button>
+                  </div>
+                </div>
+                <div id="ws-github-connected-actions" class="ws-github-btn-row hidden">
+                  <button type="button" id="ws-github-refresh-repos-btn" class="btn-secondary small">Muat Repo</button>
+                  <button type="button" id="ws-github-disconnect-btn" class="btn-secondary small danger">Putuskan</button>
+                </div>
+              </div>
+
+              <div id="ws-github-repo-card" class="ws-github-card hidden">
+                <div class="ws-history-head">
+                  <strong>Repository &amp; Branch</strong>
+                  <span id="ws-github-linked-badge" class="ws-sc-badge">Belum Ditautkan</span>
+                </div>
+                <input type="text" id="ws-github-repo-filter" class="search-input" placeholder="Cari repository GitHub..." aria-label="Cari repository GitHub" />
                 <label class="ws-field">
-                  <span>Bahasa Pemrograman</span>
-                  <input type="text" id="ws-mem-lang" placeholder="mis. JavaScript / TypeScript / Python" />
+                  <span>Repository</span>
+                  <select id="ws-github-repo-select" class="ws-github-select" aria-label="Pilih Repository GitHub"></select>
                 </label>
                 <label class="ws-field">
-                  <span>Framework / Stack</span>
-                  <input type="text" id="ws-mem-framework" placeholder="mis. Vanilla HTML/CSS/JS, Express, React" />
+                  <span>Branch</span>
+                  <select id="ws-github-branch-select" class="ws-github-select" aria-label="Pilih Branch GitHub"></select>
                 </label>
+                <div class="ws-github-btn-row">
+                  <button type="button" id="ws-github-link-btn" class="btn-primary small">Tautkan ke Proyek</button>
+                  <button type="button" id="ws-github-unlink-btn" class="btn-secondary small hidden">Lepas Tautan</button>
+                </div>
+                <button type="button" id="ws-github-import-new-btn" class="btn-secondary small ws-github-full-btn">Import sebagai Proyek Baru</button>
+              </div>
+
+              <div id="ws-github-sync-card" class="ws-github-card hidden">
+                <div class="ws-history-head">
+                  <strong>Sinkronisasi Workspace</strong>
+                </div>
+                <p id="ws-github-sync-meta" class="ws-sc-note">Tarik kode dari branch GitHub atau push perubahan proyek ke GitHub.</p>
+                <button type="button" id="ws-github-pull-btn" class="btn-secondary small ws-github-full-btn">Pull dari GitHub ke Workspace</button>
                 <label class="ws-field">
-                  <span>Tujuan Proyek</span>
-                  <textarea id="ws-mem-goal" rows="2" placeholder="Ringkas tujuan utama proyek ini..."></textarea>
+                  <span>Pesan Commit</span>
+                  <input type="text" id="ws-github-commit-msg" class="search-input" placeholder="Pesan commit (mis. Update fitur dari Chat Ocong)" aria-label="Pesan commit GitHub" />
                 </label>
-                <label class="ws-field">
-                  <span>Ringkasan Struktur</span>
-                  <textarea id="ws-mem-structure" rows="2" placeholder="Alur folder, entrypoint, modul penting..."></textarea>
-                </label>
-                <label class="ws-field">
-                  <span>Dependencies (JSON / daftar)</span>
-                  <textarea id="ws-mem-deps" rows="2" placeholder='{"express":"^4.21.0"}'></textarea>
-                </label>
-                <label class="ws-field">
-                  <span>Konvensi Coding</span>
-                  <textarea id="ws-mem-conventions" rows="2" placeholder="Naming convention, formatting, aturan security..."></textarea>
-                </label>
-                <label class="ws-field">
-                  <span>Keputusan Arsitektur</span>
-                  <textarea id="ws-mem-arch" rows="2" placeholder="Kenapa pola tertentu dipilih..."></textarea>
-                </label>
-                <label class="ws-field">
-                  <span>Preferensi Khusus</span>
-                  <textarea id="ws-mem-prefs" rows="2" placeholder="Preferensi UI, bahasa penjelasan, dll..."></textarea>
-                </label>
-                <button type="submit" id="ws-memory-save-btn" class="btn-primary small">Simpan Project Memory</button>
-              </form>
+                <button type="button" id="ws-github-push-btn" class="btn-primary small ws-github-full-btn">Push Perubahan ke GitHub</button>
+              </div>
             </div>
 
             <!-- History & Checkpoints Panel -->
@@ -799,7 +817,7 @@
                   <span id="ws-sc-dirty-badge" class="ws-sc-badge">0 berubah</span>
                 </div>
                 <div id="ws-sc-changes-list" class="ws-sc-changes-list"></div>
-                <p class="ws-sc-note">Sinkronisasi Git eksternal belum dihubungkan di Worker; gunakan Checkpoints atau modular Source Control hook.</p>
+                <p id="ws-sc-hook-note" class="ws-sc-note">Hubungkan repository melalui tab GitHub di sidebar Workspace untuk Pull &amp; Push langsung.</p>
               </div>
             </div>
           </div>

@@ -111,6 +111,7 @@ fun LocalWorkspaceScreen(
   var modeBeforeFocus by rememberSaveable { mutableStateOf(WorkspaceLayoutMode.SPLIT_VIEW) }
   var rightTab by rememberSaveable { mutableStateOf(WorkspaceRightTab.PREVIEW) }
   var portraitOverlayExplorerOpen by rememberSaveable { mutableStateOf(false) }
+  var requestedExplorerTab by remember { mutableStateOf<WorkspaceExplorerTab?>(null) }
   var editorOverlayRightOpen by rememberSaveable { mutableStateOf(false) }
   var pendingJump by remember { mutableStateOf<Triple<String, Int, Int>?>(null) }
   var colorPickerRequested by remember { mutableStateOf(false) }
@@ -331,7 +332,6 @@ fun LocalWorkspaceScreen(
         deleteProjectDialogOpen ||
         state.versionDialogPath != null ||
         state.isSearchDialogVisible ||
-        state.isMemoryDialogVisible ||
         state.isCommandPaletteOpen ||
         state.pendingZipImport != null ||
         state.zipImportProgress.isActive ||
@@ -369,7 +369,6 @@ fun LocalWorkspaceScreen(
         state.pendingZipImport != null -> viewModel.dismissPendingZipImport()
         exportChoiceOpen -> exportChoiceOpen = false
         state.isCommandPaletteOpen -> viewModel.dismissCommandPalette()
-        state.isMemoryDialogVisible -> viewModel.dismissMemoryDialog()
         state.versionDialogPath != null -> viewModel.dismissVersionHistory()
         state.isSearchDialogVisible -> viewModel.dismissSearchDialog()
         fullscreenProjectMenuOpen -> fullscreenProjectMenuOpen = false
@@ -419,15 +418,31 @@ fun LocalWorkspaceScreen(
         onSetEntryFile = viewModel::setEntryFile,
         onOpenSearch = viewModel::openSearchDialog,
         projectEntries = state.previewEntries,
-        projectMemory = state.projectMemory,
-        isSavingMemory = state.isSavingMemory,
-        onSaveProjectMemory = viewModel::saveProjectMemory,
         onRenameFolder = viewModel::renameFolder,
         onDeleteFolder = viewModel::deleteFolder,
         onMoveFile = viewModel::moveFile,
         copiedFilePath = state.copiedFilePath,
         onCopyFileToClipboard = viewModel::copyFileToClipboard,
         onPasteCopiedFile = viewModel::pasteCopiedFile,
+        requestedTab = requestedExplorerTab,
+        onRequestedTabHandled = { requestedExplorerTab = null },
+        githubState = state.githubState,
+        isOnline = isOnline,
+        isLoggedIn = isLoggedIn,
+        hasActiveProject = state.activeProject != null,
+        canImportAsCloudProject = false,
+        onRefreshGitHubStatus = viewModel::refreshGitHubStatus,
+        onConnectGitHubPat = viewModel::connectGitHubPat,
+        onDisconnectGitHub = viewModel::disconnectGitHub,
+        onGitHubRepoFilterChange = viewModel::onGitHubRepoFilterChange,
+        onLoadGitHubRepos = viewModel::loadGitHubRepos,
+        onSelectGitHubRepo = viewModel::selectGitHubRepo,
+        onSelectGitHubBranch = viewModel::selectGitHubBranch,
+        onLinkGitHubRepo = viewModel::linkActiveProjectToGitHub,
+        onUnlinkGitHubRepo = viewModel::unlinkActiveProjectFromGitHub,
+        onPullFromGitHub = viewModel::pullFromGitHub,
+        onPushToGitHub = viewModel::pushToGitHub,
+        onGitHubCommitMessageChange = viewModel::onGitHubCommitMessageChange,
         modifier = expMod,
       )
     }
@@ -1473,17 +1488,6 @@ fun LocalWorkspaceScreen(
     )
   }
 
-  if (state.isMemoryDialogVisible) {
-    ProjectMemoryEditorDialog(
-      initial = state.projectMemory,
-      onSave = { updated ->
-        viewModel.saveProjectMemory(updated)
-        viewModel.dismissMemoryDialog()
-      },
-      onDismiss = viewModel::dismissMemoryDialog,
-    )
-  }
-
   if (state.isCommandPaletteOpen) {
     val paletteCommands =
       buildList {
@@ -1581,14 +1585,6 @@ fun LocalWorkspaceScreen(
         )
         add(
           WorkspaceCommandAction(
-            id = "local_memory",
-            title = "Memory Project",
-            category = "Proyek",
-            keywords = "memory context",
-          ) { viewModel.openMemoryDialog() },
-        )
-        add(
-          WorkspaceCommandAction(
             id = "local_open_agent",
             title = "Buka Panel Agent / Sync",
             category = "AI",
@@ -1624,6 +1620,25 @@ fun LocalWorkspaceScreen(
             ) { viewModel.pushActiveProjectToCloud(onSyncedToCloud) },
           )
         }
+        add(
+          WorkspaceCommandAction(
+            id = "local_github",
+            title = "Hubungkan & Sync GitHub",
+            category = "GitHub",
+            keywords = "github git repo pull push commit",
+          ) {
+            requestedExplorerTab = WorkspaceExplorerTab.GITHUB
+            showSideExplorer = true
+            portraitOverlayExplorerOpen = true
+            editorOverlayRightOpen = false
+            if (layoutMode == WorkspaceLayoutMode.PREVIEW_ONLY) {
+              setLayoutMode(WorkspaceLayoutMode.SPLIT_VIEW)
+            }
+            if (effectiveFullscreen) {
+              fullscreenExplorerOpen = true
+            }
+          },
+        )
         add(
           WorkspaceCommandAction(
             id = "local_goto_line",

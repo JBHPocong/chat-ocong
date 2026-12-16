@@ -32,7 +32,7 @@ import com.example.core.network.AdminFilterCountsDto
 import com.example.core.network.AdminPaginationDto
 import com.example.core.network.AdminStatsDto
 import com.example.core.network.BillingPaymentDto
-import com.example.core.network.ProjectMemoryDto
+import com.example.core.network.GitHubAccountDto
 import com.example.core.network.UserDto
 import com.example.core.workspace.WorkspaceFileEntry
 import com.example.data.repository.ChatMessageModel
@@ -68,10 +68,11 @@ import com.example.ui.workspace.CloudWorkspaceUiState
 import com.example.ui.workspace.EditorTabState
 import com.example.ui.workspace.IdeFileNode
 import com.example.ui.workspace.PhpPreviewRuntimeState
-import com.example.ui.workspace.ProjectMemoryEditorDialog
 import com.example.ui.workspace.WorkspaceCommandAction
 import com.example.ui.workspace.WorkspaceEditorPane
 import com.example.ui.workspace.WorkspaceExplorerPane
+import com.example.ui.workspace.WorkspaceExplorerTab
+import com.example.ui.workspace.WorkspaceGitHubUiState
 import com.example.ui.workspace.WorkspacePreviewPane
 import com.example.ui.workspace.WorkspaceProjectChatPanel
 import com.example.ui.workspace.WorkspaceTerminalPane
@@ -641,7 +642,6 @@ class PlaceholderStandardizationTests {
               onTaskChange = { agentTask = it },
               onStartAgent = {},
               onCancelAgent = {},
-              onOpenMemory = {},
               onOpenCheckpoints = {},
             )
           }
@@ -672,8 +672,6 @@ class PlaceholderStandardizationTests {
               onOpenVersionHistory = {},
               onSetEntryFile = {},
               onOpenSearch = {},
-              projectMemory = ProjectMemoryDto(),
-              onSaveProjectMemory = {},
             )
           }
         }
@@ -704,7 +702,7 @@ class PlaceholderStandardizationTests {
   }
 
   @Test
-  fun workspaceExplorerPane_rendersLocalizedSearchAndMemoryPlaceholders() {
+  fun workspaceExplorerPane_rendersLocalizedSearchPlaceholders() {
     composeRule.setContent {
       ChatOcongTheme(darkTheme = true, aiLanguageMode = "fixed", aiLanguageCode = "en") {
         Box(modifier = Modifier.width(380.dp).height(520.dp)) {
@@ -722,8 +720,6 @@ class PlaceholderStandardizationTests {
             onOpenVersionHistory = {},
             onSetEntryFile = {},
             onOpenSearch = {},
-            projectMemory = ProjectMemoryDto(),
-            onSaveProjectMemory = {},
           )
         }
       }
@@ -734,27 +730,75 @@ class PlaceholderStandardizationTests {
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("explorer_inline_search_input").assertIsDisplayed()
     composeRule.onNodeWithText("Search files, functions, or code...").assertIsDisplayed()
-
-    composeRule.onNodeWithTag("explorer_tab_memory").performClick()
-    composeRule.waitForIdle()
-    composeRule.onNodeWithTag("explorer_memory_framework_input").performClick()
-    composeRule.mainClock.advanceTimeBy(250)
-    composeRule.waitForIdle()
-    composeRule.onNodeWithText("e.g. PHP, React, Vanilla JS").assertIsDisplayed()
   }
 
   @Test
-  fun commandPaletteAndProjectMemoryDialog_renderLocalizedPlaceholders() {
+  fun workspaceExplorerPane_rendersLocalizedGitHubPlaceholders() {
+    composeRule.setContent {
+      ChatOcongTheme(darkTheme = true, aiLanguageMode = "fixed", aiLanguageCode = "en") {
+        Column(modifier = Modifier.width(380.dp).height(900.dp)) {
+          Box(modifier = Modifier.width(380.dp).height(420.dp)) {
+            WorkspaceExplorerPane(
+              files = listOf(IdeFileNode(id = "f1", path = "index.html", language = "html", sizeBytes = 12L)),
+              virtualFolders = emptySet(),
+              activeFileId = "f1",
+              entryFilePath = "index.html",
+              requestedTab = WorkspaceExplorerTab.GITHUB,
+              githubState = WorkspaceGitHubUiState(connected = false),
+              onSelectFile = {},
+              onCreateFile = {},
+              onCreateFolder = {},
+              onRenameFile = { _, _ -> },
+              onDuplicateFile = { _, _ -> },
+              onDeleteFile = {},
+              onOpenVersionHistory = {},
+              onSetEntryFile = {},
+              onOpenSearch = {},
+            )
+          }
+          Box(modifier = Modifier.width(380.dp).height(460.dp)) {
+            WorkspaceExplorerPane(
+              files = listOf(IdeFileNode(id = "f1", path = "index.html", language = "html", sizeBytes = 12L)),
+              virtualFolders = emptySet(),
+              activeFileId = "f1",
+              entryFilePath = "index.html",
+              requestedTab = WorkspaceExplorerTab.GITHUB,
+              githubState =
+                WorkspaceGitHubUiState(
+                  connected = true,
+                  account = GitHubAccountDto(login = "ocongdev", tokenHint = "ghp_****1234"),
+                ),
+              onSelectFile = {},
+              onCreateFile = {},
+              onCreateFolder = {},
+              onRenameFile = { _, _ -> },
+              onDuplicateFile = { _, _ -> },
+              onDeleteFile = {},
+              onOpenVersionHistory = {},
+              onSetEntryFile = {},
+              onOpenSearch = {},
+            )
+          }
+        }
+      }
+    }
+
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("explorer_github_pat_input").performScrollTo()
+    composeRule.onNodeWithText("Paste GitHub PAT (ghp_... or github_pat_...)").assertIsDisplayed()
+    composeRule.onNodeWithTag("explorer_github_repo_filter_input").performScrollTo()
+    composeRule.onNodeWithText("Filter GitHub repository name...").assertIsDisplayed()
+    composeRule.onNodeWithTag("explorer_github_commit_input").performScrollTo()
+    composeRule.onNodeWithText("Commit message (e.g. Update from Chat Ocong)").assertIsDisplayed()
+  }
+
+  @Test
+  fun commandPalette_rendersLocalizedPlaceholders() {
     composeRule.setContent {
       ChatOcongTheme(darkTheme = true, aiLanguageMode = "fixed", aiLanguageCode = "en") {
         Box(modifier = Modifier.fillMaxSize()) {
           CategorizedCommandPaletteDialog(
             commands = listOf(WorkspaceCommandAction("save", "Simpan", "File") {}),
-            onDismiss = {},
-          )
-          ProjectMemoryEditorDialog(
-            initial = ProjectMemoryDto(),
-            onSave = {},
             onDismiss = {},
           )
         }
@@ -763,10 +807,6 @@ class PlaceholderStandardizationTests {
 
     composeRule.waitForIdle()
     composeRule.onNodeWithText("Search commands (save, preview, focus, zip)...").assertIsDisplayed()
-    composeRule.onNodeWithText("Bahasa Utama").performClick()
-    composeRule.mainClock.advanceTimeBy(250)
-    composeRule.waitForIdle()
-    composeRule.onNodeWithText("e.g. TypeScript, Kotlin, PHP").assertIsDisplayed()
   }
 
   @Test

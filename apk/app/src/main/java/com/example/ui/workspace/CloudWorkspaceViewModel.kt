@@ -17,7 +17,6 @@ import com.example.core.network.ProjectCheckpointDto
 import com.example.core.network.ProjectDto
 import com.example.core.network.ProjectFileDto
 import com.example.core.network.ProjectIndexResponse
-import com.example.core.network.ProjectMemoryDto
 import com.example.core.preview.PreviewBundler
 import com.example.core.workspace.CodebaseIntelEngine
 import com.example.core.workspace.WorkspaceContentMatch
@@ -86,9 +85,6 @@ data class CloudWorkspaceUiState(
   val isSearching: Boolean = false,
   val indexSnapshot: WorkspaceIndexSnapshot? = null,
   val isIntelDialogVisible: Boolean = false,
-  val projectMemory: ProjectMemoryDto = ProjectMemoryDto(),
-  val isMemoryDialogVisible: Boolean = false,
-  val isSavingMemory: Boolean = false,
   val checkpoints: List<ProjectCheckpointDto> = emptyList(),
   val isCheckpointsDialogVisible: Boolean = false,
   val agentTaskInput: String = "",
@@ -109,6 +105,7 @@ data class CloudWorkspaceUiState(
   val canReopenClosedTab: Boolean = false,
   val copiedFilePath: String? = null,
   val isProOrAdmin: Boolean = false,
+  val githubState: WorkspaceGitHubUiState = WorkspaceGitHubUiState(),
   val errorMessage: String? = null,
   val upgradePromptMessage: String? = null,
   val toastMessage: String? = null,
@@ -149,6 +146,7 @@ class CloudWorkspaceViewModel(
       lastLoadedUserId = userId
       lastLoadedIsProOrAdmin = isProOrAdmin
       loadProjects()
+      refreshGitHubStatus()
     }
   }
 
@@ -227,7 +225,7 @@ class CloudWorkspaceViewModel(
             )
           }
           refreshAgentRuns(projectId)
-          loadProjectMemorySilent(projectId)
+          refreshProjectGitHubLink(projectId)
         }
         .onFailure { err ->
           _uiState.update { it.copy(isLoadingDetail = false, toastMessage = err.message ?: "Gagal memuat detail project.") }
@@ -1173,43 +1171,6 @@ class CloudWorkspaceViewModel(
     _uiState.update { it.copy(isIntelDialogVisible = false) }
   }
 
-  fun openMemoryDialog() {
-    val projectId = _uiState.value.activeProject?.id ?: return
-    _uiState.update { it.copy(isMemoryDialogVisible = true) }
-    viewModelScope.launch {
-      repository.getProjectMemory(projectId).onSuccess { mem ->
-        _uiState.update { it.copy(projectMemory = mem) }
-      }
-    }
-  }
-
-  fun dismissMemoryDialog() {
-    _uiState.update { it.copy(isMemoryDialogVisible = false) }
-  }
-
-  fun saveProjectMemory(updated: ProjectMemoryDto) {
-    val projectId = _uiState.value.activeProject?.id ?: return
-    viewModelScope.launch {
-      _uiState.update { it.copy(isSavingMemory = true) }
-      repository
-        .updateProjectMemory(projectId, updated)
-        .onSuccess { saved ->
-          _uiState.update { it.copy(projectMemory = saved, isMemoryDialogVisible = false, isSavingMemory = false, toastMessage = "Memory project disimpan.") }
-        }
-        .onFailure { err ->
-          _uiState.update { it.copy(isSavingMemory = false, toastMessage = err.message ?: "Gagal menyimpan memory project.") }
-        }
-    }
-  }
-
-  private fun loadProjectMemorySilent(projectId: String) {
-    viewModelScope.launch {
-      repository.getProjectMemory(projectId).onSuccess { mem ->
-        _uiState.update { it.copy(projectMemory = mem) }
-      }
-    }
-  }
-
   fun openCheckpointsDialog() {
     val projectId = _uiState.value.activeProject?.id ?: return
     _uiState.update { it.copy(isCheckpointsDialogVisible = true) }
@@ -1424,6 +1385,490 @@ class CloudWorkspaceViewModel(
         _uiState.update { it.copy(agentRuns = runs) }
       }
     }
+  }
+
+  // -------------------- GitHub Workspace Integration --------------------
+
+  fun refreshGitHubStatus() {
+    viewModelScope.launch {
+      _uiState.update { s ->
+        s.copy(githubState = s.githubState.copy(isLoadingStatus = true, errorMessage = null))
+      }
+      repository
+        .getGitHubStatus()
+        .onSuccess { status ->
+          _uiState.update { s ->
+            s.copy(
+              githubState =
+                s.githubState.copy(
+                  connected = status.connected,
+                  account = status.account,
+                  oauthAvailable = status.oauthAvailable,
+                  isLoadingStatus = false,
+                  repos = if (status.connected) s.githubState.repos else emptyList(),
+                  branches = if (status.connected) s.githubState.branches else emptyList(),
+                ),
+            )
+          }
+          if (status.connected) {
+            if (_uiState.value.githubState.repos.isEmpty()) {
+              loadGitHubRepos()
+            }
+            _uiState.value.activeProject?.id?.let { refreshProjectGitHubLink(it) }
+          }
+        }
+        .onFailure { err ->
+          _uiState.update { s ->
+            s.copy(
+              githubState =
+                s.githubState.copy(
+                  isLoadingStatus = false,
+                  errorMessage = err.message ?: "Gagal memeriksa koneksi GitHub.",
+                ),
+            )
+          }
+        }
+    }
+  }
+
+  fun refreshProjectGitHubLink(projectId: String) {
+    viewModelScope.launch {
+      repository.getProjectGitHubLink(projectId).onSuccess { link ->
+        _uiState.update { s ->
+          if (s.activeProject?.id != projectId) s
+          else {
+            val nextRepo = link?.fullName ?: s.githubState.selectedOwnerRepo
+            val nextBranch = link?.branch ?: s.githubState.selectedBranch
+            s.copy(
+              githubState =
+                s.githubState.copy(
+                  link = link,
+                  selectedOwnerRepo = nextRepo,
+                  selectedBranch = nextBranch,
+                ),
+            )
+          }
+        }
+        if (link != null && _uiState.value.githubState.connected) {
+          loadGitHubBranches(link.owner, link.repo, preferredBranch = link.branch)
+        }
+      }
+    }
+  }
+
+  fun connectGitHubPat(token: String) {
+    val clean = token.trim()
+    if (clean.isEmpty()) {
+      _uiState.update { s ->
+        s.copy(githubState = s.githubState.copy(errorMessage = "Masukkan Personal Access Token GitHub terlebih dahulu."))
+      }
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update { s ->
+        s.copy(githubState = s.githubState.copy(isConnecting = true, errorMessage = null, statusMessage = null))
+      }
+      repository
+        .connectGitHubToken(clean)
+        .onSuccess { res ->
+          val login = res.account?.login.orEmpty()
+          _uiState.update { s ->
+            s.copy(
+              githubState =
+                s.githubState.copy(
+                  connected = res.connected,
+                  account = res.account,
+                  oauthAvailable = res.oauthAvailable,
+                  isConnecting = false,
+                  errorMessage = null,
+                  statusMessage = if (login.isNotBlank()) "Terhubung ke GitHub (@$login)." else "GitHub terhubung.",
+                ),
+              toastMessage = if (login.isNotBlank()) "Akun GitHub @$login terhubung." else "Akun GitHub terhubung.",
+            )
+          }
+          loadGitHubRepos()
+          _uiState.value.activeProject?.id?.let { refreshProjectGitHubLink(it) }
+        }
+        .onFailure { err ->
+          val msg = err.message ?: "Gagal menghubungkan token GitHub."
+          _uiState.update { s ->
+            s.copy(
+              githubState = s.githubState.copy(isConnecting = false, errorMessage = msg),
+              toastMessage = msg,
+            )
+          }
+        }
+    }
+  }
+
+  fun disconnectGitHub() {
+    viewModelScope.launch {
+      _uiState.update { s ->
+        s.copy(githubState = s.githubState.copy(isConnecting = true, errorMessage = null))
+      }
+      repository
+        .disconnectGitHub()
+        .onSuccess {
+          _uiState.update { s ->
+            s.copy(
+              githubState =
+                WorkspaceGitHubUiState(
+                  connected = false,
+                  oauthAvailable = s.githubState.oauthAvailable,
+                  link = s.githubState.link,
+                  statusMessage = "Koneksi akun GitHub diputus.",
+                ),
+              toastMessage = "Akun GitHub diputus.",
+            )
+          }
+        }
+        .onFailure { err ->
+          val msg = err.message ?: "Gagal memutus akun GitHub."
+          _uiState.update { s ->
+            s.copy(
+              githubState = s.githubState.copy(isConnecting = false, errorMessage = msg),
+              toastMessage = msg,
+            )
+          }
+        }
+    }
+  }
+
+  fun onGitHubRepoFilterChange(query: String) {
+    _uiState.update { s -> s.copy(githubState = s.githubState.copy(repoFilter = query)) }
+  }
+
+  fun onGitHubCommitMessageChange(message: String) {
+    _uiState.update { s -> s.copy(githubState = s.githubState.copy(commitMessage = message)) }
+  }
+
+  fun loadGitHubRepos(query: String = _uiState.value.githubState.repoFilter) {
+    viewModelScope.launch {
+      _uiState.update { s ->
+        s.copy(githubState = s.githubState.copy(isLoadingRepos = true, errorMessage = null))
+      }
+      repository
+        .listGitHubRepos(query = query)
+        .onSuccess { repos ->
+          _uiState.update { s ->
+            val currentSel = s.githubState.selectedOwnerRepo
+            val linkedFull = s.githubState.link?.fullName.orEmpty()
+            val nextSel =
+              when {
+                currentSel.isNotBlank() && repos.any { it.fullName == currentSel } -> currentSel
+                linkedFull.isNotBlank() && repos.any { it.fullName == linkedFull } -> linkedFull
+                currentSel.isNotBlank() -> currentSel
+                else -> repos.firstOrNull()?.fullName.orEmpty()
+              }
+            val matchedRepo = repos.firstOrNull { it.fullName == nextSel }
+            val nextBranch =
+              s.githubState.selectedBranch.ifBlank {
+                s.githubState.link?.branch?.ifBlank { null } ?: matchedRepo?.defaultBranch.orEmpty()
+              }
+            s.copy(
+              githubState =
+                s.githubState.copy(
+                  repos = repos,
+                  selectedOwnerRepo = nextSel,
+                  selectedBranch = nextBranch,
+                  isLoadingRepos = false,
+                ),
+            )
+          }
+          val sel = _uiState.value.githubState.selectedOwnerRepo
+          if (sel.contains('/')) {
+            val parts = sel.split('/', limit = 2)
+            loadGitHubBranches(parts[0], parts[1], preferredBranch = _uiState.value.githubState.selectedBranch)
+          }
+        }
+        .onFailure { err ->
+          val msg = err.message ?: "Gagal memuat repository GitHub."
+          _uiState.update { s ->
+            s.copy(
+              githubState = s.githubState.copy(isLoadingRepos = false, errorMessage = msg),
+              toastMessage = msg,
+            )
+          }
+        }
+    }
+  }
+
+  fun selectGitHubRepo(fullName: String) {
+    val clean = fullName.trim()
+    val matched = _uiState.value.githubState.repos.firstOrNull { it.fullName == clean }
+    val defaultBranch = matched?.defaultBranch?.ifBlank { "main" } ?: "main"
+    _uiState.update { s ->
+      s.copy(
+        githubState =
+          s.githubState.copy(
+            selectedOwnerRepo = clean,
+            selectedBranch = defaultBranch,
+            branches = emptyList(),
+            errorMessage = null,
+          ),
+      )
+    }
+    if (clean.contains('/')) {
+      val parts = clean.split('/', limit = 2)
+      loadGitHubBranches(parts[0], parts[1], preferredBranch = defaultBranch)
+    }
+  }
+
+  fun selectGitHubBranch(branch: String) {
+    _uiState.update { s ->
+      s.copy(githubState = s.githubState.copy(selectedBranch = branch.trim(), errorMessage = null))
+    }
+  }
+
+  private fun loadGitHubBranches(owner: String, repo: String, preferredBranch: String = "") {
+    if (owner.isBlank() || repo.isBlank()) return
+    viewModelScope.launch {
+      _uiState.update { s -> s.copy(githubState = s.githubState.copy(isLoadingBranches = true)) }
+      repository
+        .listGitHubBranches(owner, repo)
+        .onSuccess { res ->
+          _uiState.update { s ->
+            val currentFull = "$owner/$repo"
+            if (s.githubState.selectedOwnerRepo.isNotBlank() && s.githubState.selectedOwnerRepo != currentFull) {
+              s.copy(githubState = s.githubState.copy(isLoadingBranches = false))
+            } else {
+              val branchNames = res.branches.map { it.name }
+              val chosen =
+                when {
+                  preferredBranch.isNotBlank() && (branchNames.isEmpty() || preferredBranch in branchNames) -> preferredBranch
+                  s.githubState.selectedBranch.isNotBlank() -> s.githubState.selectedBranch
+                  res.repo?.defaultBranch?.isNotBlank() == true -> res.repo.defaultBranch
+                  else -> branchNames.firstOrNull().orEmpty()
+                }
+              s.copy(
+                githubState =
+                  s.githubState.copy(
+                    branches = res.branches,
+                    selectedBranch = chosen,
+                    isLoadingBranches = false,
+                  ),
+              )
+            }
+          }
+        }
+        .onFailure {
+          _uiState.update { s -> s.copy(githubState = s.githubState.copy(isLoadingBranches = false)) }
+        }
+    }
+  }
+
+  fun linkActiveProjectToGitHub() {
+    val projectId = _uiState.value.activeProject?.id ?: return
+    val target = resolveSelectedGitHubOwnerRepo() ?: run {
+      _uiState.update { s ->
+        s.copy(githubState = s.githubState.copy(errorMessage = "Pilih repository GitHub terlebih dahulu."))
+      }
+      return
+    }
+    val branch = _uiState.value.githubState.selectedBranch.trim().ifEmpty { null }
+    viewModelScope.launch {
+      _uiState.update { s ->
+        s.copy(githubState = s.githubState.copy(isSyncing = true, errorMessage = null, statusMessage = null))
+      }
+      repository
+        .linkProjectGitHub(projectId, target.first, target.second, branch)
+        .onSuccess { link ->
+          _uiState.update { s ->
+            s.copy(
+              githubState =
+                s.githubState.copy(
+                  link = link,
+                  selectedOwnerRepo = link?.fullName ?: s.githubState.selectedOwnerRepo,
+                  selectedBranch = link?.branch ?: s.githubState.selectedBranch,
+                  isSyncing = false,
+                  statusMessage = "Project ditautkan ke ${link?.fullName ?: "${target.first}/${target.second}"}.",
+                ),
+              toastMessage = "Repository GitHub ditautkan ke project.",
+            )
+          }
+        }
+        .onFailure { err ->
+          val msg = err.message ?: "Gagal menautkan repository GitHub."
+          _uiState.update { s ->
+            s.copy(githubState = s.githubState.copy(isSyncing = false, errorMessage = msg), toastMessage = msg)
+          }
+        }
+    }
+  }
+
+  fun unlinkActiveProjectFromGitHub() {
+    val projectId = _uiState.value.activeProject?.id ?: return
+    viewModelScope.launch {
+      _uiState.update { s ->
+        s.copy(githubState = s.githubState.copy(isSyncing = true, errorMessage = null))
+      }
+      repository
+        .unlinkProjectGitHub(projectId)
+        .onSuccess {
+          _uiState.update { s ->
+            s.copy(
+              githubState =
+                s.githubState.copy(
+                  link = null,
+                  isSyncing = false,
+                  statusMessage = "Tautan GitHub pada project ini dihapus.",
+                ),
+              toastMessage = "Tautan GitHub dilepas.",
+            )
+          }
+        }
+        .onFailure { err ->
+          val msg = err.message ?: "Gagal melepas tautan GitHub."
+          _uiState.update { s ->
+            s.copy(githubState = s.githubState.copy(isSyncing = false, errorMessage = msg), toastMessage = msg)
+          }
+        }
+    }
+  }
+
+  fun pullFromGitHub(replaceAll: Boolean = false) {
+    val projectId = _uiState.value.activeProject?.id ?: return
+    val target = resolveSelectedGitHubOwnerRepo()
+    val branch = _uiState.value.githubState.selectedBranch.trim().ifEmpty { null }
+    viewModelScope.launch {
+      _uiState.update { s ->
+        s.copy(githubState = s.githubState.copy(isSyncing = true, errorMessage = null, statusMessage = null))
+      }
+      repository
+        .pullProjectGitHub(
+          projectId = projectId,
+          owner = target?.first,
+          repo = target?.second,
+          branch = branch,
+          replaceAll = replaceAll,
+        )
+        .onSuccess { res ->
+          val summary =
+            if (res.emptyRepo) "Repository GitHub kosong (${res.link?.branch ?: branch ?: "main"})."
+            else "Pull selesai: ${res.importedCount} baru, ${res.updatedCount} diperbarui."
+          _uiState.update { s ->
+            s.copy(
+              githubState =
+                s.githubState.copy(
+                  link = res.link ?: s.githubState.link,
+                  selectedOwnerRepo = res.link?.fullName ?: s.githubState.selectedOwnerRepo,
+                  selectedBranch = res.link?.branch ?: s.githubState.selectedBranch,
+                  isSyncing = false,
+                  statusMessage = summary,
+                ),
+              toastMessage = summary,
+            )
+          }
+          selectProject(projectId)
+        }
+        .onFailure { err ->
+          val msg = err.message ?: "Gagal pull file dari GitHub."
+          _uiState.update { s ->
+            s.copy(githubState = s.githubState.copy(isSyncing = false, errorMessage = msg), toastMessage = msg)
+          }
+        }
+    }
+  }
+
+  fun pushToGitHub() {
+    val projectId = _uiState.value.activeProject?.id ?: return
+    val target = resolveSelectedGitHubOwnerRepo()
+    val branch = _uiState.value.githubState.selectedBranch.trim().ifEmpty { null }
+    val message = _uiState.value.githubState.commitMessage.trim()
+    viewModelScope.launch {
+      _uiState.update { s ->
+        s.copy(githubState = s.githubState.copy(isSyncing = true, errorMessage = null, statusMessage = null))
+      }
+      repository
+        .pushProjectGitHub(
+          projectId = projectId,
+          owner = target?.first,
+          repo = target?.second,
+          branch = branch,
+          message = message,
+        )
+        .onSuccess { res ->
+          val summary = "Push berhasil: ${res.filesPushed} file ke branch ${res.branch}."
+          _uiState.update { s ->
+            s.copy(
+              githubState =
+                s.githubState.copy(
+                  link = res.link ?: s.githubState.link,
+                  selectedOwnerRepo = res.link?.fullName ?: s.githubState.selectedOwnerRepo,
+                  selectedBranch = res.branch.ifBlank { s.githubState.selectedBranch },
+                  commitMessage = "",
+                  lastCommitUrl = res.commitUrl.ifBlank { null },
+                  isSyncing = false,
+                  statusMessage = summary,
+                ),
+              toastMessage = summary,
+            )
+          }
+        }
+        .onFailure { err ->
+          val msg = err.message ?: "Gagal push perubahan ke GitHub."
+          _uiState.update { s ->
+            s.copy(githubState = s.githubState.copy(isSyncing = false, errorMessage = msg), toastMessage = msg)
+          }
+        }
+    }
+  }
+
+  fun importGitHubAsProject() {
+    val target = resolveSelectedGitHubOwnerRepo() ?: run {
+      _uiState.update { s ->
+        s.copy(githubState = s.githubState.copy(errorMessage = "Pilih repository GitHub terlebih dahulu."))
+      }
+      return
+    }
+    val branch = _uiState.value.githubState.selectedBranch.trim().ifEmpty { null }
+    viewModelScope.launch {
+      _uiState.update { s ->
+        s.copy(githubState = s.githubState.copy(isSyncing = true, errorMessage = null, statusMessage = null))
+      }
+      repository
+        .importGitHubProject(owner = target.first, repo = target.second, branch = branch)
+        .onSuccess { res ->
+          val summary = "Repo ${res.project.name} diimpor (${res.importedCount} file)."
+          _uiState.update { s ->
+            s.copy(
+              projects = listOf(res.project) + s.projects.filterNot { it.id == res.project.id },
+              githubState =
+                s.githubState.copy(
+                  link = res.link,
+                  selectedOwnerRepo = res.link?.fullName ?: "${target.first}/${target.second}",
+                  selectedBranch = res.link?.branch ?: s.githubState.selectedBranch,
+                  isSyncing = false,
+                  statusMessage = summary,
+                ),
+              toastMessage = summary,
+            )
+          }
+          selectProject(res.project.id)
+        }
+        .onFailure { err ->
+          val msg = err.message ?: "Gagal mengimpor repository GitHub."
+          _uiState.update { s ->
+            s.copy(githubState = s.githubState.copy(isSyncing = false, errorMessage = msg), toastMessage = msg)
+          }
+        }
+    }
+  }
+
+  private fun resolveSelectedGitHubOwnerRepo(): Pair<String, String>? {
+    val gh = _uiState.value.githubState
+    val full = gh.selectedOwnerRepo.trim().ifEmpty { gh.link?.fullName.orEmpty().trim() }
+    if (full.contains('/')) {
+      val parts = full.split('/', limit = 2)
+      if (parts[0].isNotBlank() && parts[1].isNotBlank()) {
+        return parts[0].trim() to parts[1].trim()
+      }
+    }
+    val link = gh.link
+    if (link != null && link.owner.isNotBlank() && link.repo.isNotBlank()) {
+      return link.owner to link.repo
+    }
+    return null
   }
 
   fun notifyToast(msg: String) {

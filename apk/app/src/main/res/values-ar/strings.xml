@@ -37,12 +37,6 @@
     <string name="placeholder_agent_task">تعليمات التعديل متعدد الملفات لـ Ocong AI...</string>
     <string name="placeholder_agent_task_example">مثال: أضف التحقق من النموذج والوضع الداكن في app.js</string>
     <string name="placeholder_command_palette">ابحث عن الأوامر (حفظ، معاينة، تركيز، zip)...</string>
-    <string name="placeholder_memory_framework">مثال: PHP, React, Vanilla JS</string>
-    <string name="placeholder_memory_language">مثال: TypeScript, Kotlin, PHP</string>
-    <string name="placeholder_memory_goal">اشرح الهدف الرئيسي لهذا المشروع...</string>
-    <string name="placeholder_memory_summary">ملخص المجلدات والوحدات الرئيسية...</string>
-    <string name="placeholder_memory_conventions">مثال: مسافتان، camelCase، أنواع صارمة</string>
-    <string name="placeholder_memory_architecture">مثال: Clean Architecture + Repository</string>
     <string name="placeholder_explorer_search">ابحث في الملفات أو الدوال أو الكود...</string>
     <string name="placeholder_explorer_new_file">مثال: src/main.js</string>
     <string name="placeholder_explorer_new_folder">مثال: src/components</string>
@@ -58,4 +52,7 @@
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
     <string name="placeholder_project_chat_default_target">هذا المشروع</string>
     <string name="placeholder_project_chat">اسأل الذكاء الاصطناعي حول %1$s...</string>
+    <string name="placeholder_github_pat">ألصق رمز GitHub PAT ‏(ghp_... أو github_pat_...)</string>
+    <string name="placeholder_github_repo_filter">تصفية اسم مستودع GitHub...</string>
+    <string name="placeholder_github_commit">رسالة الـ commit (مثال: تحديث من Chat Ocong)</string>
 </resources>

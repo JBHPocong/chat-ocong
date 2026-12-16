@@ -12,23 +12,34 @@ android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
+  fun envOrNull(vararg names: String): String? =
+    names.firstNotNullOfOrNull { name ->
+      providers.environmentVariable(name).orNull?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+  fun propOrEnv(propName: String, vararg envNames: String): String? =
+    providers.gradleProperty(propName).orNull?.trim()?.takeIf { it.isNotEmpty() }
+      ?: envOrNull(*envNames)
+
+  val defaultVersionCode = 10100
+  val defaultVersionName = "1.1"
+  val resolvedVersionName = propOrEnv("appVersionName", "APP_VERSION_NAME") ?: defaultVersionName
+  val resolvedVersionCode =
+    propOrEnv("appVersionCode", "APP_VERSION_CODE")?.toIntOrNull()?.takeIf { it > 0 }
+      ?: defaultVersionCode
+
   defaultConfig {
     applicationId = "com.chatocong"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = resolvedVersionCode
+    versionName = resolvedVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     buildConfigField("String", "GOOGLE_CLIENT_ID", "\"490492976996-lfjolc5n6j0u1ftq18k28oefgondu8j7.apps.googleusercontent.com\"")
     buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"490492976996-lfjolc5n6j0u1ftq18k28oefgondu8j7.apps.googleusercontent.com\"")
     buildConfigField("String", "GOOGLE_ANDROID_CLIENT_ID", "\"490492976996-f9j2cdltlghl5bvrm582qb870c8tacm9.apps.googleusercontent.com\"")
   }
-
-  fun envOrNull(vararg names: String): String? =
-    names.firstNotNullOfOrNull { name ->
-      providers.environmentVariable(name).orNull?.trim()?.takeIf { it.isNotEmpty() }
-    }
 
   val releaseKeystorePath = envOrNull("KEYSTORE_PATH", "ANDROID_KEYSTORE_PATH")
   val releaseStorePassword = envOrNull("STORE_PASSWORD", "ANDROID_KEYSTORE_PASSWORD")

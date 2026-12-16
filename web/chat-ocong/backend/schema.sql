@@ -175,7 +175,7 @@ CREATE TABLE IF NOT EXISTS email_otps (
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
--- Workspace, Multi-file Editor, Codebase Intelligence, Project Memory, Diff Checkpoints, Agent Runs
+-- Workspace, Multi-file Editor, Codebase Intelligence, GitHub Sync, Diff Checkpoints, Agent Runs
 CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL,
@@ -212,24 +212,6 @@ CREATE TABLE IF NOT EXISTS project_file_versions (
   checkpoint_id TEXT DEFAULT '',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS project_memory (
-  id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL,
-  user_id INTEGER NOT NULL,
-  programming_language TEXT DEFAULT '',
-  framework TEXT DEFAULT '',
-  structure_summary TEXT DEFAULT '',
-  dependencies_json TEXT DEFAULT '[]',
-  coding_conventions TEXT DEFAULT '',
-  project_goal TEXT DEFAULT '',
-  architecture_decisions TEXT DEFAULT '',
-  preferences TEXT DEFAULT '',
-  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE (project_id, user_id),
-  FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
-  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS project_checkpoints (
@@ -385,3 +367,32 @@ CREATE TABLE IF NOT EXISTS zip_upload_chunks (
   FOREIGN KEY (session_id) REFERENCES zip_upload_sessions(id) ON DELETE CASCADE
 );
 
+-- GitHub Account Connection & Workspace Repository Links (strict user_id & project_id isolation)
+CREATE TABLE IF NOT EXISTS user_github_connections (
+  user_id INTEGER PRIMARY KEY,
+  github_user_id TEXT NOT NULL DEFAULT '',
+  github_login TEXT NOT NULL,
+  avatar_url TEXT DEFAULT '',
+  token_enc TEXT NOT NULL,
+  token_hint TEXT DEFAULT '',
+  scope TEXT DEFAULT '',
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS project_github_links (
+  project_id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  owner TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  full_name TEXT NOT NULL,
+  branch TEXT NOT NULL DEFAULT 'main',
+  default_branch TEXT NOT NULL DEFAULT 'main',
+  is_private INTEGER NOT NULL DEFAULT 0,
+  last_commit_sha TEXT DEFAULT '',
+  last_synced_at DATETIME,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_project_github_links_user ON project_github_links(user_id, updated_at DESC);

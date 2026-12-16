@@ -450,7 +450,7 @@ open class AppUpdateRepository(
   }
 
   private fun extractVersionCodeFromText(text: String): Int? {
-    val match = Regex("versionCode\\s*[:=]\\s*(\\d+)", RegexOption.IGNORE_CASE).find(text)
+    val match = Regex("""\*{0,2}versionCode\*{0,2}\s*[:=]\s*`?\*{0,2}(\d+)\*{0,2}`?""", RegexOption.IGNORE_CASE).find(text)
     return match?.groupValues?.getOrNull(1)?.toIntOrNull()
   }
 }

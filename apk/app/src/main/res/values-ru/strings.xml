@@ -37,12 +37,6 @@
     <string name="placeholder_agent_task">Инструкции для Ocong AI по изменению файлов...</string>
     <string name="placeholder_agent_task_example">Напр.: Добавить валидацию формы и темную тему в app.js</string>
     <string name="placeholder_command_palette">Поиск команд (сохранить, превью, фокус, zip)...</string>
-    <string name="placeholder_memory_framework">Напр.: PHP, React, Vanilla JS</string>
-    <string name="placeholder_memory_language">Напр.: TypeScript, Kotlin, PHP</string>
-    <string name="placeholder_memory_goal">Опишите основную цель этого проекта...</string>
-    <string name="placeholder_memory_summary">Краткое описание папок и модулей...</string>
-    <string name="placeholder_memory_conventions">Напр.: 2 пробела, camelCase, строгие типы</string>
-    <string name="placeholder_memory_architecture">Напр.: Clean Architecture + Repository</string>
     <string name="placeholder_explorer_search">Поиск файлов, функций или кода...</string>
     <string name="placeholder_explorer_new_file">Напр.: src/main.js</string>
     <string name="placeholder_explorer_new_folder">Напр.: src/components</string>
@@ -58,4 +52,7 @@
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
     <string name="placeholder_project_chat_default_target">этом проекте</string>
     <string name="placeholder_project_chat">Спросить ИИ о %1$s...</string>
+    <string name="placeholder_github_pat">Вставьте GitHub PAT (ghp_... или github_pat_...)</string>
+    <string name="placeholder_github_repo_filter">Фильтр репозитория GitHub...</string>
+    <string name="placeholder_github_commit">Сообщение коммита (напр.: Обновление из Chat Ocong)</string>
 </resources>

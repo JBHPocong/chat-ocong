@@ -37,12 +37,6 @@
     <string name="placeholder_agent_task">Ocong AI への複数ファイル変更指示...</string>
     <string name="placeholder_agent_task_example">例: app.js にフォーム検証とダーク切替を追加</string>
     <string name="placeholder_command_palette">コマンドを検索（保存、プレビュー、フォーカス、zip）...</string>
-    <string name="placeholder_memory_framework">例: PHP, React, Vanilla JS</string>
-    <string name="placeholder_memory_language">例: TypeScript, Kotlin, PHP</string>
-    <string name="placeholder_memory_goal">このプロジェクトの主な目的を説明...</string>
-    <string name="placeholder_memory_summary">主なフォルダとモジュールの概要...</string>
-    <string name="placeholder_memory_conventions">例: スペース2つ、camelCase、厳格な型</string>
-    <string name="placeholder_memory_architecture">例: Clean Architecture + Repository</string>
     <string name="placeholder_explorer_search">ファイル、関数、コードを検索...</string>
     <string name="placeholder_explorer_new_file">例: src/main.js</string>
     <string name="placeholder_explorer_new_folder">例: src/components</string>
@@ -58,4 +52,7 @@
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
     <string name="placeholder_project_chat_default_target">このプロジェクト</string>
     <string name="placeholder_project_chat">%1$s について AI に質問...</string>
+    <string name="placeholder_github_pat">GitHub PAT を貼り付け (ghp_... / github_pat_...)</string>
+    <string name="placeholder_github_repo_filter">GitHub リポジトリ名で絞り込み...</string>
+    <string name="placeholder_github_commit">コミットメッセージ（例: Chat Ocong から更新）</string>
 </resources>

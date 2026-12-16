@@ -221,25 +221,40 @@ class LocalProjectFileStore(private val context: Context) {
       if (metaFile.exists()) {
         metaFile.delete()
       }
+      val githubMetaFile = File(metaRootDir, "${safeId}_github.json")
+      if (githubMetaFile.exists()) {
+        githubMetaFile.delete()
+      }
     }
 
   private val metaRootDir: File
     get() = File(context.filesDir, "local_project_meta").apply { mkdirs() }
 
-  suspend fun readProjectMemoryJson(projectId: String): String =
+  private fun githubLinkMetaFile(projectId: String): File {
+    val safeId = projectId.replace(Regex("[^a-zA-Z0-9_-]"), "")
+    require(safeId.isNotBlank()) { "Project ID tidak valid." }
+    return File(metaRootDir, "${safeId}_github.json")
+  }
+
+  suspend fun readGitHubLinkJson(projectId: String): String? =
     withContext(Dispatchers.IO) {
-      val safeId = projectId.replace(Regex("[^a-zA-Z0-9_-]"), "")
-      if (safeId.isBlank()) return@withContext ""
-      val file = File(metaRootDir, "$safeId.json")
-      if (file.exists()) file.readText(Charsets.UTF_8) else ""
+      val file = githubLinkMetaFile(projectId)
+      if (!file.exists()) null else runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
     }
 
-  suspend fun writeProjectMemoryJson(projectId: String, json: String) =
+  suspend fun writeGitHubLinkJson(projectId: String, json: String) =
     withContext(Dispatchers.IO) {
-      val safeId = projectId.replace(Regex("[^a-zA-Z0-9_-]"), "")
-      if (safeId.isBlank()) return@withContext
-      val file = File(metaRootDir, "$safeId.json")
+      val file = githubLinkMetaFile(projectId)
+      file.parentFile?.mkdirs()
       file.writeText(json, Charsets.UTF_8)
+    }
+
+  suspend fun deleteGitHubLinkJson(projectId: String) =
+    withContext(Dispatchers.IO) {
+      val file = githubLinkMetaFile(projectId)
+      if (file.exists()) {
+        file.delete()
+      }
     }
 
   suspend fun exportZipAndShare(

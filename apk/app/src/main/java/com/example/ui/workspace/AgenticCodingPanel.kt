@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
@@ -54,7 +53,6 @@ fun AgenticCodingPanel(
   onTaskChange: (String) -> Unit,
   onStartAgent: () -> Unit,
   onCancelAgent: () -> Unit,
-  onOpenMemory: () -> Unit,
   onOpenCheckpoints: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -93,17 +91,6 @@ fun AgenticCodingPanel(
           )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          OutlinedButton(
-            onClick = onOpenMemory,
-            contentPadding = PaddingValues(horizontal = if (isCompactWidth) 8.dp else 12.dp),
-            modifier = Modifier.heightIn(min = 48.dp).testTag("agent_memory_button"),
-          ) {
-            Icon(Icons.Filled.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
-            if (!isCompactWidth) {
-              Spacer(modifier = Modifier.width(4.dp))
-              Text("Memory")
-            }
-          }
           OutlinedButton(
             onClick = onOpenCheckpoints,
             contentPadding = PaddingValues(horizontal = if (isCompactWidth) 8.dp else 12.dp),

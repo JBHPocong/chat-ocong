@@ -4834,13 +4834,7 @@ body[data-theme="light"] .nav-pro-tag {
   color: var(--text-muted);
 }
 
-/* Project Memory & History */
-.ws-memory-form {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
+/* Workspace Forms & History */
 .ws-field {
   display: flex;
   flex-direction: column;
@@ -5942,6 +5936,54 @@ body[data-theme="light"] .ws-file-badge[data-ext="md"] { color: #334155; }
   font-size: 11px;
   line-height: 1.4;
   color: var(--text-muted);
+}
+
+/* GitHub Workspace Integration Panel */
+.ws-github-card {
+  padding: 9px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-main);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.ws-github-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+}
+.ws-github-badge.connected {
+  background: rgba(16, 163, 127, 0.16);
+  color: #10a37f;
+}
+.ws-github-connect-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ws-github-btn-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ws-github-select {
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.ws-github-full-btn {
+  width: 100%;
+  justify-content: center;
 }
 
 /* Tabs Row + Reopen Button */

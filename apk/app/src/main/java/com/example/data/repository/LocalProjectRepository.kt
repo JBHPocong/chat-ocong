@@ -3,9 +3,16 @@ package com.example.data.repository
 import android.net.Uri
 import com.example.core.network.CreateProjectFileRequest
 import com.example.core.network.CreateProjectRequest
+import com.example.core.network.GitHubBranchesResponse
+import com.example.core.network.GitHubConnectRequest
+import com.example.core.network.GitHubProjectLinkDto
+import com.example.core.network.GitHubRawPullRequest
+import com.example.core.network.GitHubRawPushFileDto
+import com.example.core.network.GitHubRawPushRequest
+import com.example.core.network.GitHubRepoDto
+import com.example.core.network.GitHubStatusResponse
 import com.example.core.network.NetworkClient
 import com.example.core.network.NetworkMonitor
-import com.example.core.network.ProjectMemoryDto
 import com.example.core.preview.PreviewBundler
 import com.example.core.workspace.CodebaseIntelEngine
 import com.example.core.workspace.WorkspaceFileEntry
@@ -34,6 +41,22 @@ import kotlinx.coroutines.withContext
 data class LocalFileWithContent(
   val entity: LocalProjectFileEntity,
   val content: String,
+)
+
+data class LocalGitHubPullResult(
+  val link: GitHubProjectLinkDto,
+  val importedCount: Int,
+  val updatedCount: Int,
+  val totalFiles: Int,
+  val emptyRepo: Boolean,
+)
+
+data class LocalGitHubPushResult(
+  val link: GitHubProjectLinkDto,
+  val commitSha: String,
+  val commitUrl: String,
+  val filesPushed: Int,
+  val branch: String,
 )
 
 class LocalProjectRepository(
@@ -794,38 +817,6 @@ class LocalProjectRepository(
     return CodebaseIntelEngine.searchProject(entries, index, query)
   }
 
-  suspend fun readProjectMemory(projectId: String): ProjectMemoryDto {
-    val raw = fileStore.readProjectMemoryJson(projectId)
-    if (raw.isBlank()) return ProjectMemoryDto()
-    return runCatching {
-      val obj = org.json.JSONObject(raw)
-      ProjectMemoryDto(
-        programming_language = obj.optString("programming_language", ""),
-        framework = obj.optString("framework", ""),
-        structure_summary = obj.optString("structure_summary", ""),
-        coding_conventions = obj.optString("coding_conventions", ""),
-        project_goal = obj.optString("project_goal", ""),
-        architecture_decisions = obj.optString("architecture_decisions", ""),
-        preferences = obj.optString("preferences", ""),
-      )
-    }.getOrDefault(ProjectMemoryDto())
-  }
-
-  suspend fun saveProjectMemory(projectId: String, memory: ProjectMemoryDto): ProjectMemoryDto {
-    val json =
-      org.json.JSONObject()
-        .put("programming_language", memory.programming_language)
-        .put("framework", memory.framework)
-        .put("structure_summary", memory.structure_summary)
-        .put("coding_conventions", memory.coding_conventions)
-        .put("project_goal", memory.project_goal)
-        .put("architecture_decisions", memory.architecture_decisions)
-        .put("preferences", memory.preferences)
-        .toString()
-    fileStore.writeProjectMemoryJson(projectId, json)
-    return memory
-  }
-
   suspend fun pushLocalProjectToCloud(projectId: String): Result<String> {
     if (!networkMonitor.refresh()) {
       return Result.failure(Exception("Sinkronisasi ke Cloud membutuhkan koneksi internet."))
@@ -852,17 +843,249 @@ class LocalProjectRepository(
       Result.success(cloudId)
     } catch (err: Throwable) {
       if (err is CancellationException) throw err
-      val msg =
-        when (val classified = networkClient.classifyError(err)) {
-          is com.example.core.network.ApiCallException.HttpError -> classified.message
-          is com.example.core.network.ApiCallException.NetworkError -> classified.message
-          is com.example.core.network.ApiCallException.RateLimited -> classified.message
-          is com.example.core.network.ApiCallException.Blocked -> classified.message
-          is com.example.core.network.ApiCallException.SetupRequired -> classified.message
-        }
-      Result.failure(Exception(msg, err))
+      Result.failure(Exception(classifyNetworkError(err), err))
     }
   }
+
+  // -------------------- GitHub Workspace Integration (Local + Backend Proxy) --------------------
+
+  private fun githubLinkAdapter() = networkClient.moshi.adapter(GitHubProjectLinkDto::class.java)
+
+  suspend fun readLocalGitHubLink(projectId: String): GitHubProjectLinkDto? {
+    val raw = fileStore.readGitHubLinkJson(projectId) ?: return null
+    return runCatching { githubLinkAdapter().fromJson(raw) }.getOrNull()
+  }
+
+  private suspend fun writeLocalGitHubLink(projectId: String, link: GitHubProjectLinkDto) {
+    val normalized = link.copy(projectId = projectId)
+    val json = githubLinkAdapter().toJson(normalized)
+    fileStore.writeGitHubLinkJson(projectId, json)
+  }
+
+  suspend fun unlinkLocalGitHub(projectId: String): Result<Unit> =
+    runCatchingSafe {
+      fileStore.deleteGitHubLinkJson(projectId)
+    }
+
+  suspend fun getGitHubStatus(): Result<GitHubStatusResponse> =
+    safeNetworkCall("Memeriksa status GitHub membutuhkan koneksi internet.") {
+      networkClient.api.getGitHubStatus()
+    }
+
+  suspend fun connectGitHubToken(token: String): Result<GitHubStatusResponse> =
+    safeNetworkCall("Menghubungkan akun GitHub membutuhkan koneksi internet.") {
+      networkClient.api.connectGitHubToken(GitHubConnectRequest(token = token.trim()))
+    }
+
+  suspend fun disconnectGitHub(): Result<GitHubStatusResponse> =
+    safeNetworkCall("Memutus akun GitHub membutuhkan koneksi internet.") {
+      networkClient.api.disconnectGitHub()
+    }
+
+  suspend fun listGitHubRepos(query: String = "", page: Int = 1): Result<List<GitHubRepoDto>> =
+    safeNetworkCall("Mengambil repository GitHub membutuhkan koneksi internet.") {
+      networkClient.api.listGitHubRepos(query = query.trim().ifEmpty { null }, page = page).repos
+    }
+
+  suspend fun listGitHubBranches(owner: String, repo: String): Result<GitHubBranchesResponse> =
+    safeNetworkCall("Mengambil branch GitHub membutuhkan koneksi internet.") {
+      networkClient.api.listGitHubBranches(owner = owner.trim(), repo = repo.trim())
+    }
+
+  suspend fun linkLocalGitHub(
+    projectId: String,
+    owner: String,
+    repo: String,
+    branch: String = "",
+  ): Result<GitHubProjectLinkDto> =
+    safeNetworkCall("Menautkan repository GitHub membutuhkan koneksi internet.") {
+      val cleanOwner = owner.trim()
+      val cleanRepo = repo.trim()
+      val infoResp = networkClient.api.listGitHubBranches(cleanOwner, cleanRepo)
+      val repoInfo = infoResp.repo
+      val resolvedDefault = repoInfo?.defaultBranch?.ifBlank { "main" } ?: "main"
+      val resolvedBranch = branch.trim().ifEmpty { resolvedDefault }
+      val prev = readLocalGitHubLink(projectId)
+      val link =
+        GitHubProjectLinkDto(
+          projectId = projectId,
+          owner = repoInfo?.owner?.ifBlank { cleanOwner } ?: cleanOwner,
+          repo = repoInfo?.name?.ifBlank { cleanRepo } ?: cleanRepo,
+          fullName = repoInfo?.fullName?.ifBlank { "$cleanOwner/$cleanRepo" } ?: "$cleanOwner/$cleanRepo",
+          branch = resolvedBranch,
+          defaultBranch = resolvedDefault,
+          isPrivate = repoInfo?.isPrivate ?: false,
+          lastCommitSha = if (prev?.fullName == "$cleanOwner/$cleanRepo") prev.lastCommitSha else "",
+          lastSyncedAt = prev?.lastSyncedAt,
+          updatedAt = isoNowUtc(),
+        )
+      writeLocalGitHubLink(projectId, link)
+      link
+    }
+
+  suspend fun pullGitHubIntoLocalProject(
+    projectId: String,
+    owner: String? = null,
+    repo: String? = null,
+    branch: String? = null,
+    replaceAll: Boolean = false,
+  ): Result<LocalGitHubPullResult> =
+    safeNetworkCall("Pull dari GitHub membutuhkan koneksi internet.") {
+      dao.getProject(projectId) ?: error("Project lokal tidak ditemukan.")
+      val prev = readLocalGitHubLink(projectId)
+      val targetOwner = owner?.trim()?.ifEmpty { null } ?: prev?.owner?.ifEmpty { null }
+        ?: error("Pilih atau tautkan repository GitHub terlebih dahulu.")
+      val targetRepo = repo?.trim()?.ifEmpty { null } ?: prev?.repo?.ifEmpty { null }
+        ?: error("Pilih atau tautkan repository GitHub terlebih dahulu.")
+      val targetBranch = branch?.trim()?.ifEmpty { null } ?: prev?.branch?.ifEmpty { null }
+
+      val pulled =
+        networkClient.api.pullGitHubRepoFiles(
+          owner = targetOwner,
+          repo = targetRepo,
+          body = GitHubRawPullRequest(branch = targetBranch),
+        )
+
+      val existingFiles = dao.listFiles(projectId)
+      val existingByPath = existingFiles.associateBy { it.relativePath }
+      val pulledPaths = pulled.files.mapNotNull { CodebaseIntelEngine.normalizeProjectPath(it.path) }.toSet()
+
+      if (replaceAll) {
+        for (ef in existingFiles) {
+          if (ef.relativePath !in pulledPaths) {
+            dao.deleteFile(ef.id)
+            fileStore.deleteFile(projectId, ef.relativePath)
+            syncSafDeleteIfLinked(projectId, ef.relativePath)
+          }
+        }
+      }
+
+      var importedCount = 0
+      var updatedCount = 0
+      for (file in pulled.files) {
+        val cleanPath = CodebaseIntelEngine.normalizeProjectPath(file.path) ?: continue
+        val existing = existingByPath[cleanPath]
+        if (existing != null) {
+          saveFileContent(projectId, existing.id, file.content, recordVersion = true).getOrThrow()
+          updatedCount += 1
+        } else {
+          saveNewFileInternal(projectId, cleanPath, file.content, summary = "GitHub Pull (${pulled.fullName}:${pulled.branch})")
+          syncSafWriteIfLinked(projectId, cleanPath, file.content)
+          importedCount += 1
+        }
+      }
+      touchProjectUpdated(projectId)
+
+      val nowIso = isoNowUtc()
+      val link =
+        GitHubProjectLinkDto(
+          projectId = projectId,
+          owner = pulled.owner.ifBlank { targetOwner },
+          repo = pulled.repo.ifBlank { targetRepo },
+          fullName = pulled.fullName.ifBlank { "$targetOwner/$targetRepo" },
+          branch = pulled.branch,
+          defaultBranch = pulled.defaultBranch,
+          isPrivate = pulled.isPrivate,
+          lastCommitSha = pulled.commitSha,
+          lastSyncedAt = nowIso,
+          updatedAt = nowIso,
+        )
+      writeLocalGitHubLink(projectId, link)
+
+      LocalGitHubPullResult(
+        link = link,
+        importedCount = importedCount,
+        updatedCount = updatedCount,
+        totalFiles = pulled.files.size,
+        emptyRepo = pulled.emptyRepo,
+      )
+    }
+
+  suspend fun pushLocalProjectToGitHub(
+    projectId: String,
+    owner: String? = null,
+    repo: String? = null,
+    branch: String? = null,
+    message: String = "",
+    deleteMissing: Boolean = false,
+  ): Result<LocalGitHubPushResult> =
+    safeNetworkCall("Push ke GitHub membutuhkan koneksi internet.") {
+      val project = dao.getProject(projectId) ?: error("Project lokal tidak ditemukan.")
+      val prev = readLocalGitHubLink(projectId)
+      val targetOwner = owner?.trim()?.ifEmpty { null } ?: prev?.owner?.ifEmpty { null }
+        ?: error("Tautkan project lokal ke repository GitHub terlebih dahulu.")
+      val targetRepo = repo?.trim()?.ifEmpty { null } ?: prev?.repo?.ifEmpty { null }
+        ?: error("Tautkan project lokal ke repository GitHub terlebih dahulu.")
+      val targetBranch = branch?.trim()?.ifEmpty { null } ?: prev?.branch?.ifEmpty { null }
+
+      val entries = readAllWorkspaceEntries(projectId)
+      require(entries.isNotEmpty()) { "Project lokal kosong. Tambahkan minimal 1 file sebelum push ke GitHub." }
+
+      val pushed =
+        networkClient.api.pushGitHubRepoFiles(
+          owner = targetOwner,
+          repo = targetRepo,
+          body = GitHubRawPushRequest(
+            branch = targetBranch,
+            message = message.trim().ifEmpty { "Update ${project.name} dari Chat Ocong Android" },
+            files = entries.map { GitHubRawPushFileDto(path = it.path, content = it.content) },
+            deleteMissing = deleteMissing,
+          ),
+        )
+
+      val nowIso = isoNowUtc()
+      val link =
+        GitHubProjectLinkDto(
+          projectId = projectId,
+          owner = pushed.owner.ifBlank { targetOwner },
+          repo = pushed.repo.ifBlank { targetRepo },
+          fullName = pushed.fullName.ifBlank { "$targetOwner/$targetRepo" },
+          branch = pushed.branch,
+          defaultBranch = pushed.defaultBranch,
+          isPrivate = pushed.isPrivate,
+          lastCommitSha = pushed.commitSha,
+          lastSyncedAt = nowIso,
+          updatedAt = nowIso,
+        )
+      writeLocalGitHubLink(projectId, link)
+
+      LocalGitHubPushResult(
+        link = link,
+        commitSha = pushed.commitSha,
+        commitUrl = pushed.commitUrl,
+        filesPushed = pushed.filesPushed,
+        branch = pushed.branch,
+      )
+    }
+
+  private suspend fun <T> safeNetworkCall(
+    offlineMessage: String,
+    block: suspend () -> T,
+  ): Result<T> {
+    if (!networkMonitor.refresh()) {
+      return Result.failure(Exception(offlineMessage))
+    }
+    return try {
+      Result.success(block())
+    } catch (err: Throwable) {
+      if (err is CancellationException) throw err
+      Result.failure(Exception(classifyNetworkError(err), err))
+    }
+  }
+
+  private fun classifyNetworkError(err: Throwable): String =
+    when (val classified = networkClient.classifyError(err)) {
+      is com.example.core.network.ApiCallException.HttpError -> classified.message
+      is com.example.core.network.ApiCallException.NetworkError -> classified.message
+      is com.example.core.network.ApiCallException.RateLimited -> classified.message
+      is com.example.core.network.ApiCallException.Blocked -> classified.message
+      is com.example.core.network.ApiCallException.SetupRequired -> classified.message
+    }
+
+  private fun isoNowUtc(): String =
+    java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+      timeZone = java.util.TimeZone.getTimeZone("UTC")
+    }.format(java.util.Date())
 
   private inline fun <T> runCatchingSafe(block: () -> T): Result<T> =
     try {

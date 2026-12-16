@@ -37,12 +37,6 @@
     <string name="placeholder_agent_task">向 Ocong AI 发送多文件修改指令...</string>
     <string name="placeholder_agent_task_example">例如：在 app.js 中添加表单验证和深色切换</string>
     <string name="placeholder_command_palette">搜索命令（保存、预览、专注、zip）...</string>
-    <string name="placeholder_memory_framework">例如：PHP, React, Vanilla JS</string>
-    <string name="placeholder_memory_language">例如：TypeScript, Kotlin, PHP</string>
-    <string name="placeholder_memory_goal">描述此项目的主要目标...</string>
-    <string name="placeholder_memory_summary">项目主要文件夹与模块摘要...</string>
-    <string name="placeholder_memory_conventions">例如：2 空格缩进、camelCase、严格类型</string>
-    <string name="placeholder_memory_architecture">例如：Clean Architecture + Repository</string>
     <string name="placeholder_explorer_search">搜索文件、函数或代码内容...</string>
     <string name="placeholder_explorer_new_file">例如：src/main.js</string>
     <string name="placeholder_explorer_new_folder">例如：src/components</string>
@@ -58,4 +52,7 @@
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
     <string name="placeholder_project_chat_default_target">此项目</string>
     <string name="placeholder_project_chat">向 AI 询问有关 %1$s 的问题...</string>
+    <string name="placeholder_github_pat">粘贴 GitHub PAT (ghp_... 或 github_pat_...)</string>
+    <string name="placeholder_github_repo_filter">筛选 GitHub 仓库名称...</string>
+    <string name="placeholder_github_commit">提交说明（例如：从 Chat Ocong 更新）</string>
 </resources>

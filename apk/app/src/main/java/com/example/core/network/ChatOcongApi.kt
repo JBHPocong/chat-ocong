@@ -254,15 +254,6 @@ interface ChatOcongApi {
     @Query("q") query: String,
   ): ProjectSearchResponse
 
-  @GET("api/projects/{id}/memory")
-  suspend fun getProjectMemory(@Path("id") projectId: String): ProjectMemoryResponse
-
-  @PUT("api/projects/{id}/memory")
-  suspend fun updateProjectMemory(
-    @Path("id") projectId: String,
-    @Body body: ProjectMemoryDto,
-  ): ProjectMemoryResponse
-
   @GET("api/projects/{id}/checkpoints")
   suspend fun getCheckpoints(@Path("id") projectId: String): CheckpointsResponse
 
@@ -295,4 +286,67 @@ interface ChatOcongApi {
 
   @POST("api/agent/review")
   suspend fun runAgentReview(@Body body: AgentReviewRequest): AgentReviewResponse
+
+  // Stage 7: GitHub Workspace Integration
+  @GET("api/github/status")
+  suspend fun getGitHubStatus(): GitHubStatusResponse
+
+  @POST("api/github/connect")
+  suspend fun connectGitHubToken(@Body body: GitHubConnectRequest): GitHubStatusResponse
+
+  @DELETE("api/github/disconnect")
+  suspend fun disconnectGitHub(): GitHubStatusResponse
+
+  @GET("api/github/repos")
+  suspend fun listGitHubRepos(
+    @Query("q") query: String? = null,
+    @Query("page") page: Int = 1,
+  ): GitHubReposResponse
+
+  @GET("api/github/repos/{owner}/{repo}/branches")
+  suspend fun listGitHubBranches(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+  ): GitHubBranchesResponse
+
+  @POST("api/github/repos/{owner}/{repo}/pull-files")
+  suspend fun pullGitHubRepoFiles(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Body body: GitHubRawPullRequest,
+  ): GitHubRawPullResponse
+
+  @POST("api/github/repos/{owner}/{repo}/push-files")
+  suspend fun pushGitHubRepoFiles(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Body body: GitHubRawPushRequest,
+  ): GitHubRawPushResponse
+
+  @POST("api/github/import-project")
+  suspend fun importGitHubProject(@Body body: GitHubImportProjectRequest): GitHubImportProjectResponse
+
+  @GET("api/projects/{id}/github")
+  suspend fun getProjectGitHubLink(@Path("id") projectId: String): ProjectGitHubLinkResponse
+
+  @PUT("api/projects/{id}/github/link")
+  suspend fun linkProjectGitHub(
+    @Path("id") projectId: String,
+    @Body body: LinkGitHubRepoRequest,
+  ): ProjectGitHubLinkResponse
+
+  @DELETE("api/projects/{id}/github/link")
+  suspend fun unlinkProjectGitHub(@Path("id") projectId: String): ProjectGitHubLinkResponse
+
+  @POST("api/projects/{id}/github/pull")
+  suspend fun pullProjectGitHub(
+    @Path("id") projectId: String,
+    @Body body: GitHubPullRequest,
+  ): GitHubPullResponse
+
+  @POST("api/projects/{id}/github/push")
+  suspend fun pushProjectGitHub(
+    @Path("id") projectId: String,
+    @Body body: GitHubPushRequest,
+  ): GitHubPushResponse
 }

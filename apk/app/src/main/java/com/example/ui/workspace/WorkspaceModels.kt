@@ -14,7 +14,7 @@ enum class WorkspaceExplorerTab(val label: String, val tag: String) {
   FILES("Files", "explorer_tab_files"),
   SEARCH("Search", "explorer_tab_search"),
   SYMBOL("Symbol", "explorer_tab_symbol"),
-  MEMORY("Memory", "explorer_tab_memory"),
+  GITHUB("GitHub", "explorer_tab_github"),
 }
 
 enum class WorkspaceRightTab(val label: String, val tag: String) {
@@ -59,6 +59,27 @@ data class ConsoleLogEntry(
   val id: Long,
   val level: String,
   val message: String,
+)
+
+data class WorkspaceGitHubUiState(
+  val connected: Boolean = false,
+  val account: com.example.core.network.GitHubAccountDto? = null,
+  val oauthAvailable: Boolean = false,
+  val repos: List<com.example.core.network.GitHubRepoDto> = emptyList(),
+  val branches: List<com.example.core.network.GitHubBranchDto> = emptyList(),
+  val link: com.example.core.network.GitHubProjectLinkDto? = null,
+  val selectedOwnerRepo: String = "",
+  val selectedBranch: String = "",
+  val repoFilter: String = "",
+  val commitMessage: String = "",
+  val isLoadingStatus: Boolean = false,
+  val isConnecting: Boolean = false,
+  val isLoadingRepos: Boolean = false,
+  val isLoadingBranches: Boolean = false,
+  val isSyncing: Boolean = false,
+  val errorMessage: String? = null,
+  val statusMessage: String? = null,
+  val lastCommitUrl: String? = null,
 )
 
 data class PhpPreviewDiagnostics(

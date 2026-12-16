@@ -37,12 +37,6 @@
     <string name="placeholder_agent_task">Ocong AI के लिए मल्टी-फ़ाइल बदलाव निर्देश...</string>
     <string name="placeholder_agent_task_example">उदा.: app.js में फ़ॉर्म सत्यापन और डार्क टॉगल जोड़ें</string>
     <string name="placeholder_command_palette">कमांड खोजें (सेव, प्रिव्यू, फ़ोकस, zip)...</string>
-    <string name="placeholder_memory_framework">उदा.: PHP, React, Vanilla JS</string>
-    <string name="placeholder_memory_language">उदा.: TypeScript, Kotlin, PHP</string>
-    <string name="placeholder_memory_goal">इस प्रोजेक्ट का मुख्य उद्देश्य बताएं...</string>
-    <string name="placeholder_memory_summary">मुख्य फ़ोल्डर और मॉड्यूल का सारांश...</string>
-    <string name="placeholder_memory_conventions">उदा.: 2 स्पेस, camelCase, सख्त प्रकार</string>
-    <string name="placeholder_memory_architecture">उदा.: Clean Architecture + Repository</string>
     <string name="placeholder_explorer_search">फ़ाइलें, फ़ंक्शन या कोड खोजें...</string>
     <string name="placeholder_explorer_new_file">उदा.: src/main.js</string>
     <string name="placeholder_explorer_new_folder">उदा.: src/components</string>
@@ -58,4 +52,7 @@
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
     <string name="placeholder_project_chat_default_target">इस प्रोजेक्ट</string>
     <string name="placeholder_project_chat">%1$s के बारे में AI से पूछें...</string>
+    <string name="placeholder_github_pat">GitHub PAT पेस्ट करें (ghp_... या github_pat_...)</string>
+    <string name="placeholder_github_repo_filter">GitHub रिपॉज़िटरी नाम फ़िल्टर करें...</string>
+    <string name="placeholder_github_commit">कमिट संदेश (उदा. Chat Ocong से अपडेट)</string>
 </resources>

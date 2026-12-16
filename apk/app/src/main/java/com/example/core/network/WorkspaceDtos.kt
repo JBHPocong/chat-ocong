@@ -173,23 +173,6 @@ data class ProjectSearchResponse(
 )
 
 @JsonClass(generateAdapter = true)
-data class ProjectMemoryDto(
-  val programming_language: String = "",
-  val framework: String = "",
-  val structure_summary: String = "",
-  val dependencies_json: String = "[]",
-  val coding_conventions: String = "",
-  val project_goal: String = "",
-  val architecture_decisions: String = "",
-  val preferences: String = "",
-)
-
-@JsonClass(generateAdapter = true)
-data class ProjectMemoryResponse(
-  val memory: ProjectMemoryDto? = null,
-)
-
-@JsonClass(generateAdapter = true)
 data class ProjectCheckpointDto(
   val id: String = "",
   val project_id: String = "",
@@ -336,3 +319,201 @@ data class AgentReviewResponse(
   val ok: Boolean = true,
   val review: String = "",
 )
+
+@JsonClass(generateAdapter = true)
+data class GitHubAccountDto(
+  val githubUserId: String = "",
+  val login: String = "",
+  val avatarUrl: String = "",
+  val scope: String = "",
+  val tokenHint: String = "",
+  val updatedAt: String = "",
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubStatusResponse(
+  val ok: Boolean = true,
+  val connected: Boolean = false,
+  val account: GitHubAccountDto? = null,
+  val oauthAvailable: Boolean = false,
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubConnectRequest(
+  val token: String,
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubRepoDto(
+  val id: Long = 0L,
+  val owner: String = "",
+  val name: String = "",
+  val fullName: String = "",
+  val isPrivate: Boolean = false,
+  val defaultBranch: String = "main",
+  val description: String = "",
+  val htmlUrl: String = "",
+  val updatedAt: String = "",
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubReposResponse(
+  val ok: Boolean = true,
+  val repos: List<GitHubRepoDto> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubBranchDto(
+  val name: String = "",
+  val commitSha: String = "",
+  val isProtected: Boolean = false,
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubBranchesResponse(
+  val ok: Boolean = true,
+  val repo: GitHubRepoDto? = null,
+  val branches: List<GitHubBranchDto> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubProjectLinkDto(
+  val projectId: String = "",
+  val owner: String = "",
+  val repo: String = "",
+  val fullName: String = "",
+  val branch: String = "main",
+  val defaultBranch: String = "main",
+  val isPrivate: Boolean = false,
+  val lastCommitSha: String = "",
+  val lastSyncedAt: String? = null,
+  val updatedAt: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class ProjectGitHubLinkResponse(
+  val ok: Boolean = true,
+  val link: GitHubProjectLinkDto? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class LinkGitHubRepoRequest(
+  val owner: String,
+  val repo: String,
+  val branch: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubPullRequest(
+  val owner: String? = null,
+  val repo: String? = null,
+  val branch: String? = null,
+  val replaceAll: Boolean = false,
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubPullResponse(
+  val ok: Boolean = true,
+  val files: List<ProjectFileDto> = emptyList(),
+  val link: GitHubProjectLinkDto? = null,
+  val commitSha: String = "",
+  val emptyRepo: Boolean = false,
+  val importedCount: Int = 0,
+  val updatedCount: Int = 0,
+  val skippedCount: Int = 0,
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubPushRequest(
+  val owner: String? = null,
+  val repo: String? = null,
+  val branch: String? = null,
+  val message: String = "",
+  val deleteMissing: Boolean = false,
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubPushResponse(
+  val ok: Boolean = true,
+  val commitSha: String = "",
+  val commitUrl: String = "",
+  val filesPushed: Int = 0,
+  val branch: String = "",
+  val link: GitHubProjectLinkDto? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubRawPullRequest(
+  val branch: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubPulledFileDto(
+  val path: String = "",
+  val content: String = "",
+  val language: String = "plaintext",
+  val size_bytes: Long = 0L,
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubRawPullResponse(
+  val ok: Boolean = true,
+  val owner: String = "",
+  val repo: String = "",
+  val fullName: String = "",
+  val branch: String = "main",
+  val defaultBranch: String = "main",
+  val isPrivate: Boolean = false,
+  val commitSha: String = "",
+  val emptyRepo: Boolean = false,
+  val files: List<GitHubPulledFileDto> = emptyList(),
+  val skippedCount: Int = 0,
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubRawPushFileDto(
+  val path: String,
+  val content: String,
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubRawPushRequest(
+  val branch: String? = null,
+  val message: String = "",
+  val files: List<GitHubRawPushFileDto>,
+  val deleteMissing: Boolean = false,
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubRawPushResponse(
+  val ok: Boolean = true,
+  val owner: String = "",
+  val repo: String = "",
+  val fullName: String = "",
+  val branch: String = "main",
+  val defaultBranch: String = "main",
+  val isPrivate: Boolean = false,
+  val commitSha: String = "",
+  val commitUrl: String = "",
+  val filesPushed: Int = 0,
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubImportProjectRequest(
+  val owner: String,
+  val repo: String,
+  val branch: String? = null,
+  val projectName: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubImportProjectResponse(
+  val ok: Boolean = true,
+  val project: ProjectDto,
+  val files: List<ProjectFileDto> = emptyList(),
+  val link: GitHubProjectLinkDto? = null,
+  val commitSha: String = "",
+  val importedCount: Int = 0,
+  val skippedCount: Int = 0,
+)
+

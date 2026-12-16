@@ -36,113 +36,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.network.ProjectCheckpointDto
-import com.example.core.network.ProjectMemoryDto
 import com.example.core.workspace.WorkspaceIndexSnapshot
 import com.example.core.workspace.ZipImportPreviewReport
 import com.example.ui.adaptive.OcongAdaptiveDialog
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalOcongColors
 import com.example.ui.theme.OcongPlaceholderText
-
-@Composable
-fun ProjectMemoryEditorDialog(
-  initial: ProjectMemoryDto,
-  onSave: (ProjectMemoryDto) -> Unit,
-  onDismiss: () -> Unit,
-) {
-  var lang by remember(initial) { mutableStateOf(initial.programming_language) }
-  var framework by remember(initial) { mutableStateOf(initial.framework) }
-  var goal by remember(initial) { mutableStateOf(initial.project_goal) }
-  var conventions by remember(initial) { mutableStateOf(initial.coding_conventions) }
-  var architecture by remember(initial) { mutableStateOf(initial.architecture_decisions) }
-
-  OcongAdaptiveDialog(
-    onDismissRequest = onDismiss,
-    title = "Memory Project Cloud",
-    maxWidthLandscape = 680.dp,
-    actions = {
-      TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Batal") }
-      Button(
-        onClick = {
-          onSave(
-            initial.copy(
-              programming_language = lang,
-              framework = framework,
-              project_goal = goal,
-              coding_conventions = conventions,
-              architecture_decisions = architecture,
-            ),
-          )
-        },
-        modifier = Modifier.heightIn(min = 48.dp),
-      ) { Text("Simpan") }
-    },
-  ) { spec ->
-    Column(
-      modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      if (spec.useTwoColumnForm) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedTextField(
-            value = lang,
-            onValueChange = { lang = it },
-            label = { Text("Bahasa Utama") },
-            placeholder = { OcongPlaceholderText(stringResource(R.string.placeholder_memory_language)) },
-            singleLine = true,
-            modifier = Modifier.weight(1f),
-          )
-          OutlinedTextField(
-            value = framework,
-            onValueChange = { framework = it },
-            label = { Text("Framework") },
-            placeholder = { OcongPlaceholderText(stringResource(R.string.placeholder_memory_framework)) },
-            singleLine = true,
-            modifier = Modifier.weight(1f),
-          )
-        }
-      } else {
-        OutlinedTextField(
-          value = lang,
-          onValueChange = { lang = it },
-          label = { Text("Bahasa Utama") },
-          placeholder = { OcongPlaceholderText(stringResource(R.string.placeholder_memory_language)) },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-          value = framework,
-          onValueChange = { framework = it },
-          label = { Text("Framework") },
-          placeholder = { OcongPlaceholderText(stringResource(R.string.placeholder_memory_framework)) },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-      }
-      OutlinedTextField(
-        value = goal,
-        onValueChange = { goal = it },
-        label = { Text("Tujuan Project") },
-        placeholder = { OcongPlaceholderText(stringResource(R.string.placeholder_memory_goal), maxLines = 2) },
-        modifier = Modifier.fillMaxWidth(),
-      )
-      OutlinedTextField(
-        value = conventions,
-        onValueChange = { conventions = it },
-        label = { Text("Konvensi Coding") },
-        placeholder = { OcongPlaceholderText(stringResource(R.string.placeholder_memory_conventions), maxLines = 2) },
-        modifier = Modifier.fillMaxWidth(),
-      )
-      OutlinedTextField(
-        value = architecture,
-        onValueChange = { architecture = it },
-        label = { Text("Keputusan Arsitektur") },
-        placeholder = { OcongPlaceholderText(stringResource(R.string.placeholder_memory_architecture), maxLines = 2) },
-        modifier = Modifier.fillMaxWidth(),
-      )
-    }
-  }
-}
 
 @Composable
 fun CheckpointsRollbackDialog(

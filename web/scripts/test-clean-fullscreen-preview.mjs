@@ -229,7 +229,6 @@ function createWorkspaceTestHarness({ savedLayout = 'split', fetchImpl = null, i
   const exSubtabs = [
     reg('button', '', ['ws-subtab', 'active'], { 'data-ws-ex': 'files' }),
     reg('button', '', ['ws-subtab'], { 'data-ws-ex': 'intel' }),
-    reg('button', '', ['ws-subtab'], { 'data-ws-ex': 'memory' }),
     reg('button', '', ['ws-subtab'], { 'data-ws-ex': 'history' })
   ];
   const vpBtns = [
@@ -261,7 +260,7 @@ function createWorkspaceTestHarness({ savedLayout = 'split', fetchImpl = null, i
     'ws-agent-stop-btn', 'ws-agent-retry-btn', 'ws-agent-rollback-btn', 'ws-agent-logs',
     'ws-agent-usage', 'cmd-palette-input',
     'cmd-palette-list', 'ws-resizer-left', 'ws-resizer-right', 'ws-resizer-console',
-    'ws-free-gate', 'ws-ex-files', 'ws-ex-intel', 'ws-ex-memory', 'ws-ex-history',
+    'ws-free-gate', 'ws-ex-files', 'ws-ex-intel', 'ws-ex-history',
     'ws-pane-explorer', 'ws-pane-editor', 'ws-pane-workbench'
   ]) {
     if (!byId.has(id)) reg('div', id);
@@ -386,9 +385,8 @@ function createWorkspaceTestHarness({ savedLayout = 'split', fetchImpl = null, i
     apiUrl: (p) => `https://api.chat-ocong.test${p}`,
     apiFetch: async (p) => {
       if (p === '/api/projects') return { projects: [sampleProject] };
-      if (p === `/api/projects/${sampleProject.id}`) return { project: sampleProject, files: sampleFiles, memory: {} };
+      if (p === `/api/projects/${sampleProject.id}`) return { project: sampleProject, files: sampleFiles };
       if (p.endsWith('/index')) return { index: null };
-      if (p.endsWith('/memory')) return { memory: {} };
       if (p.endsWith('/checkpoints')) return { checkpoints: [] };
       if (p.endsWith('/agent-runs')) return { runs: [] };
       if (p.endsWith('/conversations')) return { conversations: [] };

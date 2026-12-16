@@ -37,12 +37,6 @@
     <string name="placeholder_agent_task">Arahan perubahan berbilang fail untuk Ocong AI...</string>
     <string name="placeholder_agent_task_example">Contoh: Tambah pengesahan borang &amp; mod gelap di app.js</string>
     <string name="placeholder_command_palette">Cari arahan (simpan, pratonton, fokus, zip)...</string>
-    <string name="placeholder_memory_framework">Contoh: PHP, React, Vanilla JS</string>
-    <string name="placeholder_memory_language">Contoh: TypeScript, Kotlin, PHP</string>
-    <string name="placeholder_memory_goal">Terangkan tujuan utama projek ini...</string>
-    <string name="placeholder_memory_summary">Ringkasan folder &amp; modul utama projek...</string>
-    <string name="placeholder_memory_conventions">Contoh: 2 ruang, camelCase, strict types</string>
-    <string name="placeholder_memory_architecture">Contoh: Clean Architecture + Repository</string>
     <string name="placeholder_explorer_search">Cari fail, fungsi, atau isi kod...</string>
     <string name="placeholder_explorer_new_file">Contoh: src/main.js</string>
     <string name="placeholder_explorer_new_folder">Contoh: src/components</string>
@@ -58,4 +52,7 @@
     <string name="placeholder_terminal_command">help, files, run, entry &lt;file&gt;, clear</string>
     <string name="placeholder_project_chat_default_target">projek ini</string>
     <string name="placeholder_project_chat">Tanya AI tentang %1$s...</string>
+    <string name="placeholder_github_pat">Tampal GitHub PAT (ghp_... atau github_pat_...)</string>
+    <string name="placeholder_github_repo_filter">Tapis nama repositori GitHub...</string>
+    <string name="placeholder_github_commit">Mesej komit (cth. Kemas kini dari Chat Ocong)</string>
 </resources>

@@ -125,6 +125,7 @@ fun CloudWorkspaceScreen(
   var modeBeforeFocus by rememberSaveable { mutableStateOf(WorkspaceLayoutMode.SPLIT_VIEW) }
   var rightTab by rememberSaveable { mutableStateOf(WorkspaceRightTab.PREVIEW) }
   var portraitOverlayExplorerOpen by rememberSaveable { mutableStateOf(false) }
+  var requestedExplorerTab by remember { mutableStateOf<WorkspaceExplorerTab?>(null) }
   var editorOverlayRightOpen by rememberSaveable { mutableStateOf(false) }
   var pendingJump by remember { mutableStateOf<Triple<String, Int, Int>?>(null) }
   var colorPickerRequested by remember { mutableStateOf(false) }
@@ -344,7 +345,6 @@ fun CloudWorkspaceScreen(
         state.versionDialogPath != null ||
         state.isSearchDialogVisible ||
         state.isIntelDialogVisible ||
-        state.isMemoryDialogVisible ||
         state.isCheckpointsDialogVisible ||
         state.isCommandPaletteOpen ||
         pendingDirtyAction != null ||
@@ -382,7 +382,6 @@ fun CloudWorkspaceScreen(
         state.versionDialogPath != null -> viewModel.dismissVersionHistory()
         state.isSearchDialogVisible -> viewModel.dismissSearchDialog()
         state.isIntelDialogVisible -> viewModel.dismissIntelDialog()
-        state.isMemoryDialogVisible -> viewModel.dismissMemoryDialog()
         state.isCheckpointsDialogVisible -> viewModel.dismissCheckpointsDialog()
         state.isCommandPaletteOpen -> viewModel.dismissCommandPalette()
         fullscreenProjectMenuOpen -> fullscreenProjectMenuOpen = false
@@ -429,15 +428,35 @@ fun CloudWorkspaceScreen(
         onSetEntryFile = viewModel::setEntryFile,
         onOpenSearch = viewModel::openSearchDialog,
         projectEntries = explorerEntries,
-        projectMemory = state.projectMemory,
-        isSavingMemory = state.isSavingMemory,
-        onSaveProjectMemory = viewModel::saveProjectMemory,
         onRenameFolder = viewModel::renameFolder,
         onDeleteFolder = viewModel::deleteFolder,
         onMoveFile = viewModel::moveFile,
         copiedFilePath = state.copiedFilePath,
         onCopyFileToClipboard = viewModel::copyFileToClipboard,
         onPasteCopiedFile = viewModel::pasteCopiedFile,
+        requestedTab = requestedExplorerTab,
+        onRequestedTabHandled = { requestedExplorerTab = null },
+        githubState = state.githubState,
+        isOnline = isOnline,
+        isLoggedIn = isLoggedIn,
+        hasActiveProject = state.activeProject != null,
+        canImportAsCloudProject = true,
+        onRefreshGitHubStatus = {
+          viewModel.refreshGitHubStatus()
+          state.activeProject?.id?.let { viewModel.refreshProjectGitHubLink(it) }
+        },
+        onConnectGitHubPat = viewModel::connectGitHubPat,
+        onDisconnectGitHub = viewModel::disconnectGitHub,
+        onGitHubRepoFilterChange = viewModel::onGitHubRepoFilterChange,
+        onLoadGitHubRepos = viewModel::loadGitHubRepos,
+        onSelectGitHubRepo = viewModel::selectGitHubRepo,
+        onSelectGitHubBranch = viewModel::selectGitHubBranch,
+        onLinkGitHubRepo = viewModel::linkActiveProjectToGitHub,
+        onUnlinkGitHubRepo = viewModel::unlinkActiveProjectFromGitHub,
+        onPullFromGitHub = viewModel::pullFromGitHub,
+        onPushToGitHub = viewModel::pushToGitHub,
+        onGitHubCommitMessageChange = viewModel::onGitHubCommitMessageChange,
+        onImportGitHubAsProject = viewModel::importGitHubAsProject,
         modifier = expMod,
       )
     }
@@ -528,7 +547,6 @@ fun CloudWorkspaceScreen(
         onTaskChange = viewModel::onAgentTaskChange,
         onStartAgent = viewModel::startAgentRun,
         onCancelAgent = viewModel::cancelAgentRun,
-        onOpenMemory = viewModel::openMemoryDialog,
         onOpenCheckpoints = viewModel::openCheckpointsDialog,
         modifier = agMod,
       )
@@ -1583,14 +1601,6 @@ fun CloudWorkspaceScreen(
     )
   }
 
-  if (state.isMemoryDialogVisible) {
-    ProjectMemoryEditorDialog(
-      initial = state.projectMemory,
-      onSave = viewModel::saveProjectMemory,
-      onDismiss = viewModel::dismissMemoryDialog,
-    )
-  }
-
   if (state.isCheckpointsDialogVisible) {
     CheckpointsRollbackDialog(
       checkpoints = state.checkpoints,
@@ -1706,17 +1716,28 @@ fun CloudWorkspaceScreen(
           keywords = "index intel graph dependencies",
         ) { viewModel.openIntelDialog() },
         WorkspaceCommandAction(
-          id = "cloud_memory",
-          title = "Memory Project Cloud",
-          category = "Proyek",
-          keywords = "memory context",
-        ) { viewModel.openMemoryDialog() },
-        WorkspaceCommandAction(
           id = "cloud_checkpoints",
           title = "Checkpoints & Rollback",
           category = "Proyek",
           keywords = "checkpoint rollback snapshot",
         ) { viewModel.openCheckpointsDialog() },
+        WorkspaceCommandAction(
+          id = "cloud_github",
+          title = "Hubungkan & Sync GitHub",
+          category = "Proyek",
+          keywords = "github git repo pull push commit",
+        ) {
+          requestedExplorerTab = WorkspaceExplorerTab.GITHUB
+          showSideExplorer = true
+          portraitOverlayExplorerOpen = true
+          editorOverlayRightOpen = false
+          if (layoutMode == WorkspaceLayoutMode.PREVIEW_ONLY) {
+            setLayoutMode(WorkspaceLayoutMode.SPLIT_VIEW)
+          }
+          if (effectiveFullscreen) {
+            fullscreenExplorerOpen = true
+          }
+        },
         WorkspaceCommandAction(
           id = "cloud_open_agent",
           title = "Buka Agentic Coding",

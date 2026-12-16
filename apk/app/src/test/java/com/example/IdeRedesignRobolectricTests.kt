@@ -22,7 +22,6 @@ import com.example.core.network.NetworkClient
 import com.example.core.network.NetworkMonitor
 import com.example.core.network.ProjectDto
 import com.example.core.network.ProjectFileDto
-import com.example.core.network.ProjectMemoryDto
 import com.example.core.workspace.WorkspaceFileEntry
 import com.example.data.local.LocalProjectFileStore
 import com.example.data.local.db.ChatOcongDatabase
@@ -124,9 +123,8 @@ class IdeRedesignRobolectricTests {
 
   @Test
   @Config(qualifiers = "w411dp-h891dp-xxhdpi")
-  fun explorerFourTabs_filesSearchSymbolMemory_renderAndInteractCleanly() {
+  fun explorerTabs_filesSearchSymbol_renderAndInteractCleanly() {
     var jumpedFileLine: Pair<String, Int>? = null
-    var savedMemory: ProjectMemoryDto? = null
 
     val files =
       listOf(
@@ -157,8 +155,6 @@ class IdeRedesignRobolectricTests {
           onOpenSearch = {},
           projectEntries = entries,
           onSelectFileAtLine = { node, line -> jumpedFileLine = node.path to line },
-          projectMemory = ProjectMemoryDto(framework = "Vanilla JS", programming_language = "JavaScript"),
-          onSaveProjectMemory = { mem -> savedMemory = mem },
         )
       }
     }
@@ -182,13 +178,11 @@ class IdeRedesignRobolectricTests {
     composeRule.onNodeWithTag("explorer_symbol_panel").assertIsDisplayed()
     composeRule.onNodeWithTag("explorer_symbol_item_greet").assertIsDisplayed()
 
-    // 4. Memory tab -> edit framework and save
-    composeRule.onNodeWithTag("explorer_tab_memory").performClick()
+    // 4. GitHub tab -> account connection panel & PAT input
+    composeRule.onNodeWithTag("explorer_tab_github").performScrollTo().performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("explorer_memory_panel").assertIsDisplayed()
-    composeRule.onNodeWithTag("explorer_memory_framework_input").performTextInput(" Vite")
-    composeRule.onNodeWithTag("explorer_memory_save_button").performScrollTo().performClick()
-    assertTrue("Framework memory harus tersimpan", savedMemory?.framework?.contains("Vite") == true)
+    composeRule.onNodeWithTag("explorer_github_panel").assertIsDisplayed()
+    composeRule.onNodeWithTag("explorer_github_pat_input").assertIsDisplayed()
   }
 
   @Test

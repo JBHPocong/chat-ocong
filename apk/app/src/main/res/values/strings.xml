@@ -72,12 +72,6 @@
     <string name="placeholder_agent_task">Instruksi perubahan multi-file untuk Ocong AI...</string>
     <string name="placeholder_agent_task_example">Contoh: Tambahkan validasi form &amp; dark toggle di app.js</string>
     <string name="placeholder_command_palette">Cari perintah (simpan, preview, focus, zip)...</string>
-    <string name="placeholder_memory_framework">Contoh: PHP, React, Vanilla JS</string>
-    <string name="placeholder_memory_language">Contoh: TypeScript, Kotlin, PHP</string>
-    <string name="placeholder_memory_goal">Jelaskan tujuan utama project ini...</string>
-    <string name="placeholder_memory_summary">Ringkasan folder &amp; modul utama project...</string>
-    <string name="placeholder_memory_conventions">Contoh: 2 spasi, camelCase, strict types</string>
-    <string name="placeholder_memory_architecture">Contoh: Clean Architecture + Repository</string>
     <string name="placeholder_explorer_search">Cari file, fungsi, atau isi kode...</string>
     <string name="placeholder_explorer_new_file">Contoh: src/main.js</string>
     <string name="placeholder_explorer_new_folder">Contoh: src/components</string>
@@ -105,4 +99,7 @@
     <string name="placeholder_forgot_otp" translatable="false">123456</string>
     <string name="placeholder_forgot_new_password" translatable="false">Buat password baru yang kuat...</string>
     <string name="placeholder_forgot_confirm_password" translatable="false">Ulangi password baru...</string>
+    <string name="placeholder_github_pat">Tempel GitHub PAT (ghp_... atau github_pat_...)</string>
+    <string name="placeholder_github_repo_filter">Filter nama repository GitHub...</string>
+    <string name="placeholder_github_commit">Pesan commit (contoh: Update dari Chat Ocong)</string>
 </resources>

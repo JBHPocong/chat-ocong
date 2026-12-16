@@ -514,7 +514,6 @@ export function buildDocumentResearchNote({
 export function buildUnifiedContext({
   baseSystemPrompt = '',
   memoryItems = [],
-  projectMemory = null,
   projectName = '',
   projectCodebaseContext = '',
   externalRagNotes = '',
@@ -560,18 +559,6 @@ export function buildUnifiedContext({
   if (Array.isArray(memoryItems) && memoryItems.length > 0) {
     sections.push(
       `KONTEKS MEMORI PENGGUNA:\n${memoryItems.map((m) => `- [${m.category || 'umum'}] ${m.content || ''}`).join('\n')}`
-    );
-  }
-
-  if (projectMemory && typeof projectMemory === 'object') {
-    sections.push(
-      `PROJECT MEMORY (${projectName || 'Proyek'}):\n` +
-      `- Bahasa: ${projectMemory.programming_language || '-'}\n` +
-      `- Framework: ${projectMemory.framework || '-'}\n` +
-      `- Tujuan: ${projectMemory.project_goal || '-'}\n` +
-      `- Konvensi: ${projectMemory.coding_conventions || '-'}\n` +
-      `- Keputusan Arsitektur: ${projectMemory.architecture_decisions || '-'}\n` +
-      `- Preferensi: ${projectMemory.preferences || '-'}`
     );
   }
 
