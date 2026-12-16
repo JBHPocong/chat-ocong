@@ -1188,7 +1188,7 @@ fun WorkspaceExplorerPane(
                     } else {
                       Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         visibleRepos.forEach { repo ->
-                          val isRepoSelected = repo.fullName == githubState.selectedRepoFullName
+                          val isRepoSelected = repo.fullName == githubState.selectedOwnerRepo
                           Surface(
                             onClick = { onSelectGitHubRepo(repo.fullName) },
                             shape = RoundedCornerShape(7.dp),
@@ -1227,7 +1227,7 @@ fun WorkspaceExplorerPane(
                       }
                     }
 
-                    if (githubState.selectedRepoFullName.isNotBlank()) {
+                    if (githubState.selectedOwnerRepo.isNotBlank()) {
                       Text(
                         text = "Branch Target",
                         style = MaterialTheme.typography.labelSmall,
@@ -1299,7 +1299,7 @@ fun WorkspaceExplorerPane(
                   }
                 }
 
-                val canPullOrPush = hasActiveProject && (githubState.link != null || githubState.selectedRepoFullName.isNotBlank())
+                val canPullOrPush = hasActiveProject && (githubState.link != null || githubState.selectedOwnerRepo.isNotBlank())
                 if (hasActiveProject) {
                   Surface(
                     shape = RoundedCornerShape(8.dp),
