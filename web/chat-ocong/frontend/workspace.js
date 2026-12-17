@@ -35,6 +35,8 @@
     github: {
       connected: false,
       oauthAvailable: false,
+      oauthConnecting: false,
+      oauthError: '',
       account: null,
       repos: [],
       branches: [],
@@ -43,7 +45,16 @@
       repoFilter: '',
       projectLink: null,
       busy: false,
-      popup: null
+      loadingBranches: false,
+      statusSeq: 0,
+      linkSeq: 0,
+      reposSeq: 0,
+      branchesSeq: 0,
+      userSelectedBranchForRepo: '',
+      userSelectedRepoProjectId: '',
+      popup: null,
+      pollTimer: null,
+      closeGraceTimer: null
     },
     fileVersions: [],
     previewViewport: 'desktop',
@@ -65,7 +76,7 @@
     prevWorkbenchTab: 'preview',
     prevFocusBeforePreview: null,
     eventAbortController: null,
-    explorerWidth: 220,
+    explorerWidth: 268,
     workbenchWidth: 390,
     consoleHeight: 170,
     drawerHeight: 0,
@@ -155,6 +166,107 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  function flushPendingSelectSyncWs(selectEl, fromEventType) {
+    const pending = selectEl?._ocongPendingSync;
+    if (!pending) return;
+    if (fromEventType === 'blur' && selectEl._ocongOpen) return;
+    delete selectEl._ocongPendingSync;
+    let nextDesired = pending.desiredValue;
+    if (fromEventType === 'change') {
+      const picked = String(selectEl.value ?? '');
+      if (pending.items.some((it) => it.value === picked)) {
+        nextDesired = picked;
+      }
+    }
+    syncSelectOptions(selectEl, pending.items, nextDesired, {
+      ...pending.opts,
+      deferIfFocused: false,
+      preserveValueIfFocused: false
+    });
+  }
+
+  function syncSelectOptions(selectEl, items, desiredValue, opts = {}) {
+    const bridgeFn = getBridge()?.syncSelectOptions;
+    if (typeof bridgeFn === 'function') {
+      return bridgeFn(selectEl, items, desiredValue, opts);
+    }
+    if (!selectEl) return false;
+    const normalized = (Array.isArray(items) ? items : []).map((it) => ({
+      value: String(it?.value ?? ''),
+      label: String(it?.label ?? it?.text ?? it?.value ?? ''),
+      disabled: Boolean(it?.disabled)
+    }));
+    const existingOpts = Array.from(selectEl.options || []);
+    const sameList =
+      existingOpts.length === normalized.length &&
+      existingOpts.every((opt, i) =>
+        opt.value === normalized[i].value &&
+        opt.textContent === normalized[i].label &&
+        Boolean(opt.disabled) === normalized[i].disabled
+      );
+    const isFocused = typeof document !== 'undefined' && (
+      document.activeElement === selectEl ||
+      Boolean(selectEl._ocongTrigger && document.activeElement === selectEl._ocongTrigger) ||
+      Boolean(selectEl._ocongOpen)
+    );
+    const applyDesiredValue = () => {
+      if (desiredValue === undefined) return;
+      if (opts.preserveValueIfFocused && isFocused) return;
+      const targetVal = String(desiredValue);
+      const hasTarget = normalized.some((it) => it.value === targetVal);
+      if ((hasTarget || opts.allowEmpty) && selectEl.value !== targetVal) {
+        selectEl.value = targetVal;
+      }
+    };
+    if (sameList) {
+      if (selectEl._ocongPendingSync) delete selectEl._ocongPendingSync;
+      applyDesiredValue();
+      if (typeof selectEl._ocongSyncUi === 'function') selectEl._ocongSyncUi();
+      return false;
+    }
+    if (opts.deferIfFocused && isFocused) {
+      selectEl._ocongPendingSync = {
+        items: normalized,
+        desiredValue,
+        opts: { ...opts, deferIfFocused: false }
+      };
+      if (!selectEl._ocongSyncFlushBound && typeof selectEl.addEventListener === 'function') {
+        selectEl._ocongSyncFlushBound = true;
+        selectEl.addEventListener('blur', () => flushPendingSelectSyncWs(selectEl, 'blur'));
+        selectEl.addEventListener('change', () => flushPendingSelectSyncWs(selectEl, 'change'));
+      }
+      return false;
+    }
+    if (selectEl._ocongPendingSync) delete selectEl._ocongPendingSync;
+    const doc = selectEl.ownerDocument || (typeof document !== 'undefined' ? document : null);
+    for (let i = 0; i < normalized.length; i++) {
+      const item = normalized[i];
+      let opt = existingOpts[i];
+      if (!opt) {
+        if (!doc?.createElement) break;
+        opt = doc.createElement('option');
+        opt.value = item.value;
+        opt.textContent = item.label;
+        opt.disabled = item.disabled;
+        selectEl.appendChild(opt);
+      } else {
+        if (opt.value !== item.value) opt.value = item.value;
+        if (opt.textContent !== item.label) opt.textContent = item.label;
+        if (Boolean(opt.disabled) !== item.disabled) opt.disabled = item.disabled;
+      }
+    }
+    for (let i = existingOpts.length - 1; i >= normalized.length; i--) {
+      if (typeof selectEl.remove === 'function') {
+        selectEl.remove(i);
+      } else if (existingOpts[i]?.parentNode === selectEl) {
+        selectEl.removeChild(existingOpts[i]);
+      }
+    }
+    applyDesiredValue();
+    if (typeof selectEl._ocongSyncUi === 'function') selectEl._ocongSyncUi();
+    return true;
   }
 
   function detectLangLabel(filePath) {
@@ -256,6 +368,8 @@
         ws.closedTabsHistory = [];
         ws.diagnosticsByPath.clear();
         ws.activeDiagnostics = [];
+        ws.github.userSelectedRepoProjectId = '';
+        ws.github.userSelectedBranchForRepo = '';
         const qInput = $('ws-php-query');
         if (qInput) qInput.value = '';
       }
@@ -335,21 +449,21 @@
   function renderProjectDropdown() {
     const sel = $('ws-project-select');
     if (!sel) return;
-    sel.innerHTML = '';
     if (ws.projects.length === 0) {
-      const opt = document.createElement('option');
-      opt.value = '';
-      opt.textContent = hasWorkspaceAccess() ? '-- Belum ada proyek --' : 'Masuk untuk mengakses';
-      sel.appendChild(opt);
+      syncSelectOptions(
+        sel,
+        [{ value: '', label: hasWorkspaceAccess() ? '-- Belum ada proyek --' : 'Masuk untuk mengakses' }],
+        '',
+        { deferIfFocused: true, allowEmpty: true }
+      );
       return;
     }
-    ws.projects.forEach((p) => {
-      const opt = document.createElement('option');
-      opt.value = p.id;
-      opt.textContent = `${p.name} (${p.file_count ?? 0} file)`;
-      if (ws.activeProject && ws.activeProject.id === p.id) opt.selected = true;
-      sel.appendChild(opt);
-    });
+    const items = ws.projects.map((p) => ({
+      value: p.id,
+      label: `${p.name} (${p.file_count ?? 0} file)`
+    }));
+    const desired = ws.activeProject?.id || ws.projects[0]?.id || '';
+    syncSelectOptions(sel, items, desired, { deferIfFocused: true });
   }
 
   function renderAllWorkspacePanels() {
@@ -2230,14 +2344,70 @@
     }
   }
 
+  function clearPopoverMenuPosition(menu) {
+    if (!menu?.style) return;
+    menu.style.removeProperty('position');
+    menu.style.removeProperty('top');
+    menu.style.removeProperty('left');
+    menu.style.removeProperty('right');
+    menu.style.removeProperty('bottom');
+    menu.style.removeProperty('max-height');
+    menu.style.removeProperty('max-width');
+    menu.style.removeProperty('overflow-y');
+  }
+
+  function positionPopoverMenu(menu, anchorBtn, { align = 'left' } = {}) {
+    if (!menu || !anchorBtn?.getBoundingClientRect) return;
+    const rect = anchorBtn.getBoundingClientRect();
+    if (!rect || (rect.width === 0 && rect.height === 0)) return;
+    const pad = 8;
+    const gap = 6;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    menu.style.position = 'fixed';
+    menu.style.right = 'auto';
+    menu.style.bottom = 'auto';
+    menu.style.maxWidth = `${Math.max(160, vw - pad * 2)}px`;
+    menu.style.maxHeight = `${Math.max(120, Math.min(420, vh - pad * 2))}px`;
+    menu.style.overflowY = 'auto';
+    const menuW = Math.min(Number(menu.offsetWidth) || 210, Math.max(160, vw - pad * 2));
+    const naturalH = Number(menu.scrollHeight) || Number(menu.offsetHeight) || 240;
+    const spaceBelow = vh - rect.bottom - gap - pad;
+    const spaceAbove = rect.top - gap - pad;
+    let top;
+    let availH;
+    if (spaceBelow >= naturalH || spaceBelow >= spaceAbove) {
+      availH = Math.max(120, Math.min(420, spaceBelow));
+      top = Math.min(rect.bottom + gap, Math.max(pad, vh - Math.min(naturalH, availH) - pad));
+    } else {
+      availH = Math.max(120, Math.min(420, spaceAbove));
+      top = Math.max(pad, rect.top - gap - Math.min(naturalH, availH));
+    }
+    const rawLeft = align === 'right' ? rect.right - menuW : rect.left;
+    const left = Math.max(pad, Math.min(vw - menuW - pad, rawLeft));
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+    menu.style.maxHeight = `${Math.round(availH)}px`;
+  }
+
   function closeAllFloatingMenus() {
-    $('ws-project-menu')?.classList.add('hidden');
+    let closed = false;
+    const hide = (id, clearPos = false) => {
+      const node = $(id);
+      if (node && clearPos) clearPopoverMenuPosition(node);
+      if (node && !node.classList.contains('hidden')) {
+        node.classList.add('hidden');
+        closed = true;
+      }
+    };
+    hide('ws-project-menu', true);
     $('ws-project-menu-btn')?.setAttribute('aria-expanded', 'false');
-    $('ws-editor-more-menu')?.classList.add('hidden');
+    hide('ws-editor-more-menu', true);
     $('ws-more-editor-btn')?.setAttribute('aria-expanded', 'false');
-    $('ws-editor-context-menu')?.classList.add('hidden');
-    $('ws-tab-context-menu')?.classList.add('hidden');
-    $('ws-explorer-context-menu')?.classList.add('hidden');
+    hide('ws-editor-context-menu');
+    hide('ws-tab-context-menu');
+    hide('ws-explorer-context-menu');
+    return closed;
   }
 
   function showFloatingContextMenu(menuId, event) {
@@ -2245,14 +2415,23 @@
     if (!menu) return;
     event?.preventDefault?.();
     event?.stopPropagation?.();
+    getBridge()?.closePopoversAndMenus?.({ exceptWorkspace: true });
     closeAllFloatingMenus();
     menu.classList.remove('hidden');
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 720;
-    const x = Math.min(Math.max(8, Number(event?.clientX) || 120), Math.max(8, vw - 220));
-    const y = Math.min(Math.max(8, Number(event?.clientY) || 120), Math.max(8, vh - 260));
-    menu.style.left = `${x}px`;
-    menu.style.top = `${y}px`;
+    const menuW = Number(menu.offsetWidth) || 220;
+    const menuH = Number(menu.offsetHeight) || 260;
+    const rawX = Number(event?.clientX) || 120;
+    const rawY = Number(event?.clientY) || 120;
+    const x = Math.min(Math.max(8, rawX), Math.max(8, vw - menuW - 8));
+    let y = Math.max(8, rawY);
+    if (y + menuH > vh - 8) {
+      const flipped = rawY - menuH;
+      y = flipped >= 8 ? flipped : Math.max(8, vh - menuH - 8);
+    }
+    menu.style.left = `${Math.round(x)}px`;
+    menu.style.top = `${Math.round(y)}px`;
   }
 
   function showEditorContextMenu(event) {
@@ -2539,6 +2718,8 @@
     const connectBox = $('ws-github-connect-box');
     const connectedActions = $('ws-github-connected-actions');
     const oauthBtn = $('ws-github-oauth-btn');
+    const oauthHint = $('ws-github-oauth-hint');
+    const connectBtn = $('ws-github-connect-btn');
     const repoCard = $('ws-github-repo-card');
     const syncCard = $('ws-github-sync-card');
     const repoSelect = $('ws-github-repo-select');
@@ -2557,6 +2738,7 @@
     const connected = Boolean(gh.connected && gh.account);
     const link = gh.projectLink;
     const hasCloudProject = Boolean(ws.activeProject && !isLocalProjectActive());
+    const allowed = hasWorkspaceAccess();
 
     if (statusBox) {
       statusBox.textContent = connected ? `@${gh.account.login}` : 'Belum Terhubung';
@@ -2565,59 +2747,97 @@
     if (accountLabel) {
       accountLabel.textContent = connected
         ? `Terhubung sebagai @${gh.account.login}${gh.account.tokenHint ? ` (${gh.account.tokenHint})` : ''}.`
-        : 'Hubungkan dengan GitHub Personal Access Token (scope repo) untuk sinkronisasi repository.';
+        : 'Login langsung dengan akun GitHub atau gunakan Personal Access Token (PAT) untuk sinkronisasi repository.';
     }
     if (connectBox) connectBox.classList.toggle('hidden', connected);
     if (connectedActions) connectedActions.classList.toggle('hidden', !connected);
-    if (oauthBtn) oauthBtn.classList.toggle('hidden', connected || !gh.oauthAvailable);
+    if (oauthBtn) {
+      oauthBtn.classList.remove('hidden');
+      oauthBtn.disabled = !allowed || gh.busy || gh.oauthConnecting;
+      const oauthLabel = oauthBtn.querySelector('.ws-github-oauth-label');
+      if (oauthLabel) {
+        oauthLabel.textContent = gh.oauthConnecting ? 'Menghubungkan...' : 'Sign in with GitHub';
+      }
+    }
+    if (oauthHint) {
+      const hintText = !connected && gh.oauthError ? String(gh.oauthError) : '';
+      oauthHint.textContent = hintText;
+      oauthHint.classList.toggle('hidden', !hintText);
+    }
+    if (connectBtn) {
+      connectBtn.disabled = !allowed || gh.busy || gh.oauthConnecting;
+    }
     if (repoCard) repoCard.classList.toggle('hidden', !connected);
     if (syncCard) syncCard.classList.toggle('hidden', !connected);
 
     if (repoSelect) {
-      repoSelect.innerHTML = '';
       const q = String(gh.repoFilter || '').trim().toLowerCase();
       const filteredRepos = q
         ? gh.repos.filter((r) => `${r.fullName} ${r.description || ''}`.toLowerCase().includes(q))
         : gh.repos;
 
       if (filteredRepos.length === 0) {
-        const opt = document.createElement('option');
-        opt.value = '';
-        opt.textContent = gh.repos.length === 0 ? '-- Klik Muat Repo --' : '-- Tidak ada repo cocok --';
-        repoSelect.appendChild(opt);
-      } else {
-        filteredRepos.forEach((r) => {
-          const opt = document.createElement('option');
-          opt.value = r.fullName;
-          opt.textContent = `${r.fullName}${r.isPrivate ? ' (Private)' : ''}`;
-          if (r.fullName === gh.selectedRepoFullName) opt.selected = true;
-          repoSelect.appendChild(opt);
-        });
-        if (!gh.selectedRepoFullName && filteredRepos[0]) {
-          gh.selectedRepoFullName = filteredRepos[0].fullName;
-          repoSelect.value = gh.selectedRepoFullName;
+        if (gh.repos.length === 0 && !q && gh.selectedRepoFullName) {
+          syncSelectOptions(
+            repoSelect,
+            [{ value: gh.selectedRepoFullName, label: gh.selectedRepoFullName }],
+            gh.selectedRepoFullName,
+            { deferIfFocused: true }
+          );
+        } else {
+          syncSelectOptions(
+            repoSelect,
+            [{ value: '', label: gh.repos.length === 0 ? '-- Klik Muat Repo --' : '-- Tidak ada repo cocok --' }],
+            '',
+            { deferIfFocused: true, allowEmpty: true }
+          );
         }
+      } else {
+        const repoItems = filteredRepos.map((r) => ({
+          value: r.fullName,
+          label: `${r.fullName}${r.isPrivate ? ' (Private)' : ''}`
+        }));
+        let desiredRepo = gh.selectedRepoFullName || '';
+        const hasSelectedInFiltered = Boolean(desiredRepo && filteredRepos.some((r) => r.fullName === desiredRepo));
+        if (!desiredRepo) {
+          gh.selectedRepoFullName = filteredRepos[0].fullName;
+          desiredRepo = gh.selectedRepoFullName;
+        } else if (!hasSelectedInFiltered) {
+          if (q) {
+            repoItems.unshift({ value: '', label: `-- Pilih dari ${filteredRepos.length} hasil --` });
+            desiredRepo = '';
+          } else {
+            repoItems.unshift({ value: desiredRepo, label: desiredRepo });
+          }
+        }
+        syncSelectOptions(repoSelect, repoItems, desiredRepo, { deferIfFocused: true, allowEmpty: true });
       }
     }
 
     if (branchSelect) {
-      branchSelect.innerHTML = '';
-      const branches = gh.branches.length > 0
-        ? gh.branches
-        : (gh.selectedBranch ? [{ name: gh.selectedBranch }] : (link?.branch ? [{ name: link.branch }] : []));
-      if (branches.length === 0) {
-        const opt = document.createElement('option');
-        opt.value = 'main';
-        opt.textContent = 'main';
-        branchSelect.appendChild(opt);
+      if (gh.loadingBranches) {
+        branchSelect.disabled = true;
+        syncSelectOptions(
+          branchSelect,
+          [{ value: '', label: 'Memuat branch...', disabled: true }],
+          '',
+          { allowEmpty: true }
+        );
       } else {
-        branches.forEach((b) => {
-          const opt = document.createElement('option');
-          opt.value = b.name;
-          opt.textContent = b.name;
-          if (b.name === gh.selectedBranch) opt.selected = true;
-          branchSelect.appendChild(opt);
-        });
+        branchSelect.disabled = false;
+        const linkMatchesRepo = Boolean(link?.branch && (!gh.selectedRepoFullName || link.fullName === gh.selectedRepoFullName));
+        const branches = gh.branches.length > 0
+          ? gh.branches
+          : (gh.selectedBranch ? [{ name: gh.selectedBranch }] : (linkMatchesRepo ? [{ name: link.branch }] : []));
+        if (branches.length === 0) {
+          syncSelectOptions(branchSelect, [{ value: 'main', label: 'main' }], 'main', { deferIfFocused: true });
+        } else {
+          const branchItems = branches.map((b) => ({ value: b.name, label: b.name }));
+          const desiredBranch = gh.selectedBranch && branches.some((b) => b.name === gh.selectedBranch)
+            ? gh.selectedBranch
+            : branches[0].name;
+          syncSelectOptions(branchSelect, branchItems, desiredBranch, { deferIfFocused: true });
+        }
       }
     }
 
@@ -2654,22 +2874,28 @@
   async function loadGitHubStatus({ loadReposIfConnected = false } = {}) {
     const bridge = getBridge();
     if (!bridge || !hasWorkspaceAccess()) return;
+    const seq = ++ws.github.statusSeq;
     try {
       const data = await bridge.apiFetch('/api/github/status');
+      if (seq !== ws.github.statusSeq) return;
       ws.github.connected = Boolean(data.connected);
       ws.github.oauthAvailable = Boolean(data.oauthAvailable);
       ws.github.account = data.account || null;
+      if (ws.github.connected) ws.github.oauthError = '';
       renderGitHubPanel();
       if (ws.github.connected && loadReposIfConnected && ws.github.repos.length === 0) {
         await loadGitHubRepos();
       }
     } catch {
+      if (seq !== ws.github.statusSeq) return;
       renderGitHubPanel();
     }
   }
 
   async function loadProjectGitHubLink() {
     const bridge = getBridge();
+    const seq = ++ws.github.linkSeq;
+    const projId = ws.activeProject?.id || '';
     if (!bridge || !ws.activeProject || isLocalProjectActive() || !hasWorkspaceAccess()) {
       ws.github.projectLink = null;
       renderGitHubPanel();
@@ -2677,13 +2903,16 @@
       return;
     }
     try {
-      const data = await bridge.apiFetch(`/api/projects/${encodeURIComponent(ws.activeProject.id)}/github`);
+      const data = await bridge.apiFetch(`/api/projects/${encodeURIComponent(projId)}/github`);
+      if (seq !== ws.github.linkSeq || (ws.activeProject?.id || '') !== projId) return;
       ws.github.projectLink = data.link || null;
-      if (ws.github.projectLink) {
+      const keepUserChoice = Boolean(ws.github.selectedRepoFullName && ws.github.userSelectedRepoProjectId === projId);
+      if (ws.github.projectLink && !keepUserChoice) {
         ws.github.selectedRepoFullName = ws.github.projectLink.fullName;
         ws.github.selectedBranch = ws.github.projectLink.branch;
       }
     } catch {
+      if (seq !== ws.github.linkSeq || (ws.activeProject?.id || '') !== projId) return;
       ws.github.projectLink = null;
     }
     renderGitHubPanel();
@@ -2693,38 +2922,66 @@
   async function loadGitHubRepos() {
     const bridge = getBridge();
     if (!bridge || !ws.github.connected) return;
+    const seq = ++ws.github.reposSeq;
+    const projId = ws.activeProject?.id || '';
     ws.github.busy = true;
     renderGitHubPanel();
     try {
       const data = await bridge.apiFetch('/api/github/repos');
+      if (seq !== ws.github.reposSeq) return;
       ws.github.repos = Array.isArray(data.repos) ? data.repos : [];
-      if (ws.github.projectLink?.fullName) {
+      const hasUserRepoChoice = Boolean(
+        ws.github.userSelectedRepoProjectId === projId && ws.github.selectedRepoFullName
+      );
+      if (hasUserRepoChoice) {
+        // Preserve explicit user repository selection
+      } else if (ws.github.projectLink?.fullName) {
         ws.github.selectedRepoFullName = ws.github.projectLink.fullName;
       } else if (!ws.github.selectedRepoFullName && ws.github.repos[0]) {
         ws.github.selectedRepoFullName = ws.github.repos[0].fullName;
       }
+      renderGitHubPanel();
       const parsed = parseRepoFullName(ws.github.selectedRepoFullName);
       if (parsed) {
-        await loadGitHubBranches(parsed.owner, parsed.repo, ws.github.projectLink?.branch || '');
+        const preferredBranch = ws.github.projectLink?.fullName === ws.github.selectedRepoFullName
+          ? (ws.github.projectLink?.branch || '')
+          : '';
+        await loadGitHubBranches(parsed.owner, parsed.repo, preferredBranch);
       }
     } catch (err) {
+      if (seq !== ws.github.reposSeq) return;
       bridge.showToast(err.message || 'Gagal memuat repository GitHub.', 'error');
     } finally {
-      ws.github.busy = false;
-      renderGitHubPanel();
+      if (seq === ws.github.reposSeq) {
+        ws.github.busy = false;
+        renderGitHubPanel();
+      }
     }
   }
 
   async function loadGitHubBranches(owner, repo, preferredBranch = '') {
     const bridge = getBridge();
     if (!bridge || !owner || !repo) return;
+    const seq = ++ws.github.branchesSeq;
+    const targetFull = `${owner}/${repo}`;
+    ws.github.loadingBranches = true;
+    renderGitHubPanel();
     try {
       const data = await bridge.apiFetch(
         `/api/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches`
       );
+      if (seq !== ws.github.branchesSeq) return;
+      if (ws.github.selectedRepoFullName && ws.github.selectedRepoFullName !== targetFull) return;
       ws.github.branches = Array.isArray(data.branches) ? data.branches : [];
       const fallback = data.repo?.defaultBranch || ws.github.branches[0]?.name || 'main';
-      if (preferredBranch && ws.github.branches.some((b) => b.name === preferredBranch)) {
+      const userPickedForRepo = Boolean(
+        ws.github.userSelectedBranchForRepo === targetFull &&
+        ws.github.selectedBranch &&
+        ws.github.branches.some((b) => b.name === ws.github.selectedBranch)
+      );
+      if (userPickedForRepo) {
+        // Keep branch explicitly selected by the user while branches loaded
+      } else if (preferredBranch && ws.github.branches.some((b) => b.name === preferredBranch)) {
         ws.github.selectedBranch = preferredBranch;
       } else if (ws.github.branches.some((b) => b.name === fallback)) {
         ws.github.selectedBranch = fallback;
@@ -2732,9 +2989,14 @@
         ws.github.selectedBranch = ws.github.branches[0]?.name || fallback;
       }
     } catch {
+      if (seq !== ws.github.branchesSeq) return;
       ws.github.branches = [];
+    } finally {
+      if (seq === ws.github.branchesSeq) {
+        ws.github.loadingBranches = false;
+        renderGitHubPanel();
+      }
     }
-    renderGitHubPanel();
   }
 
   async function connectGitHubToken() {
@@ -2746,6 +3008,7 @@
       return;
     }
     ws.github.busy = true;
+    ws.github.oauthError = '';
     renderGitHubPanel();
     try {
       const data = await bridge.apiFetch('/api/github/connect', {
@@ -2755,6 +3018,7 @@
       if (input) input.value = '';
       ws.github.connected = Boolean(data.connected);
       ws.github.account = data.account || null;
+      ws.github.oauthError = '';
       bridge.showToast(`GitHub terhubung (@${data.account?.login || 'user'}).`, 'success');
       await loadGitHubRepos();
     } catch (err) {
@@ -2765,31 +3029,124 @@
     }
   }
 
+  function stopGitHubOAuthPolling() {
+    if (ws.github.pollTimer) {
+      window.clearInterval(ws.github.pollTimer);
+      ws.github.pollTimer = null;
+    }
+    if (ws.github.closeGraceTimer) {
+      window.clearTimeout(ws.github.closeGraceTimer);
+      ws.github.closeGraceTimer = null;
+    }
+  }
+
+  function getGitHubApiOrigin() {
+    try {
+      const apiBase = getBridge()?.apiUrl?.('') || '';
+      if (apiBase) {
+        return new URL(apiBase, window.location.origin).origin;
+      }
+    } catch {}
+    return window.location.origin;
+  }
+
+  function isTrustedGitHubOAuthOrigin(eventOrigin) {
+    if (!eventOrigin) return false;
+    if (eventOrigin === window.location.origin) return true;
+    return eventOrigin === getGitHubApiOrigin();
+  }
+
   async function startGitHubOAuth() {
     const bridge = getBridge();
-    if (!bridge || !hasWorkspaceAccess()) return;
-    const width = 540;
-    const height = 680;
-    const left = Math.max(0, Math.round((window.screen.width - width) / 2));
-    const top = Math.max(0, Math.round((window.screen.height - height) / 2));
-    const popup = window.open(
-      '',
-      'ocong_github_auth',
-      `width=${width},height=${height},left=${left},top=${top},menubar=no,toolbar=no,location=yes,status=no,resizable=yes,scrollbars=yes`
-    );
-    if (!popup || popup.closed) {
-      bridge.showToast('Popup diblokir browser. Gunakan PAT atau izinkan popup.', 'error');
-      return;
-    }
-    ws.github.popup = popup;
+    if (!bridge || !hasWorkspaceAccess() || ws.github.oauthConnecting || ws.github.busy) return;
+    stopGitHubOAuthPolling();
+    ws.github.oauthConnecting = true;
+    ws.github.oauthError = '';
+    renderGitHubPanel();
+
     try {
-      const data = await bridge.apiFetch(`/api/github/oauth/url?clientOrigin=${encodeURIComponent(window.location.origin)}`);
-      if (!data?.url) throw new Error('URL otorisasi GitHub tidak diterima.');
-      popup.location.href = data.url;
+      const data = await bridge.apiFetch(
+        `/api/github/oauth/url?clientOrigin=${encodeURIComponent(window.location.origin)}`,
+        { credentials: 'include' }
+      );
+      const rawUrl = String(data?.url || '').trim();
+      let parsedAuthUrl = null;
+      try {
+        parsedAuthUrl = new URL(rawUrl);
+      } catch {
+        parsedAuthUrl = null;
+      }
+      if (
+        !parsedAuthUrl ||
+        parsedAuthUrl.origin !== 'https://github.com' ||
+        parsedAuthUrl.pathname !== '/login/oauth/authorize'
+      ) {
+        throw new Error('URL otorisasi GitHub tidak valid.');
+      }
+
+      const width = 600;
+      const height = 700;
+      const left = Math.max(0, Math.round((window.screen.width - width) / 2));
+      const top = Math.max(0, Math.round((window.screen.height - height) / 2));
+      // Open GitHub's authorization URL directly (never an app container route)
+      const popup = window.open(
+        parsedAuthUrl.toString(),
+        'ocong_github_auth',
+        `width=${width},height=${height},left=${left},top=${top},menubar=no,toolbar=no,location=yes,status=no,resizable=yes,scrollbars=yes`
+      );
+      if (!popup || popup.closed) {
+        ws.github.oauthConnecting = false;
+        ws.github.popup = null;
+        const msg = 'Popup diblokir browser. Izinkan popup untuk situs ini atau gunakan PAT di bawah.';
+        ws.github.oauthError = msg;
+        renderGitHubPanel();
+        bridge.showToast(msg, 'error');
+        return;
+      }
+
+      ws.github.popup = popup;
+      try { popup.focus(); } catch {}
+      ws.github.pollTimer = window.setInterval(() => {
+        if (!ws.github.popup || !ws.github.popup.closed) return;
+        window.clearInterval(ws.github.pollTimer);
+        ws.github.pollTimer = null;
+        ws.github.closeGraceTimer = window.setTimeout(async () => {
+          ws.github.closeGraceTimer = null;
+          if (!ws.github.oauthConnecting) return;
+          ws.github.popup = null;
+          ws.github.oauthConnecting = false;
+          const wasConnected = Boolean(ws.github.connected);
+          try {
+            const status = await bridge.apiFetch('/api/github/status', { credentials: 'include' });
+            ws.github.connected = Boolean(status?.connected);
+            ws.github.oauthAvailable = Boolean(status?.oauthAvailable);
+            ws.github.account = status?.account || null;
+            if (ws.github.connected) {
+              ws.github.oauthError = '';
+              if (!wasConnected) {
+                bridge.showToast(`GitHub terhubung (@${ws.github.account?.login || 'user'}).`, 'success');
+              }
+              await loadGitHubRepos();
+              await loadProjectGitHubLink();
+            }
+          } catch {
+            // Ignore transient status check errors when popup was closed manually
+          }
+          renderGitHubPanel();
+        }, 400);
+      }, 400);
     } catch (err) {
-      try { popup.close(); } catch {}
+      stopGitHubOAuthPolling();
       ws.github.popup = null;
-      bridge.showToast(err.message || 'Gagal memulai GitHub OAuth.', 'error');
+      ws.github.oauthConnecting = false;
+      const isUnconfigured = err?.code === 'GITHUB_OAUTH_NOT_CONFIGURED' || /belum dikonfigurasi/i.test(String(err?.message || ''));
+      const callbackUrl = `${getGitHubApiOrigin()}/api/github/oauth/callback`;
+      const msg = isUnconfigured
+        ? `GitHub OAuth belum dikonfigurasi. Atur GITHUB_CLIENT_ID & GITHUB_CLIENT_SECRET dengan callback URL: ${callbackUrl}`
+        : (err?.message || 'Gagal memulai GitHub OAuth.');
+      ws.github.oauthError = msg;
+      renderGitHubPanel();
+      bridge.showToast(isUnconfigured ? 'GitHub OAuth belum dikonfigurasi di server.' : msg, 'error');
     }
   }
 
@@ -2797,9 +3154,18 @@
     const bridge = getBridge();
     if (!bridge) return;
     try {
-      await bridge.apiFetch('/api/github/disconnect', { method: 'DELETE' });
+      const data = await bridge.apiFetch('/api/github/disconnect', { method: 'DELETE' });
       ws.github.connected = false;
       ws.github.account = null;
+      ws.github.oauthError = '';
+      if (typeof data?.oauthAvailable === 'boolean') {
+        ws.github.oauthAvailable = data.oauthAvailable;
+      }
+      ws.github.reposSeq++;
+      ws.github.branchesSeq++;
+      ws.github.loadingBranches = false;
+      ws.github.userSelectedRepoProjectId = '';
+      ws.github.userSelectedBranchForRepo = '';
       ws.github.repos = [];
       ws.github.branches = [];
       ws.github.selectedRepoFullName = '';
@@ -3647,21 +4013,17 @@
     const previewableFiles = ws.files.filter((f) =>
       /\.(html?|js|mjs|cjs|jsx|ts|mts|cts|tsx|css|scss|svg|json|md|markdown|txt|py|go|rs|java|c|cpp|php|sql|sh|yaml|yml|toml|xml)$/i.test(f.path)
     );
-    sel.innerHTML = '';
     if (previewableFiles.length === 0) {
-      const opt = document.createElement('option');
-      opt.value = '';
-      opt.textContent = 'Tidak ada file untuk preview';
-      sel.appendChild(opt);
       ws.previewEntry = '';
+      syncSelectOptions(
+        sel,
+        [{ value: '', label: 'Tidak ada file untuk preview' }],
+        '',
+        { deferIfFocused: true, allowEmpty: true }
+      );
       return;
     }
-    previewableFiles.forEach((f) => {
-      const opt = document.createElement('option');
-      opt.value = f.path;
-      opt.textContent = f.path;
-      sel.appendChild(opt);
-    });
+    const items = previewableFiles.map((f) => ({ value: f.path, label: f.path }));
     const preferred =
       previewableFiles.find((f) => f.path === ws.previewEntry) ||
       previewableFiles.find((f) => f.path === ws.activeProject?.entry_file) ||
@@ -3670,7 +4032,7 @@
       previewableFiles.find((f) => /\.(js|mjs|cjs)$/i.test(f.path)) ||
       previewableFiles[0];
     ws.previewEntry = preferred ? preferred.path : '';
-    sel.value = ws.previewEntry;
+    syncSelectOptions(sel, items, ws.previewEntry, { deferIfFocused: true });
   }
 
   function resolveRelativePath(baseHtmlPath, relHref) {
@@ -6302,7 +6664,9 @@
 
   function setExplorerTab(tab) {
     document.querySelectorAll('.ws-subtab[data-ws-ex]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.wsEx === tab);
+      const active = b.dataset.wsEx === tab;
+      b.classList.toggle('active', active);
+      b.setAttribute?.('aria-selected', String(active));
     });
     ['files', 'intel', 'github', 'history'].forEach((k) => {
       $(`ws-ex-${k}`)?.classList.toggle('hidden', k !== tab);
@@ -6322,7 +6686,9 @@
 
   function setWorkbenchTab(tab, opts = {}) {
     document.querySelectorAll('.ws-subtab[data-ws-wb]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.wsWb === tab);
+      const active = b.dataset.wsWb === tab;
+      b.classList.toggle('active', active);
+      b.setAttribute?.('aria-selected', String(active));
     });
     ['preview', 'agent'].forEach((k) => {
       $(`ws-wb-${k}`)?.classList.toggle('hidden', k !== tab);
@@ -6339,7 +6705,9 @@
     const body = document.querySelector('.workspace-body');
     if (body) body.setAttribute('data-active-pane', pane);
     document.querySelectorAll('.ws-mobile-tab').forEach((b) => {
-      b.classList.toggle('active', b.dataset.wsPane === pane);
+      const active = b.dataset.wsPane === pane;
+      b.classList.toggle('active', active);
+      b.setAttribute?.('aria-selected', String(active));
     });
     if (pane === 'workbench') {
       if (ws.drawerTab === 'terminal') {
@@ -6556,9 +6924,9 @@
         ws.explorerWidth = Math.round(Math.max(150, Math.min(maxEx, initEx + dx)));
       });
       leftHandle.addEventListener('dblclick', () => {
-        ws.explorerWidth = 220;
+        ws.explorerWidth = 268;
         applyWorkspacePanelSizes();
-        try { localStorage.setItem('ocong_ws_explorer_w', '220'); } catch {}
+        try { localStorage.setItem('ocong_ws_explorer_w', '268'); } catch {}
         ws.editor?.view?.requestMeasure?.();
       });
       leftHandle.addEventListener('keydown', (e) => {
@@ -6666,22 +7034,28 @@
     // Progressive topbar Project menu & editor More menu
     $('ws-project-menu-btn')?.addEventListener('click', (e) => {
       e.stopPropagation();
+      const btn = $('ws-project-menu-btn');
       const menu = $('ws-project-menu');
       const willOpen = menu?.classList.contains('hidden');
+      getBridge()?.closePopoversAndMenus?.({ exceptWorkspace: true });
       closeAllFloatingMenus();
       if (menu && willOpen) {
         menu.classList.remove('hidden');
-        $('ws-project-menu-btn')?.setAttribute('aria-expanded', 'true');
+        positionPopoverMenu(menu, btn, { align: 'left' });
+        btn?.setAttribute('aria-expanded', 'true');
       }
     }, listenerOpts);
     $('ws-more-editor-btn')?.addEventListener('click', (e) => {
       e.stopPropagation();
+      const btn = $('ws-more-editor-btn');
       const menu = $('ws-editor-more-menu');
       const willOpen = menu?.classList.contains('hidden');
+      getBridge()?.closePopoversAndMenus?.({ exceptWorkspace: true });
       closeAllFloatingMenus();
       if (menu && willOpen) {
         menu.classList.remove('hidden');
-        $('ws-more-editor-btn')?.setAttribute('aria-expanded', 'true');
+        positionPopoverMenu(menu, btn, { align: 'right' });
+        btn?.setAttribute('aria-expanded', 'true');
       }
     }, listenerOpts);
     document.addEventListener('click', (e) => {
@@ -6690,6 +7064,7 @@
       const projBtn = $('ws-project-menu-btn');
       if (projMenu && !projMenu.classList.contains('hidden')) {
         if (!projMenu.contains?.(target) && target !== projBtn && !projBtn?.contains?.(target)) {
+          clearPopoverMenuPosition(projMenu);
           projMenu.classList.add('hidden');
           projBtn?.setAttribute('aria-expanded', 'false');
         }
@@ -6698,6 +7073,7 @@
       const edBtn = $('ws-more-editor-btn');
       if (edMenu && !edMenu.classList.contains('hidden')) {
         if (!edMenu.contains?.(target) && target !== edBtn && !edBtn?.contains?.(target)) {
+          clearPopoverMenuPosition(edMenu);
           edMenu.classList.add('hidden');
           edBtn?.setAttribute('aria-expanded', 'false');
         }
@@ -6707,6 +7083,25 @@
         if (cm && !cm.classList.contains('hidden') && !cm.contains?.(target)) {
           cm.classList.add('hidden');
         }
+      }
+    }, listenerOpts);
+    const scrollListenerOpts = ws.eventAbortController
+      ? { signal: ws.eventAbortController.signal, capture: true, passive: true }
+      : { capture: true, passive: true };
+    $('workspace-shell')?.addEventListener('scroll', (e) => {
+      const target = e?.target;
+      const menuIds = ['ws-project-menu', 'ws-editor-more-menu', 'ws-editor-context-menu', 'ws-tab-context-menu', 'ws-explorer-context-menu'];
+      for (const id of menuIds) {
+        const m = $(id);
+        if (m && !m.classList.contains('hidden') && (m === target || m.contains?.(target))) {
+          return;
+        }
+      }
+      closeAllFloatingMenus();
+    }, scrollListenerOpts);
+    window.addEventListener('blur', () => {
+      if (document.activeElement?.tagName === 'IFRAME') {
+        closeAllFloatingMenus();
       }
     }, listenerOpts);
 
@@ -6752,23 +7147,32 @@
     }, listenerOpts);
     $('ws-github-oauth-btn')?.addEventListener('click', startGitHubOAuth, listenerOpts);
     $('ws-github-disconnect-btn')?.addEventListener('click', disconnectGitHub, listenerOpts);
-    $('ws-github-refresh-repos-btn')?.addEventListener('click', loadGitHubRepos, listenerOpts);
+    $('ws-github-refresh-repos-btn')?.addEventListener('click', () => loadGitHubRepos(), listenerOpts);
     $('ws-github-repo-filter')?.addEventListener('input', (e) => {
       ws.github.repoFilter = e.target.value || '';
       renderGitHubPanel();
     }, listenerOpts);
     $('ws-github-repo-select')?.addEventListener('change', async (e) => {
-      ws.github.selectedRepoFullName = e.target.value || '';
-      const parsed = parseRepoFullName(ws.github.selectedRepoFullName);
+      const chosenRepo = e.target.value || '';
+      ws.github.selectedRepoFullName = chosenRepo;
+      ws.github.userSelectedRepoProjectId = ws.activeProject?.id || '';
+      ws.github.userSelectedBranchForRepo = '';
+      ws.github.branches = [];
+      const matchedRepo = ws.github.repos.find((r) => r.fullName === chosenRepo);
+      ws.github.selectedBranch = matchedRepo?.defaultBranch || '';
+      const parsed = parseRepoFullName(chosenRepo);
       if (parsed) {
         await loadGitHubBranches(parsed.owner, parsed.repo);
       } else {
-        ws.github.branches = [];
+        ws.github.branchesSeq++;
+        ws.github.loadingBranches = false;
         renderGitHubPanel();
       }
     }, listenerOpts);
     $('ws-github-branch-select')?.addEventListener('change', (e) => {
-      ws.github.selectedBranch = e.target.value || '';
+      if (!e.target.value) return;
+      ws.github.selectedBranch = e.target.value;
+      ws.github.userSelectedBranchForRepo = ws.github.selectedRepoFullName || '';
       renderGitHubPanel();
     }, listenerOpts);
     $('ws-github-link-btn')?.addEventListener('click', linkGitHubRepo, listenerOpts);
@@ -6778,20 +7182,37 @@
     $('ws-github-push-btn')?.addEventListener('click', pushGitHubRepo, listenerOpts);
 
     window.addEventListener('message', async (event) => {
-      const data = event.data;
-      if (!data || typeof data !== 'object' || data.source !== 'ocong-github-auth') return;
+      if (!isTrustedGitHubOAuthOrigin(event.origin)) return;
       const popup = ws.github.popup;
+      if (!popup || event.source !== popup) return;
+      const data = event.data;
+      if (!data || typeof data !== 'object') return;
+      const isGitHubMsg =
+        data.source === 'ocong-github-auth' ||
+        data.type === 'OAUTH_AUTH_SUCCESS' ||
+        data.type === 'OAUTH_AUTH_ERROR';
+      if (!isGitHubMsg) return;
+
+      stopGitHubOAuthPolling();
       ws.github.popup = null;
-      if (popup && !popup.closed) {
+      ws.github.oauthConnecting = false;
+      if (!popup.closed) {
         try { popup.close(); } catch {}
       }
-      if (data.ok && data.connected) {
+      if ((data.type === 'OAUTH_AUTH_SUCCESS' || data.ok) && data.connected !== false) {
         ws.github.connected = true;
-        ws.github.account = data.account || null;
-        getBridge()?.showToast?.(`GitHub terhubung (@${data.account?.login || 'user'}).`, 'success');
+        ws.github.account = data.account || ws.github.account || null;
+        ws.github.oauthError = '';
+        if (!ws.github.account) {
+          await loadGitHubStatus({ loadReposIfConnected: false });
+        }
+        getBridge()?.showToast?.(`GitHub terhubung (@${ws.github.account?.login || 'user'}).`, 'success');
         await loadGitHubRepos();
-      } else if (data.error) {
-        getBridge()?.showToast?.(data.error, 'error');
+        await loadProjectGitHubLink();
+      } else {
+        const errMsg = data.error || 'Otorisasi GitHub gagal atau dibatalkan.';
+        ws.github.oauthError = errMsg;
+        getBridge()?.showToast?.(errMsg, 'error');
       }
       renderGitHubPanel();
     }, listenerOpts);
@@ -7046,7 +7467,14 @@
     $('ws-pref-font-size')?.addEventListener('change', (e) => {
       ws.editorPrefs.fontSize = Math.min(20, Math.max(11, Number(e.target.value) || 13));
       saveEditorPrefs();
-      ws.editor?.setFontSize?.(`${ws.editorPrefs.fontSize}px`);
+      const px = `${ws.editorPrefs.fontSize}px`;
+      ws.editor?.setFontSize?.(px);
+      document.documentElement?.style?.setProperty?.('--code-font-size', px);
+      const settingsSelect = $('settings-code-font-size');
+      if (settingsSelect && Array.from(settingsSelect.options || []).some((o) => o.value === px)) {
+        settingsSelect.value = px;
+      }
+      getBridge()?.syncCodeFontSize?.(px, { persist: true });
     }, listenerOpts);
 
     $('ws-gotoline-form')?.addEventListener('submit', (e) => {
@@ -7186,6 +7614,27 @@
       if (!wsShell || wsShell.classList.contains('hidden')) return;
       const isCtrlOrCmd = e.ctrlKey || e.metaKey;
       const lowerKey = String(e.key || '').toLowerCase();
+      const activeEl = document.activeElement;
+      const activeTag = String(activeEl?.tagName || '').toLowerCase();
+      const isNonEditorInput = (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select')
+        && activeEl?.id !== 'ws-fallback-editor';
+      const modalOpen = hasOpenWorkspaceModal();
+
+      if (e.key === 'Escape' && !e.isComposing && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (e.__ocongEscapeHandled) return;
+        const closedMenu = closeAllFloatingMenus();
+        if (closedMenu) {
+          e.__ocongEscapeHandled = true;
+          e.preventDefault?.();
+          return;
+        }
+        if (ws.layout === 'focus' && !modalOpen) {
+          setWorkspaceLayout(ws.prevNonFocusLayout || 'split');
+        }
+        return;
+      }
+
+      if (modalOpen) return;
 
       if (isCtrlOrCmd && !e.shiftKey && lowerKey === 's') {
         e.preventDefault();
@@ -7194,12 +7643,14 @@
       }
 
       if (isCtrlOrCmd && !e.shiftKey && lowerKey === 'g') {
+        if (isNonEditorInput) return;
         e.preventDefault();
         openGoToLineModal();
         return;
       }
 
       if (isCtrlOrCmd && e.shiftKey && lowerKey === 't') {
+        if (isNonEditorInput) return;
         e.preventDefault();
         reopenLastClosedTab();
         return;
@@ -7212,28 +7663,24 @@
       }
 
       if (isCtrlOrCmd && !e.shiftKey && lowerKey === 'w' && ws.activeFilePath) {
+        if (isNonEditorInput) return;
         e.preventDefault();
         closeFileTab(ws.activeFilePath);
         return;
       }
 
       if (e.altKey && !isCtrlOrCmd && !e.shiftKey && e.key === 'ArrowLeft') {
+        if (isNonEditorInput) return;
         e.preventDefault();
         goBackNav();
         return;
       }
 
       if (e.altKey && !isCtrlOrCmd && !e.shiftKey && e.key === 'ArrowRight') {
+        if (isNonEditorInput) return;
         e.preventDefault();
         goForwardNav();
         return;
-      }
-
-      if (e.key === 'Escape' && !e.isComposing && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-        closeAllFloatingMenus();
-        if (ws.layout === 'focus' && !hasOpenWorkspaceModal()) {
-          setWorkspaceLayout(ws.prevNonFocusLayout || 'split');
-        }
       }
     }, listenerOpts);
 
@@ -7535,6 +7982,9 @@
       bindWorkspaceEvents();
       closeAllTabs();
     },
+    closeAllFloatingMenus() {
+      return closeAllFloatingMenus();
+    },
     isTerminalBusy() {
       return Boolean(ws.terminal.busy);
     },
@@ -7546,6 +7996,9 @@
     destroy() {
       ws.eventAbortController?.abort?.();
       ws.eventAbortController = null;
+      stopGitHubOAuthPolling();
+      ws.github.popup = null;
+      ws.github.oauthConnecting = false;
       clearTimeout(ws.previewTimer);
       clearTimeout(ws.autosaveTimer);
       if (ws.previewRaf) {

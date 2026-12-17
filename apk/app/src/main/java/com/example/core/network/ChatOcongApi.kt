@@ -297,6 +297,9 @@ interface ChatOcongApi {
   @DELETE("api/github/disconnect")
   suspend fun disconnectGitHub(): GitHubStatusResponse
 
+  @GET("api/github/oauth/url")
+  suspend fun getGitHubOAuthUrl(@Query("platform") platform: String = "android"): GitHubOAuthUrlResponse
+
   @GET("api/github/repos")
   suspend fun listGitHubRepos(
     @Query("q") query: String? = null,

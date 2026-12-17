@@ -5,6 +5,7 @@ import com.example.core.network.CreateProjectFileRequest
 import com.example.core.network.CreateProjectRequest
 import com.example.core.network.GitHubBranchesResponse
 import com.example.core.network.GitHubConnectRequest
+import com.example.core.network.GitHubOAuthUrlResponse
 import com.example.core.network.GitHubProjectLinkDto
 import com.example.core.network.GitHubRawPullRequest
 import com.example.core.network.GitHubRawPushFileDto
@@ -880,6 +881,11 @@ class LocalProjectRepository(
   suspend fun disconnectGitHub(): Result<GitHubStatusResponse> =
     safeNetworkCall("Memutus akun GitHub membutuhkan koneksi internet.") {
       networkClient.api.disconnectGitHub()
+    }
+
+  suspend fun getGitHubOAuthUrl(): Result<GitHubOAuthUrlResponse> =
+    safeNetworkCall("Login GitHub membutuhkan koneksi internet.") {
+      networkClient.api.getGitHubOAuthUrl(platform = "android")
     }
 
   suspend fun listGitHubRepos(query: String = "", page: Int = 1): Result<List<GitHubRepoDto>> =

@@ -396,3 +396,16 @@ CREATE TABLE IF NOT EXISTS project_github_links (
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_project_github_links_user ON project_github_links(user_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS github_oauth_states (
+  state_id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  nonce_hash TEXT NOT NULL DEFAULT '',
+  client_origin TEXT NOT NULL DEFAULT '',
+  client_mode TEXT NOT NULL DEFAULT 'web',
+  redirect_uri TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_github_oauth_states_expires ON github_oauth_states(expires_at);

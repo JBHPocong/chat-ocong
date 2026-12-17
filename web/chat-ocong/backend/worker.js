@@ -1343,6 +1343,7 @@ function buildCorsHeaders(origin, env) {
   };
   if (normalizedOrigin && allowed.includes(normalizedOrigin)) {
     headers['Access-Control-Allow-Origin'] = normalizedOrigin;
+    headers['Access-Control-Allow-Credentials'] = 'true';
   }
   return headers;
 }
@@ -1842,6 +1843,7 @@ async function ensureD1Schema(env) {
           await env.DB.prepare('SELECT id FROM terminal_history LIMIT 1').first();
           await env.DB.prepare('SELECT user_id FROM user_github_connections LIMIT 1').first();
           await env.DB.prepare('SELECT project_id FROM project_github_links LIMIT 1').first();
+          await env.DB.prepare('SELECT state_id FROM github_oauth_states LIMIT 1').first();
           d1SchemaReadyDbs.add(env.DB);
           return;
         } catch {
@@ -2413,6 +2415,20 @@ async function ensureD1Schema(env) {
            )`
         ).run();
         await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_project_github_links_user ON project_github_links(user_id, updated_at DESC)`).run();
+        await env.DB.prepare(
+          `CREATE TABLE IF NOT EXISTS github_oauth_states (
+             state_id TEXT PRIMARY KEY,
+             user_id INTEGER NOT NULL,
+             nonce_hash TEXT NOT NULL DEFAULT '',
+             client_origin TEXT NOT NULL DEFAULT '',
+             client_mode TEXT NOT NULL DEFAULT 'web',
+             redirect_uri TEXT NOT NULL,
+             expires_at INTEGER NOT NULL,
+             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+           )`
+        ).run();
+        await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_github_oauth_states_expires ON github_oauth_states(expires_at)`).run();
 
         await ensureExternalRagSchema(env.DB);
         await ensureUnifiedIdentitiesBackfilledD1(env.DB);
@@ -9119,6 +9135,10 @@ async function handleProjectExportZip(env, user, projectId, origin, extraHeaders
   });
 }
 
+const GITHUB_OAUTH_STATE_TTL_MS_WORKER = 10 * 60 * 1000;
+const GITHUB_STATE_COOKIE_NAME_WORKER = 'oauth_state_nonce';
+const GITHUB_ANDROID_CALLBACK_SCHEME_WORKER = 'chatocong://github-oauth-callback';
+
 function getGitHubOAuthConfigWorker(env) {
   const clientId = String(env.GITHUB_CLIENT_ID || '').trim();
   const clientSecret = String(env.GITHUB_CLIENT_SECRET || '').trim();
@@ -9126,17 +9146,66 @@ function getGitHubOAuthConfigWorker(env) {
   return { clientId, clientSecret };
 }
 
-function buildGitHubCallbackResponseWorker(statusCode, targetOrigin, payload, heading, description) {
-  const nonceBytes = new Uint8Array(16);
-  crypto.getRandomValues(nonceBytes);
-  const nonce = Array.from(nonceBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+function randomHexWorker(byteLength = 32) {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function parseCookieHeaderWorker(cookieHeader) {
+  const out = {};
+  if (!cookieHeader || typeof cookieHeader !== 'string') return out;
+  for (const part of cookieHeader.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = part.slice(0, eqIdx).trim();
+    const rawVal = part.slice(eqIdx + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(rawVal);
+    } catch {
+      out[key] = rawVal;
+    }
+  }
+  return out;
+}
+
+function buildGitHubStateCookieHeader(value, maxAgeSeconds) {
+  return `${GITHUB_STATE_COOKIE_NAME_WORKER}=${encodeURIComponent(String(value || ''))}; HttpOnly; Secure; SameSite=None; Path=/api/github/oauth/callback; Max-Age=${maxAgeSeconds}`;
+}
+
+function buildGitHubAndroidRedirectUrlWorker(ok, message) {
+  const params = new URLSearchParams({ status: ok ? 'success' : 'error' });
+  if (!ok && message) {
+    params.set('message', String(message).slice(0, 180));
+  }
+  return `${GITHUB_ANDROID_CALLBACK_SCHEME_WORKER}?${params.toString()}`;
+}
+
+function buildGitHubCallbackResponseWorker(statusCode, targetOrigin, payload, heading, description, options = {}) {
+  const safeStatus = statusCode === 502 || statusCode === 503 || statusCode === 504 ? 500 : statusCode;
+  const nonce = randomHexWorker(16);
+  const isOk = Boolean(payload?.ok);
+  const safeAppRedirect =
+    options.appRedirectUrl && String(options.appRedirectUrl).startsWith(GITHUB_ANDROID_CALLBACK_SCHEME_WORKER)
+      ? String(options.appRedirectUrl)
+      : null;
   const safeJson = JSON.stringify({
     targetOrigin: targetOrigin || null,
-    payload: { source: 'ocong-github-auth', ...payload }
+    appRedirectUrl: safeAppRedirect,
+    ok: isOk,
+    payload: {
+      type: isOk ? 'OAUTH_AUTH_SUCCESS' : 'OAUTH_AUTH_ERROR',
+      source: 'ocong-github-auth',
+      ...payload
+    }
   })
     .replace(/</g, '\\u003c')
     .replace(/>/g, '\\u003e')
     .replace(/&/g, '\\u0026');
+  const actionHtml = safeAppRedirect
+    ? `<a class="btn" href="${escapeHtmlSafe(safeAppRedirect)}">Kembali ke Chat Ocong</a>`
+    : `<button type="button" id="close-btn" class="btn">Tutup Jendela</button>`;
   const html = `<!DOCTYPE html>
 <html lang="id">
 <head>
@@ -9149,15 +9218,15 @@ function buildGitHubCallbackResponseWorker(statusCode, targetOrigin, payload, he
     .card{width:100%;max-width:380px;background:#17171a;border:1px solid #2e2e34;border-radius:14px;padding:24px;text-align:center}
     h1{margin:0 0 8px;font-size:18px;font-weight:700}
     p{margin:0 0 18px;font-size:14px;line-height:1.5;color:#a1a1aa}
-    button{padding:10px 18px;border-radius:8px;border:1px solid #3f3f46;background:#26262b;color:#fff;font-size:13.5px;font-weight:600;cursor:pointer}
-    button:hover{background:#323239}
+    .btn{display:inline-block;padding:10px 18px;border-radius:8px;border:1px solid #3f3f46;background:#26262b;color:#fff;font-size:13.5px;font-weight:600;text-decoration:none;cursor:pointer}
+    .btn:hover{background:#323239}
   </style>
 </head>
 <body>
   <div class="card">
     <h1>${escapeHtmlSafe(heading)}</h1>
     <p>${escapeHtmlSafe(description)}</p>
-    <button type="button" id="close-btn">Tutup Jendela</button>
+    ${actionHtml}
   </div>
   <script type="application/json" id="gh-oauth-result">${safeJson}</script>
   <script nonce="${nonce}">
@@ -9167,24 +9236,34 @@ function buildGitHubCallbackResponseWorker(statusCode, targetOrigin, payload, he
       try {
         var raw = document.getElementById('gh-oauth-result').textContent || '{}';
         var data = JSON.parse(raw);
+        if (data.appRedirectUrl) {
+          window.location.href = data.appRedirectUrl;
+          return;
+        }
         if (window.opener && !window.opener.closed && data.targetOrigin) {
           window.opener.postMessage(data.payload, data.targetOrigin);
           setTimeout(function () { window.close(); }, 150);
+        } else if (data.ok && !window.opener) {
+          window.location.href = data.targetOrigin || '/';
         }
       } catch (e) {}
     })();
   </script>
 </body>
 </html>`;
+  const headers = {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store, no-cache, must-revalidate',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none';`
+  };
+  if (options.clearStateCookie !== false) {
+    headers['Set-Cookie'] = buildGitHubStateCookieHeader('', 0);
+  }
   return new Response(html, {
-    status: statusCode,
-    headers: {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-store, no-cache, must-revalidate',
-      'X-Content-Type-Options': 'nosniff',
-      'X-Frame-Options': 'DENY',
-      'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none';`
-    }
+    status: safeStatus,
+    headers
   });
 }
 
@@ -9270,82 +9349,123 @@ function pickWorkspaceEntryFileD1(files, currentEntry = '') {
   return files?.[0]?.path || 'index.html';
 }
 
-async function handleGitHubOAuthCallbackD1(url, env) {
+async function handleGitHubOAuthCallbackD1(request, url, env) {
   await ensureD1Schema(env);
   const ghCfg = getGitHubOAuthConfigWorker(env);
   const rawState = String(url.searchParams.get('state') || '').trim();
   const oauthError = String(url.searchParams.get('error') || '').trim();
   const code = String(url.searchParams.get('code') || '').trim();
+  const cookies = parseCookieHeaderWorker(request?.headers?.get?.('Cookie') || '');
+  const cookieNonce = cookies[GITHUB_STATE_COOKIE_NAME_WORKER];
 
-  const stateData = env.JWT_SECRET
-    ? await verifyScopedToken(rawState, 'github_oauth_state', env.JWT_SECRET)
-    : null;
+  let stateRow = null;
+  if (rawState) {
+    const candidate = await env.DB.prepare(
+      'SELECT state_id, user_id, nonce_hash, client_origin, client_mode, redirect_uri, expires_at FROM github_oauth_states WHERE state_id = ?'
+    ).bind(rawState).first();
+    if (candidate) {
+      const delRes = await env.DB.prepare('DELETE FROM github_oauth_states WHERE state_id = ?').bind(rawState).run();
+      if (Number(delRes?.meta?.changes || 0) === 1 && Number(candidate.expires_at || 0) > Date.now()) {
+        stateRow = candidate;
+      }
+    }
+  }
+
   const allowedOrigins = parseAllowedOrigins(env);
-  const stateOriginOk = Boolean(
-    stateData?.clientOrigin &&
-    (stateData.clientOrigin === url.origin || allowedOrigins.includes(stateData.clientOrigin))
+  const clientMode = stateRow?.client_mode === 'android' ? 'android' : 'web';
+  const isAndroid = clientMode === 'android';
+  let nonceValid = isAndroid;
+  let missingNonce = false;
+  if (stateRow && !isAndroid) {
+    if (!cookieNonce || !stateRow.nonce_hash) {
+      missingNonce = true;
+    } else {
+      const actualHash = await sha256HexLower(cookieNonce);
+      nonceValid = timingSafeEqualStr(actualHash, String(stateRow.nonce_hash));
+    }
+  }
+  const stateOriginOk = isAndroid || Boolean(
+    stateRow?.client_origin &&
+    (stateRow.client_origin === url.origin || allowedOrigins.includes(stateRow.client_origin))
   );
-  if (!stateData || !stateData.userId || !stateOriginOk) {
+
+  if (!stateRow || !stateRow.user_id || !stateRow.redirect_uri || !nonceValid || !stateOriginOk) {
+    const errText = missingNonce
+      ? 'Cookie verifikasi OAuth tidak ditemukan. Pastikan browser mengizinkan cookie pihak ketiga lalu coba lagi.'
+      : 'Sesi otorisasi GitHub tidak valid atau kedaluwarsa.';
     return buildGitHubCallbackResponseWorker(
       400,
       null,
-      { ok: false, error: 'Sesi otorisasi GitHub tidak valid atau kedaluwarsa.' },
+      { ok: false, error: errText },
       'Sesi GitHub Tidak Valid',
-      'State otorisasi GitHub kedaluwarsa. Tutup jendela ini dan coba hubungkan ulang.'
+      `${errText} Tutup jendela ini dan coba hubungkan ulang.`
     );
   }
-  const targetOrigin = stateData.clientOrigin;
+
+  const targetOrigin = isAndroid ? null : String(stateRow.client_origin);
   if (oauthError || !code) {
+    const msg = oauthError === 'access_denied' ? 'Akses GitHub dibatalkan.' : 'Kode OAuth GitHub tidak diterima.';
     return buildGitHubCallbackResponseWorker(
       400,
       targetOrigin,
-      { ok: false, error: oauthError === 'access_denied' ? 'Akses GitHub dibatalkan.' : 'Kode OAuth GitHub tidak diterima.' },
+      { ok: false, error: msg },
       'Otorisasi Dibatalkan',
-      'Penautan akun GitHub dibatalkan atau gagal.'
+      'Penautan akun GitHub dibatalkan atau gagal.',
+      { appRedirectUrl: isAndroid ? buildGitHubAndroidRedirectUrlWorker(false, msg) : null }
     );
   }
   if (!ghCfg) {
+    const msg = 'GitHub OAuth belum dikonfigurasi di server.';
     return buildGitHubCallbackResponseWorker(
-      503,
+      500,
       targetOrigin,
-      { ok: false, error: 'GitHub OAuth belum dikonfigurasi di server.' },
+      { ok: false, error: msg },
       'Konfigurasi Belum Lengkap',
-      'GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET belum tersedia di server.'
+      'GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET belum tersedia di server.',
+      { appRedirectUrl: isAndroid ? buildGitHubAndroidRedirectUrlWorker(false, msg) : null }
     );
   }
   try {
     const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
       method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/x-www-form-urlencoded'
+      },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
         client_id: ghCfg.clientId,
         client_secret: ghCfg.clientSecret,
         code,
-        redirect_uri: stateData.redirectUri
-      })
+        redirect_uri: String(stateRow.redirect_uri)
+      }),
+      signal: AbortSignal.timeout(15000)
     });
     const tokenData = await tokenRes.json().catch(() => ({}));
     const accessToken = String(tokenData?.access_token || '').trim();
     if (!tokenRes.ok || !accessToken) {
-      throw new Error(tokenData?.error_description || 'Gagal menukar kode OAuth GitHub.');
+      throw new Error(tokenData?.error_description || tokenData?.error || 'Gagal menukar kode OAuth GitHub.');
     }
     const ghUser = await fetchGitHubUser(accessToken);
     if (tokenData.scope && !ghUser.scope) ghUser.scope = String(tokenData.scope);
-    const saved = await upsertUserGitHubConnectionD1(env, Number(stateData.userId), accessToken, ghUser);
+    const saved = await upsertUserGitHubConnectionD1(env, Number(stateRow.user_id), accessToken, ghUser);
     return buildGitHubCallbackResponseWorker(
       200,
       targetOrigin,
       { ok: true, connected: true, account: formatSafeGitHubAccountD1(saved) },
       'GitHub Terhubung',
-      `Akun @${ghUser.login} berhasil dihubungkan ke Chat Ocong Workspace.`
+      `Akun @${ghUser.login} berhasil dihubungkan ke Chat Ocong Workspace.`,
+      { appRedirectUrl: isAndroid ? buildGitHubAndroidRedirectUrlWorker(true) : null }
     );
   } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Terjadi kesalahan saat menukar token GitHub.';
     return buildGitHubCallbackResponseWorker(
-      400,
+      500,
       targetOrigin,
-      { ok: false, error: err instanceof Error ? err.message : 'Gagal menghubungkan GitHub.' },
+      { ok: false, error: msg },
       'Gagal Menghubungkan GitHub',
-      err instanceof Error ? err.message : 'Terjadi kesalahan saat menukar token GitHub.'
+      msg,
+      { appRedirectUrl: isAndroid ? buildGitHubAndroidRedirectUrlWorker(false, msg) : null }
     );
   }
 }
@@ -9390,16 +9510,30 @@ async function handleGitHubAccountRoutesD1(request, url, env, user, origin, auth
 
   if (path === '/api/github/disconnect' && request.method === 'DELETE') {
     await env.DB.prepare('DELETE FROM user_github_connections WHERE user_id = ?').bind(user.id).run();
-    return jsonResponse({ ok: true, connected: false, account: null }, 200, origin, env, authHeaders);
+    return jsonResponse({
+      ok: true,
+      connected: false,
+      account: null,
+      oauthAvailable: Boolean(getGitHubOAuthConfigWorker(env))
+    }, 200, origin, env, authHeaders);
   }
 
   if (path === '/api/github/oauth/url' && request.method === 'GET') {
     const ghCfg = getGitHubOAuthConfigWorker(env);
     if (!ghCfg) {
-      return jsonResponse({ error: 'GitHub OAuth di server belum dikonfigurasi. Gunakan Personal Access Token (PAT) GitHub.' }, 503, origin, env, authHeaders);
+      return jsonResponse({
+        error: 'GitHub OAuth di server belum dikonfigurasi. Atur GITHUB_CLIENT_ID dan GITHUB_CLIENT_SECRET, atau gunakan Personal Access Token (PAT) GitHub.',
+        code: 'GITHUB_OAUTH_NOT_CONFIGURED'
+      }, 500, origin, env, authHeaders);
     }
-    const redirectUri = `${url.origin}/api/github/oauth/callback`;
+    const explicitRedirect = String(env.GITHUB_REDIRECT_URI || '').trim().replace(/\/+$/, '');
+    const redirectUri = explicitRedirect && /^https?:\/\//i.test(explicitRedirect)
+      ? explicitRedirect
+      : `${url.origin}/api/github/oauth/callback`;
     const allowedOrigins = parseAllowedOrigins(env);
+    const clientMode = String(url.searchParams.get('platform') || '').trim().toLowerCase() === 'android'
+      ? 'android'
+      : 'web';
     const requestedOrigin = String(url.searchParams.get('clientOrigin') || origin || '').trim();
     let clientOrigin = allowedOrigins[0] || url.origin;
     if (requestedOrigin) {
@@ -9408,18 +9542,30 @@ async function handleGitHubAccountRoutesD1(request, url, env, user, origin, auth
         if (parsed === url.origin || allowedOrigins.includes(parsed)) clientOrigin = parsed;
       } catch {}
     }
-    const stateToken = await signScopedToken({
-      typ: 'github_oauth_state',
-      userId: user.id,
-      clientOrigin,
-      redirectUri
-    }, 600, env.JWT_SECRET);
+
+    const nowMs = Date.now();
+    const stateId = randomHexWorker(32);
+    const nonce = clientMode === 'web' ? randomHexWorker(32) : '';
+    const nonceHash = nonce ? await sha256HexLower(nonce) : '';
+    await env.DB.prepare('DELETE FROM github_oauth_states WHERE expires_at <= ?').bind(nowMs).run().catch(() => {});
+    await env.DB.prepare(
+      `INSERT INTO github_oauth_states (state_id, user_id, nonce_hash, client_origin, client_mode, redirect_uri, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).bind(stateId, user.id, nonceHash, clientOrigin, clientMode, redirectUri, nowMs + GITHUB_OAUTH_STATE_TTL_MS_WORKER).run();
+
     const authUrl = new URL('https://github.com/login/oauth/authorize');
     authUrl.searchParams.set('client_id', ghCfg.clientId);
     authUrl.searchParams.set('redirect_uri', redirectUri);
+    authUrl.searchParams.set('response_type', 'code');
     authUrl.searchParams.set('scope', 'repo read:user');
-    authUrl.searchParams.set('state', stateToken);
-    return jsonResponse({ url: authUrl.toString() }, 200, origin, env, authHeaders);
+    authUrl.searchParams.set('prompt', 'select_account');
+    authUrl.searchParams.set('allow_signup', 'true');
+    authUrl.searchParams.set('state', stateId);
+    const responseHeaders = { ...authHeaders };
+    if (clientMode === 'web' && nonce) {
+      responseHeaders['Set-Cookie'] = buildGitHubStateCookieHeader(nonce, Math.floor(GITHUB_OAUTH_STATE_TTL_MS_WORKER / 1000));
+    }
+    return jsonResponse({ url: authUrl.toString() }, 200, origin, env, responseHeaders);
   }
 
   if (path === '/api/github/repos' && request.method === 'GET') {
@@ -11830,7 +11976,7 @@ export default {
       }
 
       if ((path === '/api/github/oauth/callback' || path === '/api/github/oauth/callback/') && request.method === 'GET') {
-        return await handleGitHubOAuthCallbackD1(url, env);
+        return await handleGitHubOAuthCallbackD1(request, url, env);
       }
 
       if (path === '/api/auth/google/link' && request.method === 'POST') {

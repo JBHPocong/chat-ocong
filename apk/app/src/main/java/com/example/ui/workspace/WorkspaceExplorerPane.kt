@@ -71,7 +71,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -119,6 +121,7 @@ fun WorkspaceExplorerPane(
   hasActiveProject: Boolean = true,
   canImportAsCloudProject: Boolean = false,
   onRefreshGitHubStatus: () -> Unit = {},
+  onStartGitHubOAuth: () -> Unit = {},
   onConnectGitHubPat: (String) -> Unit = {},
   onDisconnectGitHub: () -> Unit = {},
   onGitHubRepoFilterChange: (String) -> Unit = {},
@@ -1048,10 +1051,58 @@ fun WorkspaceExplorerPane(
                       color = ocongColors.textPrimary,
                     )
                     Text(
-                      text = "Masukkan Personal Access Token (PAT) dengan akses repo untuk memilih, pull, atau push repository.",
+                      text = "Login langsung dengan akun GitHub atau masukkan Personal Access Token (PAT) dengan akses repo untuk memilih, pull, atau push repository.",
                       style = MaterialTheme.typography.labelSmall,
                       color = ocongColors.textSecondary,
                     )
+                    Button(
+                      onClick = onStartGitHubOAuth,
+                      enabled = !githubState.isSyncing && !githubState.isConnecting && !githubState.isLoadingStatus,
+                      shape = RoundedCornerShape(10.dp),
+                      colors =
+                        ButtonDefaults.buttonColors(
+                          containerColor = Color.Black,
+                          contentColor = Color.White,
+                          disabledContainerColor = Color(0xFF1A1A1A),
+                          disabledContentColor = Color(0xFFB3B3B3),
+                        ),
+                      border = BorderStroke(1.dp, Color(0xFF2F3542)),
+                      contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                      modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("explorer_github_oauth_button"),
+                    ) {
+                      Icon(
+                        painter = painterResource(id = R.drawable.ic_github_mark),
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                      )
+                      Spacer(modifier = Modifier.width(10.dp))
+                      Text(
+                        text =
+                          if (githubState.isConnecting || githubState.awaitingOAuthReturn) {
+                            "Menghubungkan..."
+                          } else {
+                            "Sign in with GitHub"
+                          },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                    Row(
+                      modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                      HorizontalDivider(modifier = Modifier.weight(1f), color = ocongColors.ideBorder)
+                      Text(
+                        text = "atau",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ocongColors.textMuted,
+                      )
+                      HorizontalDivider(modifier = Modifier.weight(1f), color = ocongColors.ideBorder)
+                    }
                     OutlinedTextField(
                       value = patDraft,
                       onValueChange = { patDraft = it },
@@ -1181,7 +1232,14 @@ fun WorkspaceExplorerPane(
                             it.fullName.lowercase().contains(filterLower) ||
                               it.name.lowercase().contains(filterLower)
                           }
-                        list.take(15)
+                        val top = list.take(15)
+                        val selected = githubState.selectedOwnerRepo
+                        if (selected.isNotBlank() && top.none { it.fullName == selected }) {
+                          val chosen = list.firstOrNull { it.fullName == selected }
+                          if (chosen != null) listOf(chosen) + top.take(14) else top
+                        } else {
+                          top
+                        }
                       }
 
                     if (visibleRepos.isEmpty() && !githubState.isLoadingRepos) {
@@ -1234,7 +1292,7 @@ fun WorkspaceExplorerPane(
 
                     if (githubState.selectedOwnerRepo.isNotBlank()) {
                       Text(
-                        text = "Branch Target",
+                        text = if (githubState.isLoadingBranches) "Branch Target (Memuat...)" else "Branch Target",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = ocongColors.textSecondary,

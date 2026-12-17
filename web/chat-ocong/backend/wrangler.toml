@@ -95,6 +95,9 @@ index_name = "chat-ocong-rag-index"
 # GOOGLE_CSE_API_KEY (optional secondary Google Programmable Search)
 # GOOGLE_CSE_ID (optional CSE Engine ID)
 # GITHUB_TOKEN (optional, raises GitHub REST API rate limit)
+# GITHUB_CLIENT_ID (GitHub OAuth App Client ID for Workspace "Sign in with GitHub")
+# GITHUB_CLIENT_SECRET (GitHub OAuth App Client Secret for Workspace "Sign in with GitHub")
+# GITHUB_REDIRECT_URI (optional explicit GitHub OAuth callback URI)
 # JWT_SECRET
 # ADMIN_PASSWORD
 # DANA_QRIS_PAYLOAD

@@ -1,5 +1,7 @@
 package com.example.ui.workspace
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -236,6 +238,22 @@ fun LocalWorkspaceScreen(
     }
   }
 
+  LaunchedEffect(state.githubState.pendingOAuthUrl) {
+    val oauthUrl = state.githubState.pendingOAuthUrl ?: return@LaunchedEffect
+    viewModel.consumePendingGitHubOAuthUrl()
+    runCatching {
+      val intent =
+        Intent(Intent.ACTION_VIEW, Uri.parse(oauthUrl)).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+      context.startActivity(intent)
+    }.onFailure { err ->
+      viewModel.onGitHubOAuthLaunchFailed(
+        err.message ?: "Gagal membuka browser untuk login GitHub.",
+      )
+    }
+  }
+
   val ideNodes =
     remember(state.files, state.openTabs) {
       val dirtyIds = state.openTabs.filter { it.isDirty }.map { it.fileId }.toSet()
@@ -432,6 +450,7 @@ fun LocalWorkspaceScreen(
         hasActiveProject = state.activeProject != null,
         canImportAsCloudProject = false,
         onRefreshGitHubStatus = viewModel::refreshGitHubStatus,
+        onStartGitHubOAuth = viewModel::startGitHubOAuth,
         onConnectGitHubPat = viewModel::connectGitHubPat,
         onDisconnectGitHub = viewModel::disconnectGitHub,
         onGitHubRepoFilterChange = viewModel::onGitHubRepoFilterChange,

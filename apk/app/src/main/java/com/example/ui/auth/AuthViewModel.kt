@@ -31,6 +31,8 @@ class AuthViewModel(
 
   private var otpCooldownJob: Job? = null
   private var forgotOtpCooldownJob: Job? = null
+  private var byokModelsFetchJob: Job? = null
+  private var byokModelsFetchSeq: Long = 0L
 
   init {
     observeConnectivity()
@@ -68,7 +70,11 @@ class AuthViewModel(
             byokConfiguredProviders = configured,
             byokMaskedKeys = masked,
             byokAvailableModels =
-              state.byokAvailableModels.ifEmpty { provider.curatedModels },
+              if (state.byokProviderId == provider.id) {
+                state.byokAvailableModels.ifEmpty { provider.curatedModels }
+              } else {
+                provider.curatedModels
+              },
             currentUser = snapshot.cachedUser,
             isOfflineLocalMode = snapshot.offlineLocalMode,
           )
@@ -1013,7 +1019,13 @@ class AuthViewModel(
       } else {
         AiLanguageCatalog.MODE_AUTO
       }
-    val normCode = code.trim().ifEmpty { AiLanguageCatalog.DEFAULT_CODE }
+    val trimmedCode = code.trim()
+    val isAutoAlias =
+      trimmedCode.isEmpty() ||
+        trimmedCode.equals("automatic", ignoreCase = true) ||
+        trimmedCode.equals("auto", ignoreCase = true) ||
+        trimmedCode.equals("default", ignoreCase = true)
+    val normCode = if (isAutoAlias) AiLanguageCatalog.DEFAULT_CODE else trimmedCode
     _uiState.update { it.copy(aiLanguageMode = normMode, aiLanguageCode = normCode) }
     viewModelScope.launch {
       repository.updateAiLanguage(normMode, normCode)
@@ -1030,11 +1042,15 @@ class AuthViewModel(
       } else {
         provider.defaultModel
       }
+    byokModelsFetchSeq++
+    byokModelsFetchJob?.cancel()
+    byokModelsFetchJob = null
     _uiState.update {
       it.copy(
         byokProviderId = provider.id,
         byokModelId = nextModel,
         byokAvailableModels = provider.curatedModels,
+        isFetchingByokModels = false,
         byokStatusMessage = null,
         byokStatusIsError = false,
       )
@@ -1180,48 +1196,62 @@ class AuthViewModel(
     customEndpoint: String,
   ) {
     val provider = ByokCatalog.findById(providerId)
-    viewModelScope.launch {
-      _uiState.update {
-        it.copy(
-          isFetchingByokModels = true,
-          byokStatusMessage = null,
-          byokStatusIsError = false,
+    val requestSeq = ++byokModelsFetchSeq
+    byokModelsFetchJob?.cancel()
+    byokModelsFetchJob =
+      viewModelScope.launch {
+        _uiState.update {
+          it.copy(
+            isFetchingByokModels = true,
+            byokStatusMessage = null,
+            byokStatusIsError = false,
+          )
+        }
+        val res = repository.fetchByokModels(provider.id, rawApiKeyDraft, customEndpoint)
+        if (requestSeq != byokModelsFetchSeq || _uiState.value.byokProviderId != provider.id) {
+          return@launch
+        }
+        res.fold(
+          onSuccess = { fetched ->
+            val currentModel = _uiState.value.byokModelId
+            val nextModel =
+              if (currentModel in fetched.models) {
+                currentModel
+              } else {
+                fetched.models.firstOrNull() ?: provider.defaultModel
+              }
+            _uiState.update {
+              if (requestSeq != byokModelsFetchSeq || it.byokProviderId != provider.id) {
+                it
+              } else {
+                it.copy(
+                  isFetchingByokModels = false,
+                  byokAvailableModels = fetched.models,
+                  byokModelId = nextModel,
+                  byokStatusMessage =
+                    fetched.warningMessage
+                      ?: "Berhasil mengambil ${fetched.models.size} model dari ${provider.displayName}.",
+                  byokStatusIsError = fetched.usedFallback,
+                )
+              }
+            }
+          },
+          onFailure = { err ->
+            _uiState.update {
+              if (requestSeq != byokModelsFetchSeq || it.byokProviderId != provider.id) {
+                it
+              } else {
+                it.copy(
+                  isFetchingByokModels = false,
+                  byokAvailableModels = provider.curatedModels,
+                  byokStatusMessage = err.message ?: "Gagal mengambil daftar model.",
+                  byokStatusIsError = true,
+                )
+              }
+            }
+          },
         )
       }
-      val res = repository.fetchByokModels(provider.id, rawApiKeyDraft, customEndpoint)
-      res.fold(
-        onSuccess = { fetched ->
-          val currentModel = _uiState.value.byokModelId
-          val nextModel =
-            if (currentModel in fetched.models) {
-              currentModel
-            } else {
-              fetched.models.firstOrNull() ?: provider.defaultModel
-            }
-          _uiState.update {
-            it.copy(
-              isFetchingByokModels = false,
-              byokAvailableModels = fetched.models,
-              byokModelId = nextModel,
-              byokStatusMessage =
-                fetched.warningMessage
-                  ?: "Berhasil mengambil ${fetched.models.size} model dari ${provider.displayName}.",
-              byokStatusIsError = fetched.usedFallback,
-            )
-          }
-        },
-        onFailure = { err ->
-          _uiState.update {
-            it.copy(
-              isFetchingByokModels = false,
-              byokAvailableModels = provider.curatedModels,
-              byokStatusMessage = err.message ?: "Gagal mengambil daftar model.",
-              byokStatusIsError = true,
-            )
-          }
-        },
-      )
-    }
   }
 
   fun testByokConnection(

@@ -344,6 +344,12 @@ data class GitHubConnectRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class GitHubOAuthUrlResponse(
+  val url: String = "",
+  val error: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
 data class GitHubRepoDto(
   val id: Long = 0L,
   val owner: String = "",

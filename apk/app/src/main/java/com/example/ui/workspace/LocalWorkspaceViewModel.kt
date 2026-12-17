@@ -73,6 +73,10 @@ class LocalWorkspaceViewModel(
   private var filesObserveJob: Job? = null
   private var autosaveJob: Job? = null
   private var zipJob: Job? = null
+  private var githubReposSeq: Long = 0L
+  private var githubBranchesSeq: Long = 0L
+  private var githubBranchesJob: Job? = null
+  private var githubUserSelectedBranchForRepo: String? = null
   private val closedTabsHistory = ArrayDeque<EditorTabState>()
   private var activeOwnerUserId: Long = 0L
   private val dateFormatter = SimpleDateFormat("dd MMM HH:mm", Locale.forLanguageTag("id-ID"))
@@ -87,6 +91,10 @@ class LocalWorkspaceViewModel(
     closedTabsHistory.clear()
     filesObserveJob?.cancel()
     zipJob?.cancel()
+    githubBranchesJob?.cancel()
+    githubReposSeq++
+    githubBranchesSeq++
+    githubUserSelectedBranchForRepo = null
     _uiState.update {
       it.copy(
         ownerUserId = userId,
@@ -1016,6 +1024,7 @@ class LocalWorkspaceViewModel(
                   account = status.account,
                   oauthAvailable = status.oauthAvailable,
                   isLoadingStatus = false,
+                  awaitingOAuthReturn = false,
                   repos = if (status.connected) s.githubState.repos else emptyList(),
                   branches = if (status.connected) s.githubState.branches else emptyList(),
                 ),
@@ -1080,6 +1089,106 @@ class LocalWorkspaceViewModel(
     }
   }
 
+  fun startGitHubOAuth() {
+    val current = _uiState.value.githubState
+    if (current.isConnecting || current.isSyncing) return
+    viewModelScope.launch {
+      _uiState.update { s ->
+        s.copy(
+          githubState =
+            s.githubState.copy(
+              isConnecting = true,
+              pendingOAuthUrl = null,
+              errorMessage = null,
+              statusMessage = null,
+            ),
+        )
+      }
+      repository
+        .getGitHubOAuthUrl()
+        .onSuccess { res ->
+          val url = res.url.trim()
+          if (!url.startsWith("https://github.com/login/oauth/authorize")) {
+            val msg = res.error?.takeIf { it.isNotBlank() } ?: "URL otorisasi GitHub tidak valid."
+            _uiState.update { s ->
+              s.copy(
+                githubState = s.githubState.copy(isConnecting = false, awaitingOAuthReturn = false, errorMessage = msg),
+                toastMessage = msg,
+              )
+            }
+            return@onSuccess
+          }
+          _uiState.update { s ->
+            s.copy(
+              githubState =
+                s.githubState.copy(
+                  isConnecting = false,
+                  pendingOAuthUrl = url,
+                  awaitingOAuthReturn = true,
+                  errorMessage = null,
+                ),
+            )
+          }
+        }
+        .onFailure { err ->
+          val msg = err.message ?: "Gagal memulai login GitHub."
+          _uiState.update { s ->
+            s.copy(
+              githubState = s.githubState.copy(isConnecting = false, awaitingOAuthReturn = false, errorMessage = msg),
+              toastMessage = msg,
+            )
+          }
+        }
+    }
+  }
+
+  fun consumePendingGitHubOAuthUrl() {
+    _uiState.update { s ->
+      if (s.githubState.pendingOAuthUrl == null) s
+      else s.copy(githubState = s.githubState.copy(pendingOAuthUrl = null))
+    }
+  }
+
+  fun onGitHubOAuthLaunchFailed(message: String) {
+    val msg = message.ifBlank { "Gagal membuka browser untuk otorisasi GitHub." }
+    _uiState.update { s ->
+      s.copy(
+        githubState =
+          s.githubState.copy(
+            isConnecting = false,
+            pendingOAuthUrl = null,
+            awaitingOAuthReturn = false,
+            errorMessage = msg,
+          ),
+        toastMessage = msg,
+      )
+    }
+  }
+
+  fun onAppResumedFromGitHubOAuth(callbackError: String? = null, forceRefresh: Boolean = false) {
+    val current = _uiState.value.githubState
+    if (!current.awaitingOAuthReturn && !forceRefresh) return
+    if (!callbackError.isNullOrBlank()) {
+      _uiState.update { s ->
+        s.copy(
+          githubState =
+            s.githubState.copy(
+              isConnecting = false,
+              pendingOAuthUrl = null,
+              awaitingOAuthReturn = false,
+              errorMessage = if (current.awaitingOAuthReturn) callbackError else s.githubState.errorMessage,
+            ),
+          toastMessage = if (current.awaitingOAuthReturn) callbackError else s.toastMessage,
+        )
+      }
+      return
+    }
+    _uiState.update { s ->
+      s.copy(githubState = s.githubState.copy(awaitingOAuthReturn = false))
+    }
+    refreshGitHubStatus()
+  }
+
   fun disconnectGitHub() {
     viewModelScope.launch {
       _uiState.update { s ->
@@ -1087,13 +1196,13 @@ class LocalWorkspaceViewModel(
       }
       repository
         .disconnectGitHub()
-        .onSuccess {
+        .onSuccess { res ->
           _uiState.update { s ->
             s.copy(
               githubState =
                 WorkspaceGitHubUiState(
                   connected = false,
-                  oauthAvailable = s.githubState.oauthAvailable,
+                  oauthAvailable = res.oauthAvailable || s.githubState.oauthAvailable,
                   link = s.githubState.link,
                   statusMessage = "Koneksi akun GitHub diputus.",
                 ),
@@ -1119,6 +1228,7 @@ class LocalWorkspaceViewModel(
   }
 
   fun loadGitHubRepos(query: String = _uiState.value.githubState.repoFilter) {
+    val requestSeq = ++githubReposSeq
     viewModelScope.launch {
       _uiState.update { s ->
         s.copy(githubState = s.githubState.copy(isLoadingRepos = true, errorMessage = null))
@@ -1126,6 +1236,7 @@ class LocalWorkspaceViewModel(
       repository
         .listGitHubRepos(query = query)
         .onSuccess { repos ->
+          if (requestSeq != githubReposSeq) return@onSuccess
           _uiState.update { s ->
             val currentSel = s.githubState.selectedOwnerRepo
             val linkedFull = s.githubState.link?.fullName.orEmpty()
@@ -1158,6 +1269,7 @@ class LocalWorkspaceViewModel(
           }
         }
         .onFailure { err ->
+          if (requestSeq != githubReposSeq) return@onFailure
           val msg = err.message ?: "Gagal memuat repository GitHub."
           _uiState.update { s ->
             s.copy(githubState = s.githubState.copy(isLoadingRepos = false, errorMessage = msg), toastMessage = msg)
@@ -1168,6 +1280,7 @@ class LocalWorkspaceViewModel(
 
   fun selectGitHubRepo(fullName: String) {
     val clean = fullName.trim()
+    githubUserSelectedBranchForRepo = null
     val matched = _uiState.value.githubState.repos.firstOrNull { it.fullName == clean }
     val defaultBranch = matched?.defaultBranch?.ifBlank { "main" } ?: "main"
     _uiState.update { s ->
@@ -1177,6 +1290,7 @@ class LocalWorkspaceViewModel(
             selectedOwnerRepo = clean,
             selectedBranch = defaultBranch,
             branches = emptyList(),
+            isLoadingBranches = clean.contains('/'),
             errorMessage = null,
           ),
       )
@@ -1184,10 +1298,14 @@ class LocalWorkspaceViewModel(
     if (clean.contains('/')) {
       val parts = clean.split('/', limit = 2)
       loadGitHubBranches(parts[0], parts[1], preferredBranch = defaultBranch)
+    } else {
+      githubBranchesSeq++
+      githubBranchesJob?.cancel()
     }
   }
 
   fun selectGitHubBranch(branch: String) {
+    githubUserSelectedBranchForRepo = _uiState.value.githubState.selectedOwnerRepo
     _uiState.update { s ->
       s.copy(githubState = s.githubState.copy(selectedBranch = branch.trim(), errorMessage = null))
     }
@@ -1195,39 +1313,46 @@ class LocalWorkspaceViewModel(
 
   private fun loadGitHubBranches(owner: String, repo: String, preferredBranch: String = "") {
     if (owner.isBlank() || repo.isBlank()) return
-    viewModelScope.launch {
-      _uiState.update { s -> s.copy(githubState = s.githubState.copy(isLoadingBranches = true)) }
-      repository
-        .listGitHubBranches(owner, repo)
-        .onSuccess { res ->
-          _uiState.update { s ->
-            val currentFull = "$owner/$repo"
-            if (s.githubState.selectedOwnerRepo.isNotBlank() && s.githubState.selectedOwnerRepo != currentFull) {
-              s.copy(githubState = s.githubState.copy(isLoadingBranches = false))
-            } else {
-              val branchNames = res.branches.map { it.name }
-              val chosen =
-                when {
-                  preferredBranch.isNotBlank() && (branchNames.isEmpty() || preferredBranch in branchNames) -> preferredBranch
-                  s.githubState.selectedBranch.isNotBlank() -> s.githubState.selectedBranch
-                  res.repo?.defaultBranch?.isNotBlank() == true -> res.repo.defaultBranch
-                  else -> branchNames.firstOrNull().orEmpty()
-                }
-              s.copy(
-                githubState =
-                  s.githubState.copy(
-                    branches = res.branches,
-                    selectedBranch = chosen,
-                    isLoadingBranches = false,
-                  ),
-              )
+    val requestSeq = ++githubBranchesSeq
+    githubBranchesJob?.cancel()
+    githubBranchesJob =
+      viewModelScope.launch {
+        _uiState.update { s -> s.copy(githubState = s.githubState.copy(isLoadingBranches = true)) }
+        repository
+          .listGitHubBranches(owner, repo)
+          .onSuccess { res ->
+            if (requestSeq != githubBranchesSeq) return@onSuccess
+            _uiState.update { s ->
+              val currentFull = "$owner/$repo"
+              if (s.githubState.selectedOwnerRepo.isNotBlank() && s.githubState.selectedOwnerRepo != currentFull) {
+                s.copy(githubState = s.githubState.copy(isLoadingBranches = false))
+              } else {
+                val branchNames = res.branches.map { it.name }
+                val userPickedForRepo = githubUserSelectedBranchForRepo == currentFull
+                val chosen =
+                  when {
+                    userPickedForRepo && s.githubState.selectedBranch.isNotBlank() && (branchNames.isEmpty() || s.githubState.selectedBranch in branchNames) -> s.githubState.selectedBranch
+                    preferredBranch.isNotBlank() && (branchNames.isEmpty() || preferredBranch in branchNames) -> preferredBranch
+                    s.githubState.selectedBranch.isNotBlank() -> s.githubState.selectedBranch
+                    res.repo?.defaultBranch?.isNotBlank() == true -> res.repo.defaultBranch
+                    else -> branchNames.firstOrNull().orEmpty()
+                  }
+                s.copy(
+                  githubState =
+                    s.githubState.copy(
+                      branches = res.branches,
+                      selectedBranch = chosen,
+                      isLoadingBranches = false,
+                    ),
+                )
+              }
             }
           }
-        }
-        .onFailure {
-          _uiState.update { s -> s.copy(githubState = s.githubState.copy(isLoadingBranches = false)) }
-        }
-    }
+          .onFailure {
+            if (requestSeq != githubBranchesSeq) return@onFailure
+            _uiState.update { s -> s.copy(githubState = s.githubState.copy(isLoadingBranches = false)) }
+          }
+      }
   }
 
   fun linkActiveProjectToGitHub() {

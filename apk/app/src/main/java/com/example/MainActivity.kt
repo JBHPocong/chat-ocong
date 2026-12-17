@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -133,9 +134,36 @@ class MainActivity : ComponentActivity() {
     )
   }
 
+  private var pendingGitHubOAuthCallbackError: String? = null
+  private var pendingGitHubOAuthForceRefresh: Boolean = false
+
+  private fun captureGitHubOAuthCallbackIntent(incomingIntent: Intent?) {
+    val data = incomingIntent?.data ?: return
+    if (data.scheme == "chatocong" && data.host == "github-oauth-callback") {
+      val status = data.getQueryParameter("status").orEmpty()
+      if (status == "error") {
+        pendingGitHubOAuthCallbackError =
+          data.getQueryParameter("message")?.takeIf { it.isNotBlank() }
+            ?: "Otorisasi GitHub gagal atau dibatalkan."
+        pendingGitHubOAuthForceRefresh = true
+      } else {
+        pendingGitHubOAuthCallbackError = null
+        pendingGitHubOAuthForceRefresh = true
+      }
+      incomingIntent.data = null
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    captureGitHubOAuthCallbackIntent(intent)
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     installSplashScreen()
     super.onCreate(savedInstanceState)
+    captureGitHubOAuthCallbackIntent(intent)
     Coil.setImageLoader {
       OcongImageLoader.createImageLoader(
         context = applicationContext,
@@ -186,8 +214,21 @@ class MainActivity : ComponentActivity() {
           LifecycleEventObserver { _, event ->
             when (event) {
               Lifecycle.Event.ON_STOP -> appUpdateViewModel.onAppBackgrounded()
-              Lifecycle.Event.ON_RESUME ->
+              Lifecycle.Event.ON_RESUME -> {
                 appUpdateViewModel.onAppForegrounded(ApkInstaller.canRequestPackageInstalls(context))
+                val ghError = pendingGitHubOAuthCallbackError
+                val ghForceRefresh = pendingGitHubOAuthForceRefresh
+                pendingGitHubOAuthCallbackError = null
+                pendingGitHubOAuthForceRefresh = false
+                cloudWorkspaceViewModel.onAppResumedFromGitHubOAuth(
+                  callbackError = ghError,
+                  forceRefresh = ghForceRefresh,
+                )
+                localWorkspaceViewModel.onAppResumedFromGitHubOAuth(
+                  callbackError = ghError,
+                  forceRefresh = ghForceRefresh,
+                )
+              }
               else -> Unit
             }
           }

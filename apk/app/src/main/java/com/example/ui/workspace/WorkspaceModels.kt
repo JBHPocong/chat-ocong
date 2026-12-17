@@ -80,6 +80,8 @@ data class WorkspaceGitHubUiState(
   val errorMessage: String? = null,
   val statusMessage: String? = null,
   val lastCommitUrl: String? = null,
+  val pendingOAuthUrl: String? = null,
+  val awaitingOAuthReturn: Boolean = false,
 )
 
 data class PhpPreviewDiagnostics(

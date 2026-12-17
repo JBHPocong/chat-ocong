@@ -22,6 +22,7 @@ import com.example.core.network.GitHubBranchesResponse
 import com.example.core.network.GitHubConnectRequest
 import com.example.core.network.GitHubImportProjectRequest
 import com.example.core.network.GitHubImportProjectResponse
+import com.example.core.network.GitHubOAuthUrlResponse
 import com.example.core.network.GitHubProjectLinkDto
 import com.example.core.network.GitHubPullRequest
 import com.example.core.network.GitHubPullResponse
@@ -649,6 +650,9 @@ class CloudWorkspaceRepository(
 
   suspend fun disconnectGitHub(): Result<GitHubStatusResponse> =
     safeApiCall { api.disconnectGitHub() }
+
+  suspend fun getGitHubOAuthUrl(): Result<GitHubOAuthUrlResponse> =
+    safeApiCall { api.getGitHubOAuthUrl(platform = "android") }
 
   suspend fun listGitHubRepos(query: String = "", page: Int = 1): Result<List<GitHubRepoDto>> =
     safeApiCall { api.listGitHubRepos(query = query.trim().ifEmpty { null }, page = page).repos }
