@@ -186,6 +186,27 @@ import {
 import {
   allocateUniqueConversationTitleSqlite
 } from './chat-ocong/backend/conversation-titles.js';
+import {
+  createSqliteDbAdapter,
+  ensureOfficialMarketplaceSeeded,
+  listMarketplacePluginsService,
+  getMarketplacePluginDetailService,
+  listInstalledPluginsService,
+  importCustomPluginService,
+  installPluginService,
+  updateInstalledPluginService,
+  uninstallPluginService,
+  deleteCustomMarketplacePluginService,
+  listMcpServersService,
+  createMcpServerService,
+  updateMcpServerService,
+  deleteMcpServerService,
+  testMcpServerService,
+  invokeMcpServerToolService,
+  loadActiveAiPluginRuntimeForUser,
+  getAvailableSlashCommandsForUser
+} from './chat-ocong/backend/plugin-mcp-service.js';
+import { redactMcpSecrets } from './chat-ocong/backend/mcp-client.js';
 
 dotenv.config();
 
@@ -1007,6 +1028,9 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_user_identities_user ON user_identities(user_id);
   CREATE INDEX IF NOT EXISTS idx_user_identities_provider_email ON user_identities(provider, email);
 `);
+
+const sqlitePluginDb = createSqliteDbAdapter(db);
+await ensureOfficialMarketplaceSeeded(sqlitePluginDb);
 
 function computeEffectiveAuthProvider(hasLocalPassword: boolean, hasGoogleIdentity: boolean): string {
   if (hasLocalPassword && hasGoogleIdentity) return 'local+google';
@@ -6881,6 +6905,9 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
   const requestedProvider = req.body?.provider ? String(req.body.provider).trim().toLowerCase() : '';
   const thinkingMode = Boolean(req.body?.thinkingMode);
   const temporary = Boolean(req.body?.temporary);
+  const approvedMcpCalls = Array.isArray(req.body?.approvedMcpCalls)
+    ? req.body.approvedMcpCalls.map((v: unknown) => String(v || '').trim()).filter(Boolean).slice(0, 20)
+    : [];
   const attachments = Array.isArray(req.body?.attachments) ? req.body.attachments.slice(0, 10) : [];
   const regenerateMessageId = req.body?.regenerateMessageId ? String(req.body.regenerateMessageId) : null;
   const editMessageId = req.body?.editMessageId ? String(req.body.editMessageId) : null;
@@ -7426,10 +7453,12 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
     : supportsDirectImage;
 
   let projectCodebaseContext = '';
+  let projFilesForPlugin: Array<{ path: string; content: string; language: string }> = [];
   if (linkedProject && hasCodingAccess) {
     const projFiles = db.prepare(
       'SELECT id, path, content, language, size_bytes, updated_at FROM project_files WHERE project_id = ? AND user_id = ? ORDER BY path ASC'
     ).all(linkedProject.id, user.id) as Array<{ path: string; content: string; language: string }>;
+    projFilesForPlugin = projFiles;
     if (projFiles.length > 0) {
       const idx = buildProjectIndex(projFiles);
       const selectedCtx = selectRelevantProjectContext({
@@ -7459,7 +7488,19 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
         ? 'Pengguna melampirkan dokumen teks/file eksternal sebagai konteks lokal.'
         : '');
 
-  const effectiveToolPrompt = effectivePromptText || (textOnlyHistory[textOnlyHistory.length - 1]?.content || '');
+  const pluginRuntime = await loadActiveAiPluginRuntimeForUser(
+    sqlitePluginDb,
+    user.id,
+    resolveByokEncryptionEnv(),
+    {
+      prompt: effectivePromptText || '',
+      projectId: ragScopeProjectId,
+      projectFiles: projFilesForPlugin,
+      runtimeEnv: chatEnv
+    }
+  );
+  const rawLastMessageText = textOnlyHistory[textOnlyHistory.length - 1]?.content || '';
+  const effectiveToolPrompt = (pluginRuntime.matchedCommand ? pluginRuntime.effectivePrompt : effectivePromptText) || rawLastMessageText;
   const priorHistoryForTools = textOnlyHistory.slice(0, -1);
   const followUpSourceIntent = detectFollowUpSourceReferenceIntent(effectiveToolPrompt, {
     savedSources: latestAssistantSavedSources,
@@ -7666,7 +7707,7 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
     planNote: effectiveSystemPrompt,
     webSearchNote: internetRetrievalNote,
     documentResearchNote,
-    executionNote: historyAntiDriftNote,
+    executionNote: [historyAntiDriftNote, pluginRuntime.runtimePromptNote].filter(Boolean).join('\n\n'),
     shouldDisplaySources: shouldDisplayWebSources,
     aiLanguage,
     aiLanguageMode,
@@ -7741,12 +7782,15 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
         friendlyError: string;
       };
 
-  const nvidiaTools = (isContinuationMode || hasImageAttachments)
+  const baseOpenAiTools = (isContinuationMode || hasImageAttachments)
     ? []
     : getOpenAiToolDefinitions({
         allowWebSearch: true,
         allowRag: Boolean(user.id)
       });
+  const nvidiaTools = (isContinuationMode || hasImageAttachments)
+    ? []
+    : [...baseOpenAiTools, ...(Array.isArray(pluginRuntime.mcpOpenAiTools) ? pluginRuntime.mcpOpenAiTools : [])];
 
   const hasPreFetchedResearchContext = Boolean(
     orchestrated.shouldSearch ||
@@ -9310,27 +9354,78 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
 
         for (const tc of normalizedRoundToolCalls) {
           const toolStart = Date.now();
+          const toolFnName = String(tc.function?.name || '');
+          const isMcpToolCall = Boolean(pluginRuntime.mcpToolBindingMap?.has?.(toolFnName));
           if (!hasClientVisibleOutput && !clientClosed) {
             sendEvent({
               type: 'research_status',
-              stage: 'web_search',
-              label: 'Menjalankan tool model',
+              stage: isMcpToolCall ? 'mcp_tool' : 'web_search',
+              label: isMcpToolCall ? 'Menjalankan tool MCP' : 'Menjalankan tool model',
               status: 'running',
-              detail: `Menjalankan ${tc.function?.name || 'tool'}...`
+              detail: `Menjalankan ${toolFnName || 'tool'}...`
             });
           }
           let toolResult: { ok: boolean; errorCode?: string; errorMessage?: string; content: string; sources?: Array<Record<string, unknown>>; queries?: Array<string> };
           try {
-            toolResult = await withSseKeepalive(() => executeRegisteredToolCall({
-              name: tc.function?.name,
-              argumentsInput: tc.function?.arguments,
-              env: chatEnv,
-              db,
-              userId: user.id,
-              projectId: ragScopeProjectId,
-              timeZone: userTimeZone,
-              signal: requestAbortController.signal
-            }));
+            if (isMcpToolCall) {
+              const mcpRes = await withSseKeepalive(() => pluginRuntime.callMcpToolByBinding(
+                toolFnName,
+                tc.function?.arguments,
+                { confirmedCallIds: approvedMcpCalls }
+              ));
+              if (mcpRes?.confirmationRequired) {
+                if (!clientClosed) {
+                  sendEvent({
+                    type: 'mcp_confirm_required',
+                    approvalKey: mcpRes.approvalKey,
+                    serverId: mcpRes.serverId,
+                    serverName: mcpRes.serverName,
+                    toolName: mcpRes.toolName,
+                    args: mcpRes.args || {},
+                    reason: mcpRes.error || 'Tool MCP ini memerlukan persetujuan eksplisit Anda sebelum dieksekusi.'
+                  });
+                }
+                toolResult = {
+                  ok: false,
+                  content: JSON.stringify({
+                    confirmationRequired: true,
+                    serverName: mcpRes.serverName,
+                    toolName: mcpRes.toolName,
+                    message: 'Eksekusi tool MCP ditahan sementara menunggu tombol persetujuan pengguna.'
+                  }),
+                  sources: [],
+                  queries: []
+                };
+              } else if (mcpRes?.denied) {
+                toolResult = {
+                  ok: false,
+                  content: JSON.stringify({ denied: true, error: mcpRes.error || 'Tool MCP ditolak oleh kebijakan izin pengguna.' }),
+                  sources: [],
+                  queries: []
+                };
+              } else {
+                toolResult = {
+                  ok: Boolean(mcpRes?.ok),
+                  content: redactMcpSecrets(
+                    mcpRes?.ok ? (mcpRes.outputText || JSON.stringify(mcpRes.result ?? {})) : JSON.stringify({ error: mcpRes?.error || 'MCP tool gagal dijalankan.' }),
+                    {}
+                  ),
+                  sources: [],
+                  queries: []
+                };
+              }
+            } else {
+              toolResult = await withSseKeepalive(() => executeRegisteredToolCall({
+                name: tc.function?.name,
+                argumentsInput: tc.function?.arguments,
+                env: chatEnv,
+                db,
+                userId: user.id,
+                projectId: ragScopeProjectId,
+                timeZone: userTimeZone,
+                signal: requestAbortController.signal
+              }));
+            }
             if (toolResult?.errorCode === 'tool_execution_failed') {
               lastDiagnosticCode = NVIDIA_DIAGNOSTIC_CODES.NVIDIA_TOOL_CALL_ERROR;
               logNvidiaDiagnosticEvent({
@@ -12369,6 +12464,27 @@ app.post('/api/agent/run', requireAuth, async (req: AuthedRequest, res: Response
     emitLog(`Terindeks ${index.totalFiles} file, ${index.totalSymbols} simbol, ${index.dependencies.length} dependensi.`);
     emitStep(2, 'Indexing struktur codebase & dependensi', 'done');
 
+    const agentPluginRuntime = await loadActiveAiPluginRuntimeForUser(
+      sqlitePluginDb,
+      user.id,
+      resolveByokEncryptionEnv(),
+      {
+        prompt: instruction,
+        projectId: project.id,
+        projectFiles: files,
+        runtimeEnv: agentEnv
+      }
+    );
+    if (agentPluginRuntime.matchedCommand || agentPluginRuntime.matchedAgent || agentPluginRuntime.matchedSkills.length > 0) {
+      const parts: string[] = [];
+      if (agentPluginRuntime.matchedCommand) parts.push(`cmd /${agentPluginRuntime.matchedCommand.command}`);
+      if (agentPluginRuntime.matchedAgent) parts.push(`agent @${agentPluginRuntime.matchedAgent.id}`);
+      if (agentPluginRuntime.matchedSkills.length > 0) {
+        parts.push(`skills: ${agentPluginRuntime.matchedSkills.map((s) => s.name).join(', ')}`);
+      }
+      emitLog(`Ekosistem Plugin aktif: ${parts.join(' · ')}`);
+    }
+
     // Step 3: Read relevant files with budget
     emitStep(3, 'Membaca file relevan sesuai context budget', 'running');
     const ctx = selectRelevantProjectContext({
@@ -12918,6 +13034,7 @@ app.post('/api/agent/run', requireAuth, async (req: AuthedRequest, res: Response
       externalRagNotes: agentExternalRagNote,
       internetRetrievalNote: agentInternetNote,
       documentResearchNote: agentOrchestrated.documentResearchNote || '',
+      executionNote: agentPluginRuntime.runtimePromptNote || '',
       shouldDisplaySources: agentCanDisplaySources,
       aiLanguage: agentAiLanguage,
       aiLanguageMode: agentAiLanguageMode,
@@ -13056,7 +13173,7 @@ app.post('/api/agent/run', requireAuth, async (req: AuthedRequest, res: Response
           : '';
 
         const agentLangInstruction = agentLangDirective;
-        const singleFilePrompt = `PROJECT: ${project.name}\nINSTRUKSI USER: ${instruction}\nTARGET FILE (${fileIdx + 1}/${plannedTargetFiles.length}): ${targetPath}\nSEMUA FILE RENCANA: ${plannedTargetFiles.join(', ')}\nRENCANA LENGKAP: ${JSON.stringify(planItems)}\n${existingContent ? `\nISI FILE SAAT INI (${targetPath}):\n${existingContent}\n` : ''}\nFILE YANG SUDAH DIBUAT DI SESI INI:\n${prevFilesSummary}\n${agentExternalRagNote ? `\n${agentExternalRagNote}\n` : ''}${agentInternetNote ? `\n${agentInternetNote}\n` : ''}\nKONTEKS PROJECT:\n${ctx.contextText.slice(0, 12000)}\n\n${agentLangInstruction}\n\nHasilkan HANYA JSON VALID untuk file "${targetPath}" dengan skema EXACT:\n{\n  "action": "create" | "update" | "delete",\n  "path": "${targetPath}",\n  "reason": "Alasan perubahan",\n  "content": "ISI FILE LENGKAP jika create/update, kosongkan jika delete"\n}\nATURAN KERAS:\n- Path wajib persis "${targetPath}".\n- Tulis kode lengkap, produksi-siap, konsisten dengan file lain di rencana.`;
+        const singleFilePrompt = `PROJECT: ${project.name}\nINSTRUKSI USER: ${instruction}\nTARGET FILE (${fileIdx + 1}/${plannedTargetFiles.length}): ${targetPath}\nSEMUA FILE RENCANA: ${plannedTargetFiles.join(', ')}\nRENCANA LENGKAP: ${JSON.stringify(planItems)}\n${existingContent ? `\nISI FILE SAAT INI (${targetPath}):\n${existingContent}\n` : ''}\nFILE YANG SUDAH DIBUAT DI SESI INI:\n${prevFilesSummary}\n${agentPluginRuntime.runtimePromptNote ? `\n${agentPluginRuntime.runtimePromptNote}\n` : ''}${agentExternalRagNote ? `\n${agentExternalRagNote}\n` : ''}${agentInternetNote ? `\n${agentInternetNote}\n` : ''}\nKONTEKS PROJECT:\n${ctx.contextText.slice(0, 12000)}\n\n${agentLangInstruction}\n\nHasilkan HANYA JSON VALID untuk file "${targetPath}" dengan skema EXACT:\n{\n  "action": "create" | "update" | "delete",\n  "path": "${targetPath}",\n  "reason": "Alasan perubahan",\n  "content": "ISI FILE LENGKAP jika create/update, kosongkan jika delete"\n}\nATURAN KERAS:\n- Path wajib persis "${targetPath}".\n- Tulis kode lengkap, produksi-siap, konsisten dengan file lain di rencana.`;
 
         let fileCandidate = await callAgentJson(
           `Kamu adalah generator file Ocong AI (${fileIdx + 1}/${plannedTargetFiles.length}). Keluarkan HANYA JSON valid untuk 1 file "${targetPath}".`,
@@ -13132,7 +13249,7 @@ app.post('/api/agent/run', requireAuth, async (req: AuthedRequest, res: Response
       const editPrompt = `PROJECT: ${project.name}
 INSTRUKSI USER: ${instruction}
 RENCANA: ${JSON.stringify(planItems)}
-${agentExternalRagNote ? `\n${agentExternalRagNote}\n` : ''}${agentInternetNote ? `\n${agentInternetNote}\n` : ''}
+${agentPluginRuntime.runtimePromptNote ? `\n${agentPluginRuntime.runtimePromptNote}\n` : ''}${agentExternalRagNote ? `\n${agentExternalRagNote}\n` : ''}${agentInternetNote ? `\n${agentInternetNote}\n` : ''}
 KONTEKS PROJECT:
 ${ctx.contextText}
 
@@ -13369,12 +13486,24 @@ app.post('/api/agent/review', requireAuth, async (req: AuthedRequest, res: Respo
     latestUserMessage: reviewInstruction || project.name,
     fallbackLanguage: reviewAiLanguage
   });
+  const reviewPluginRuntime = await loadActiveAiPluginRuntimeForUser(
+    sqlitePluginDb,
+    user.id,
+    resolveByokEncryptionEnv(),
+    {
+      prompt: reviewInstruction || project.name,
+      projectId: project.id,
+      projectFiles: targetFiles,
+      runtimeEnv: reviewEnv
+    }
+  );
   const reviewPromptText = buildUnifiedContext({
     baseSystemPrompt: `Lakukan post-apply review & security check singkat (maks 8 poin) atas perubahan project "${project.name}". Cek bug potensial, XSS/injection, secret leak, dan apakah file saling nyambung. JANGAN pernah mengklaim unit test atau build sudah dijalankan.`,
     projectCodebaseContext: snippetBlock,
     externalRagNotes: reviewRagNote,
     webSearchNote: reviewInternetNote,
     documentResearchNote: reviewOrchestrated.documentResearchNote || '',
+    executionNote: reviewPluginRuntime.runtimePromptNote || '',
     shouldDisplaySources: reviewCanDisplaySources,
     aiLanguage: reviewAiLanguage,
     aiLanguageMode: reviewAiLanguageMode,
@@ -13905,6 +14034,234 @@ app.delete('/api/terminal/session', requireAuth, requireTerminalSecretIfNeeded, 
     authorization: req.headers.authorization
   });
   res.status(result.status).json(result.body);
+});
+
+// ---------------------------------------------------------------------------
+// Plugin Marketplace & MCP Ecosystem APIs
+// ---------------------------------------------------------------------------
+
+app.get('/api/plugins/marketplace', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const category = String(req.query?.category || '').trim();
+  const search = String(req.query?.search || '').trim();
+  const result = await listMarketplacePluginsService(sqlitePluginDb, user.id, { category, search });
+  res.json(result);
+});
+
+app.get('/api/plugins/marketplace/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const detail = await getMarketplacePluginDetailService(sqlitePluginDb, user.id, String(req.params.id || '').trim());
+  if (!detail) {
+    res.status(404).json({ error: 'Plugin tidak ditemukan di marketplace.' });
+    return;
+  }
+  res.json({ plugin: detail });
+});
+
+app.get('/api/plugins/installed', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const result = await listInstalledPluginsService(sqlitePluginDb, user.id, resolveByokEncryptionEnv());
+  res.json(result);
+});
+
+app.get('/api/plugins/commands', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const projectId = String(req.query?.projectId || '').trim();
+  const result = await getAvailableSlashCommandsForUser(sqlitePluginDb, user.id, resolveByokEncryptionEnv(), projectId);
+  res.json(result);
+});
+
+app.post('/api/plugins/custom', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  if (!checkRateLimit(`plugin_import:${user.id}`, 30, 60)) {
+    res.status(429).json({ error: 'Terlalu banyak impor plugin. Tunggu sebentar.' });
+    return;
+  }
+  const body = (req.body && typeof req.body === 'object') ? { ...req.body } : {};
+
+  if (typeof body.zipBase64 === 'string' && body.zipBase64.trim()) {
+    try {
+      const cleanB64 = body.zipBase64.includes(';base64,')
+        ? body.zipBase64.slice(body.zipBase64.indexOf(';base64,') + 8)
+        : body.zipBase64;
+      const zipBuf = Buffer.from(cleanB64, 'base64');
+      if (zipBuf.byteLength > 5 * 1024 * 1024) {
+        res.status(413).json({ error: 'Ukuran file ZIP plugin maksimal 5 MB.' });
+        return;
+      }
+      const unzipped = unzipSync(new Uint8Array(zipBuf));
+      const files: Record<string, string> = {};
+      const entries = Object.entries(unzipped).slice(0, 80);
+      let totalBytes = 0;
+      for (const [rawPath, bytes] of entries) {
+        if (!bytes || bytes.byteLength === 0) continue;
+        const cleanPath = normalizeProjectPath(rawPath.replace(/^[^/]+\//, (m) => (entries.every(([p]) => p.startsWith(m)) ? '' : m)));
+        if (!cleanPath) continue;
+        if (!/\.(json|md|mdx|mdc|txt|yaml|yml|toml)$/i.test(cleanPath) && !cleanPath.endsWith('.cursorrules')) continue;
+        totalBytes += bytes.byteLength;
+        if (totalBytes > 2 * 1024 * 1024) break;
+        files[cleanPath] = Buffer.from(bytes).toString('utf8');
+      }
+      body.mode = 'upload';
+      body.files = files;
+    } catch {
+      res.status(400).json({ error: 'File ZIP plugin tidak valid atau rusak.' });
+      return;
+    }
+  }
+
+  const out = await importCustomPluginService(sqlitePluginDb, user.id, body, process.env as Record<string, unknown>);
+  if (!out.ok) {
+    res.status(out.status || 400).json({ error: out.error || 'Gagal mengimpor plugin custom.' });
+    return;
+  }
+  res.status(out.status || 201).json(out);
+});
+
+app.delete('/api/plugins/custom/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await deleteCustomMarketplacePluginService(sqlitePluginDb, user.id, String(req.params.id || '').trim());
+  if (!out.ok) {
+    res.status(out.status || 404).json({ error: out.error });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/plugins/install', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await installPluginService(sqlitePluginDb, user.id, resolveByokEncryptionEnv(), {
+    pluginId: String(req.body?.pluginId || '').trim(),
+    scope: req.body?.scope,
+    projectId: req.body?.projectId,
+    grantedPermissions: req.body?.grantedPermissions,
+    config: req.body?.config
+  });
+  if (!out.ok) {
+    res.status(out.status || 400).json({ error: out.error });
+    return;
+  }
+  res.json(out);
+});
+
+app.patch('/api/plugins/installed/:pluginId', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await updateInstalledPluginService(
+    sqlitePluginDb,
+    user.id,
+    resolveByokEncryptionEnv(),
+    String(req.params.pluginId || '').trim(),
+    req.body || {}
+  );
+  if (!out.ok) {
+    res.status(out.status || 404).json({ error: out.error });
+    return;
+  }
+  res.json(out);
+});
+
+app.post('/api/plugins/installed/:pluginId/update', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await updateInstalledPluginService(
+    sqlitePluginDb,
+    user.id,
+    resolveByokEncryptionEnv(),
+    String(req.params.pluginId || '').trim(),
+    { applyUpdate: true }
+  );
+  if (!out.ok) {
+    res.status(out.status || 404).json({ error: out.error });
+    return;
+  }
+  res.json(out);
+});
+
+app.delete('/api/plugins/installed/:pluginId', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await uninstallPluginService(sqlitePluginDb, user.id, String(req.params.pluginId || '').trim());
+  if (!out.ok) {
+    res.status(out.status || 404).json({ error: out.error });
+    return;
+  }
+  res.json(out);
+});
+
+app.get('/api/mcp/servers', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await listMcpServersService(sqlitePluginDb, user.id, resolveByokEncryptionEnv(), process.env as Record<string, unknown>);
+  res.json(out);
+});
+
+app.post('/api/mcp/servers', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await createMcpServerService(
+    sqlitePluginDb,
+    user.id,
+    resolveByokEncryptionEnv(),
+    req.body || {},
+    process.env as Record<string, unknown>
+  );
+  if (!out.ok) {
+    res.status(out.status || 400).json({ error: out.error });
+    return;
+  }
+  res.status(out.status || 201).json(out);
+});
+
+app.patch('/api/mcp/servers/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await updateMcpServerService(
+    sqlitePluginDb,
+    user.id,
+    resolveByokEncryptionEnv(),
+    String(req.params.id || '').trim(),
+    req.body || {},
+    process.env as Record<string, unknown>
+  );
+  if (!out.ok) {
+    res.status(out.status || 400).json({ error: out.error });
+    return;
+  }
+  res.json(out);
+});
+
+app.delete('/api/mcp/servers/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await deleteMcpServerService(sqlitePluginDb, user.id, String(req.params.id || '').trim());
+  if (!out.ok) {
+    res.status(out.status || 404).json({ error: out.error });
+    return;
+  }
+  res.json(out);
+});
+
+app.post('/api/mcp/servers/:id/test', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await testMcpServerService(
+    sqlitePluginDb,
+    user.id,
+    resolveByokEncryptionEnv(),
+    String(req.params.id || '').trim(),
+    process.env as Record<string, unknown>
+  );
+  res.status(out.status || (out.ok ? 200 : 502)).json(out);
+});
+
+app.post('/api/mcp/servers/:id/tools/:toolName/invoke', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await invokeMcpServerToolService(
+    sqlitePluginDb,
+    user.id,
+    resolveByokEncryptionEnv(),
+    String(req.params.id || '').trim(),
+    String(req.params.toolName || '').trim(),
+    req.body?.args && typeof req.body.args === 'object' ? req.body.args : {},
+    {
+      confirmed: Boolean(req.body?.confirmed),
+      runtimeEnv: process.env as Record<string, unknown>
+    }
+  );
+  res.status(out.status || (out.ok ? 200 : 400)).json(out);
 });
 
 // ---------------------------------------------------------------------------

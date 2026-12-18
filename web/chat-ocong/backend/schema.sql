@@ -409,3 +409,74 @@ CREATE TABLE IF NOT EXISTS github_oauth_states (
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_github_oauth_states_expires ON github_oauth_states(expires_at);
+
+-- Plugin Marketplace, Installed User Extensions & MCP Servers (strict user_id & plugin_id isolation)
+CREATE TABLE IF NOT EXISTS plugin_marketplace_items (
+  id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'skills',
+  author TEXT NOT NULL DEFAULT 'Komunitas',
+  version TEXT NOT NULL DEFAULT '1.0.0',
+  latest_version TEXT NOT NULL DEFAULT '1.0.0',
+  summary TEXT NOT NULL DEFAULT '',
+  readme TEXT NOT NULL DEFAULT '',
+  source_platform TEXT NOT NULL DEFAULT 'chat-ocong',
+  source_type TEXT NOT NULL DEFAULT 'builtin',
+  source_url TEXT NOT NULL DEFAULT '',
+  manifest_json TEXT NOT NULL DEFAULT '{}',
+  components_json TEXT NOT NULL DEFAULT '{}',
+  compatibility_json TEXT NOT NULL DEFAULT '{}',
+  permissions_json TEXT NOT NULL DEFAULT '[]',
+  owner_user_id INTEGER,
+  is_public INTEGER NOT NULL DEFAULT 0,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_plugin_marketplace_category ON plugin_marketplace_items(category, is_public, owner_user_id);
+CREATE INDEX IF NOT EXISTS idx_plugin_marketplace_slug ON plugin_marketplace_items(slug);
+
+CREATE TABLE IF NOT EXISTS user_installed_plugins (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  plugin_id TEXT NOT NULL,
+  installed_version TEXT NOT NULL DEFAULT '1.0.0',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  scope TEXT NOT NULL DEFAULT 'user',
+  project_id TEXT NOT NULL DEFAULT '',
+  config_enc TEXT NOT NULL DEFAULT '',
+  granted_permissions_json TEXT NOT NULL DEFAULT '[]',
+  source_meta_json TEXT NOT NULL DEFAULT '{}',
+  installed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (user_id, plugin_id),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (plugin_id) REFERENCES plugin_marketplace_items(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_user_installed_plugins_user ON user_installed_plugins(user_id, enabled);
+
+CREATE TABLE IF NOT EXISTS user_mcp_servers (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  plugin_id TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL,
+  transport TEXT NOT NULL DEFAULT 'streamable_http',
+  endpoint_url TEXT NOT NULL DEFAULT '',
+  command TEXT NOT NULL DEFAULT '',
+  args_json TEXT NOT NULL DEFAULT '[]',
+  headers_enc TEXT NOT NULL DEFAULT '',
+  env_enc TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'disconnected',
+  status_message TEXT NOT NULL DEFAULT '',
+  last_checked_at DATETIME,
+  discovered_tools_json TEXT NOT NULL DEFAULT '[]',
+  tool_permissions_json TEXT NOT NULL DEFAULT '{}',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_user_mcp_servers_user ON user_mcp_servers(user_id, enabled);
+CREATE INDEX IF NOT EXISTS idx_user_mcp_servers_plugin ON user_mcp_servers(user_id, plugin_id);
+

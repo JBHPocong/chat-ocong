@@ -6509,6 +6509,8 @@
       { id: 'feat-gambar', label: 'Buka Gambar & Media Lampiran', group: 'Fitur', shortcut: '', action: () => { bridge.leaveWorkspaceView(); bridge.openFeatureView('gambar'); } },
       { id: 'feat-terjadwal', label: 'Buka Audit Terjadwal', group: 'Fitur', shortcut: '', action: () => { bridge.leaveWorkspaceView(); bridge.openFeatureView('terjadwal'); } },
       { id: 'feat-pustaka', label: 'Buka Pustaka Perbaikan Kode', group: 'Fitur', shortcut: '', action: () => { bridge.leaveWorkspaceView(); bridge.openFeatureView('pustaka'); } },
+      { id: 'feat-plugins', label: 'Buka Plugin & Ekstensi Marketplace', group: 'Fitur', shortcut: '', action: () => { bridge.leaveWorkspaceView(); window.OcongPlugins?.openPluginsView?.('marketplace'); } },
+      { id: 'feat-mcp', label: 'Buka Konsol MCP Ecosystem', group: 'Fitur', shortcut: '', action: () => { bridge.leaveWorkspaceView(); window.OcongPlugins?.openMcpView?.(); } },
       { id: 'open-settings', label: 'Buka Pengaturan Akun & Tampilan', group: 'Sistem', shortcut: '', action: () => bridge.openModal('settings-modal') },
       {
         id: 'toggle-theme',
@@ -7863,6 +7865,7 @@
 
     // Agentic Coding controls
     $('ws-agent-start-btn')?.addEventListener('click', () => runAgenticTask(), listenerOpts);
+    window.OcongPlugins?.attachSlashAutocomplete?.($('ws-agent-input'), $('ws-slash-popover'));
     $('ws-agent-stop-btn')?.addEventListener('click', () => {
       if (ws.agentAbort) ws.agentAbort.abort();
     }, listenerOpts);

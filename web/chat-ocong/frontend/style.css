@@ -7644,3 +7644,908 @@ body[data-theme="light"] .ocong-select-listbox {
   }
 }
 
+/* ========================================================================= */
+/* PLUGIN & EKSTENSI MARKETPLACE + MCP ECOSYSTEM CONSOLE                     */
+/* ========================================================================= */
+
+.nav-item.active {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.eco-shell {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-main);
+  overflow: hidden;
+}
+
+.eco-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-main);
+  flex-shrink: 0;
+}
+
+.eco-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.eco-heading-group {
+  min-width: 0;
+}
+
+.eco-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text-primary);
+}
+
+.eco-subtitle {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eco-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.eco-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-main);
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.eco-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+  transition: color 140ms ease, border-color 140ms ease;
+}
+
+.eco-tab:hover {
+  color: var(--text-primary);
+}
+
+.eco-tab.active {
+  color: var(--text-primary);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+
+.eco-tab-count {
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.eco-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.eco-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.eco-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.eco-search-input {
+  flex: 1 1 260px;
+  max-width: 440px;
+}
+
+.eco-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.eco-filter-btn,
+.eco-scope-filter-btn {
+  padding: 6px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-main);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.eco-filter-btn:hover,
+.eco-scope-filter-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.eco-filter-btn.active,
+.eco-scope-filter-btn.active {
+  background: var(--bg-elevated);
+  border-color: var(--accent);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.eco-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 14px;
+}
+
+.eco-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.eco-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.eco-card-title-wrap {
+  min-width: 0;
+}
+
+.eco-card-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+
+.eco-card-meta {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+}
+
+.eco-card-summary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  flex: 1;
+}
+
+.eco-card-components {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.eco-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.eco-status-badge {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--border);
+}
+
+.eco-status-badge.is-ok {
+  color: #4ade80;
+  border-color: rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.1);
+}
+
+.eco-status-badge.is-update {
+  color: var(--accent-text);
+  border-color: rgba(82, 84, 234, 0.45);
+  background: rgba(82, 84, 234, 0.12);
+}
+
+.eco-status-badge.is-err {
+  color: var(--danger-text);
+  border-color: rgba(239, 68, 68, 0.4);
+  background: var(--danger-bg);
+}
+
+.eco-status-badge.is-muted {
+  color: var(--text-muted);
+  background: var(--bg-input);
+}
+
+body[data-theme="light"] .eco-status-badge.is-ok {
+  color: #15803d;
+}
+
+.eco-installed-list,
+.eco-mcp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.eco-installed-summary {
+  font-size: 13px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.eco-installed-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.eco-installed-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.eco-installed-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.eco-installed-title-row h3,
+.eco-installed-info h4 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.eco-installed-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.eco-custom-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.eco-custom-methods {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px;
+}
+
+.eco-custom-card {
+  padding: 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.eco-custom-card-wide {
+  grid-column: 1 / -1;
+}
+
+.eco-custom-card h3,
+.eco-custom-owned h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.eco-card-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.eco-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.eco-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.eco-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.eco-field > span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.eco-field-full {
+  grid-column: 1 / -1;
+}
+
+.eco-textarea {
+  width: 100%;
+  min-height: 74px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.eco-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.eco-mono {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.eco-file-input {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border);
+  background: var(--bg-input);
+  font-size: 12.5px;
+}
+
+.eco-upload-preview {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.eco-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.eco-banner {
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  font-size: 13px;
+}
+
+.eco-banner strong {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+
+.eco-banner p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.eco-banner.is-warn {
+  border-color: rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.eco-mcp-card {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.eco-mcp-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.eco-mcp-title-group {
+  min-width: 0;
+  flex: 1;
+}
+
+.eco-mcp-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.eco-mcp-name-row h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.eco-mcp-status-msg {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.eco-mcp-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.eco-tools-wrap {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.eco-tools-head {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.eco-tools-empty {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.eco-tool-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-main);
+}
+
+.eco-tool-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.eco-tool-name {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.eco-tool-desc {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.eco-tool-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.eco-tool-perm-select {
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 12.5px;
+}
+
+.eco-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.eco-modal-footer {
+  padding: 12px 20px;
+  margin-top: 0;
+  border-top: 1px solid var(--border);
+  background: var(--bg-elevated);
+  flex-shrink: 0;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+.eco-detail-meta {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.eco-detail-warnings {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.1);
+  font-size: 12.5px;
+}
+
+.eco-detail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.eco-detail-section h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.eco-compat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.eco-compat-item {
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.eco-compat-item strong {
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.eco-compat-item.is-ok span {
+  color: #4ade80;
+  font-weight: 600;
+}
+
+body[data-theme="light"] .eco-compat-item.is-ok span {
+  color: #15803d;
+}
+
+.eco-compat-item.is-partial span {
+  color: #fbbf24;
+  font-weight: 600;
+}
+
+body[data-theme="light"] .eco-compat-item.is-partial span {
+  color: #b45309;
+}
+
+.eco-compat-item small {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.eco-components-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.eco-comp-group h5 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.eco-comp-row {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--bg-input);
+  font-size: 12.5px;
+  margin-bottom: 4px;
+}
+
+.eco-readme-box {
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-main);
+  font-size: 13px;
+}
+
+.eco-perm-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.eco-checkbox-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.eco-install-config-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.eco-kv-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.eco-kv-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.eco-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.eco-kv-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.eco-schema-pre,
+.eco-tool-output {
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-code);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.eco-confirm-alert {
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.eco-confirm-alert p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.eco-empty {
+  padding: 28px 18px;
+  text-align: center;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border);
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+
+/* Slash Command Popover */
+.composer-container,
+.ws-agent-compose {
+  position: relative;
+}
+
+.slash-popover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 45;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-modal);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.slash-popover-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  text-align: left;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.slash-popover-item:hover,
+.slash-popover-item.active {
+  background: var(--bg-hover);
+}
+
+.slash-cmd-name {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--accent-text);
+  flex-shrink: 0;
+}
+
+.slash-cmd-desc {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Inline MCP Confirmation Card inside Assistant Message */
+.mcp-confirm-card {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(82, 84, 234, 0.45);
+  background: rgba(82, 84, 234, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mcp-confirm-head {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.mcp-confirm-args {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg-code);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-x: auto;
+}
+
+.mcp-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+@media (max-width: 768px) {
+  .eco-topbar {
+    padding: 10px 12px;
+    flex-wrap: wrap;
+  }
+  .eco-subtitle {
+    display: none;
+  }
+  .eco-tabs {
+    padding: 0 12px;
+  }
+  .eco-body {
+    padding: 14px 12px;
+  }
+  .eco-installed-row,
+  .eco-mcp-head,
+  .eco-tool-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .eco-installed-controls,
+  .eco-mcp-actions,
+  .eco-tool-controls {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+  .eco-form-grid,
+  .eco-install-config-grid,
+  .eco-kv-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+

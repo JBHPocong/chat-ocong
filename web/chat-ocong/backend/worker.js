@@ -171,6 +171,27 @@ import {
   allocateUniqueConversationTitleD1,
   reconcileConcurrentTitleD1
 } from './conversation-titles.js';
+import {
+  createD1DbAdapter,
+  ensureOfficialMarketplaceSeeded,
+  listMarketplacePluginsService,
+  getMarketplacePluginDetailService,
+  listInstalledPluginsService,
+  importCustomPluginService,
+  installPluginService,
+  updateInstalledPluginService,
+  uninstallPluginService,
+  deleteCustomMarketplacePluginService,
+  listMcpServersService,
+  createMcpServerService,
+  updateMcpServerService,
+  deleteMcpServerService,
+  testMcpServerService,
+  invokeMcpServerToolService,
+  loadActiveAiPluginRuntimeForUser,
+  getAvailableSlashCommandsForUser
+} from './plugin-mcp-service.js';
+import { redactMcpSecrets } from './mcp-client.js';
 
 const OCONG_SYSTEM_PROMPT = `
 Lo adalah Ocong AI FREE.
@@ -1844,6 +1865,9 @@ async function ensureD1Schema(env) {
           await env.DB.prepare('SELECT user_id FROM user_github_connections LIMIT 1').first();
           await env.DB.prepare('SELECT project_id FROM project_github_links LIMIT 1').first();
           await env.DB.prepare('SELECT state_id FROM github_oauth_states LIMIT 1').first();
+          await env.DB.prepare('SELECT id FROM plugin_marketplace_items LIMIT 1').first();
+          await env.DB.prepare('SELECT id FROM user_installed_plugins LIMIT 1').first();
+          await env.DB.prepare('SELECT id FROM user_mcp_servers LIMIT 1').first();
           d1SchemaReadyDbs.add(env.DB);
           return;
         } catch {
@@ -2430,8 +2454,83 @@ async function ensureD1Schema(env) {
         ).run();
         await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_github_oauth_states_expires ON github_oauth_states(expires_at)`).run();
 
+        await env.DB.prepare(
+          `CREATE TABLE IF NOT EXISTS plugin_marketplace_items (
+             id TEXT PRIMARY KEY,
+             slug TEXT NOT NULL,
+             name TEXT NOT NULL,
+             category TEXT NOT NULL CHECK (category IN ('skills', 'agents', 'commands', 'mcp', 'full')),
+             author TEXT NOT NULL DEFAULT 'Komunitas',
+             version TEXT NOT NULL DEFAULT '1.0.0',
+             latest_version TEXT NOT NULL DEFAULT '1.0.0',
+             summary TEXT NOT NULL DEFAULT '',
+             readme TEXT NOT NULL DEFAULT '',
+             source_platform TEXT NOT NULL DEFAULT 'chat-ocong',
+             source_type TEXT NOT NULL DEFAULT 'builtin',
+             source_url TEXT NOT NULL DEFAULT '',
+             manifest_json TEXT NOT NULL DEFAULT '{}',
+             components_json TEXT NOT NULL DEFAULT '{}',
+             compatibility_json TEXT NOT NULL DEFAULT '{}',
+             permissions_json TEXT NOT NULL DEFAULT '[]',
+             owner_user_id INTEGER,
+             is_public INTEGER NOT NULL DEFAULT 1,
+             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+             FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+           )`
+        ).run();
+        await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_plugin_marketplace_category ON plugin_marketplace_items(is_public, category, updated_at DESC)`).run();
+        await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_plugin_marketplace_owner ON plugin_marketplace_items(owner_user_id, updated_at DESC)`).run();
+
+        await env.DB.prepare(
+          `CREATE TABLE IF NOT EXISTS user_installed_plugins (
+             id TEXT PRIMARY KEY,
+             user_id INTEGER NOT NULL,
+             plugin_id TEXT NOT NULL,
+             installed_version TEXT NOT NULL DEFAULT '1.0.0',
+             enabled INTEGER NOT NULL DEFAULT 1,
+             scope TEXT NOT NULL DEFAULT 'user' CHECK (scope IN ('user', 'project')),
+             project_id TEXT NOT NULL DEFAULT '',
+             config_enc TEXT NOT NULL DEFAULT '',
+             granted_permissions_json TEXT NOT NULL DEFAULT '[]',
+             source_meta_json TEXT NOT NULL DEFAULT '{}',
+             installed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+             UNIQUE (user_id, plugin_id),
+             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+             FOREIGN KEY (plugin_id) REFERENCES plugin_marketplace_items(id) ON DELETE CASCADE
+           )`
+        ).run();
+        await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_user_installed_plugins_user ON user_installed_plugins(user_id, enabled, scope)`).run();
+
+        await env.DB.prepare(
+          `CREATE TABLE IF NOT EXISTS user_mcp_servers (
+             id TEXT PRIMARY KEY,
+             user_id INTEGER NOT NULL,
+             plugin_id TEXT NOT NULL DEFAULT '',
+             name TEXT NOT NULL,
+             transport TEXT NOT NULL DEFAULT 'streamable_http' CHECK (transport IN ('streamable_http', 'stdio')),
+             endpoint_url TEXT NOT NULL DEFAULT '',
+             command TEXT NOT NULL DEFAULT '',
+             args_json TEXT NOT NULL DEFAULT '[]',
+             headers_enc TEXT NOT NULL DEFAULT '',
+             env_enc TEXT NOT NULL DEFAULT '',
+             enabled INTEGER NOT NULL DEFAULT 1,
+             status TEXT NOT NULL DEFAULT 'disconnected',
+             status_message TEXT NOT NULL DEFAULT '',
+             last_checked_at DATETIME,
+             discovered_tools_json TEXT NOT NULL DEFAULT '[]',
+             tool_permissions_json TEXT NOT NULL DEFAULT '{}',
+             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+           )`
+        ).run();
+        await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_user_mcp_servers_user ON user_mcp_servers(user_id, enabled, updated_at DESC)`).run();
+
         await ensureExternalRagSchema(env.DB);
         await ensureUnifiedIdentitiesBackfilledD1(env.DB);
+        await ensureOfficialMarketplaceSeeded(createD1DbAdapter(env.DB));
 
         d1SchemaReadyDbs.add(env.DB);
       } catch (err) {
@@ -5544,6 +5643,9 @@ async function handleChatStream(request, env, user, origin, extraHeaders = {}) {
   const tool = body.tool ? String(body.tool).toLowerCase() : '';
   const thinkingMode = Boolean(body.thinkingMode);
   const temporary = Boolean(body.temporary);
+  const approvedMcpCalls = Array.isArray(body.approvedMcpCalls)
+    ? body.approvedMcpCalls.map((v) => String(v || '').trim()).filter(Boolean).slice(0, 20)
+    : [];
   const attachments = Array.isArray(body.attachments) ? body.attachments.slice(0, 10) : [];
   const regenerateMessageId = body.regenerateMessageId ? String(body.regenerateMessageId) : null;
   const editMessageId = body.editMessageId ? String(body.editMessageId) : null;
@@ -6053,11 +6155,13 @@ async function handleChatStream(request, env, user, origin, extraHeaders = {}) {
     : ((isProPlan || isByokActive) ? OCONG_PREMIUM_SYSTEM_PROMPT : OCONG_SYSTEM_PROMPT);
 
   let projectCodebaseContext = '';
+  let projFilesForPlugin = [];
   if (linkedProject && hasCodingAccess) {
     const projFilesRes = await env.DB.prepare(
       'SELECT id, path, content, language, size_bytes, updated_at FROM project_files WHERE project_id = ? AND user_id = ? ORDER BY path ASC'
     ).bind(linkedProject.id, user.id).all();
     const projFiles = projFilesRes?.results || [];
+    projFilesForPlugin = projFiles;
     if (projFiles.length > 0) {
       const idx = buildProjectIndex(projFiles);
       const selectedCtx = selectRelevantProjectContext({
@@ -6087,7 +6191,20 @@ async function handleChatStream(request, env, user, origin, extraHeaders = {}) {
         ? 'Pengguna melampirkan dokumen teks/file eksternal sebagai konteks lokal.'
         : '');
 
-  const effectiveToolPrompt = effectivePromptText || (geminiContentsTextOnly[geminiContentsTextOnly.length - 1]?.parts?.[0]?.text || '');
+  const d1PluginDb = createD1DbAdapter(env.DB);
+  const pluginRuntime = await loadActiveAiPluginRuntimeForUser(
+    d1PluginDb,
+    user.id,
+    resolveByokEncryptionEnv(env),
+    {
+      prompt: effectivePromptText || '',
+      projectId: ragScopeProjectId,
+      projectFiles: projFilesForPlugin,
+      runtimeEnv: env
+    }
+  );
+  const rawLastMessageText = geminiContentsTextOnly[geminiContentsTextOnly.length - 1]?.parts?.[0]?.text || '';
+  const effectiveToolPrompt = (pluginRuntime.matchedCommand ? pluginRuntime.effectivePrompt : effectivePromptText) || rawLastMessageText;
   const priorHistoryForTools = geminiContentsTextOnly.slice(0, -1);
   const followUpSourceIntent = detectFollowUpSourceReferenceIntent(effectiveToolPrompt, {
     savedSources: latestAssistantSavedSources,
@@ -6292,7 +6409,7 @@ async function handleChatStream(request, env, user, origin, extraHeaders = {}) {
     planNote: effectiveSystemPrompt,
     webSearchNote: internetRetrievalNote,
     documentResearchNote,
-    executionNote: historyAntiDriftNote,
+    executionNote: [historyAntiDriftNote, pluginRuntime.runtimePromptNote].filter(Boolean).join('\n\n'),
     shouldDisplaySources: shouldDisplayWebSources,
     aiLanguage,
     aiLanguageMode,
@@ -6337,12 +6454,15 @@ async function handleChatStream(request, env, user, origin, extraHeaders = {}) {
     }))
   ];
 
-  const nvidiaTools = (isContinuationMode || hasImageAttachments)
+  const baseOpenAiTools = (isContinuationMode || hasImageAttachments)
     ? []
     : getOpenAiToolDefinitions({
         allowWebSearch: true,
         allowRag: Boolean(env.DB && user.id)
       });
+  const nvidiaTools = (isContinuationMode || hasImageAttachments)
+    ? []
+    : [...baseOpenAiTools, ...(Array.isArray(pluginRuntime.mcpOpenAiTools) ? pluginRuntime.mcpOpenAiTools : [])];
 
   const hasPreFetchedResearchContext = Boolean(
     orchestrated.shouldSearch ||
@@ -7840,29 +7960,78 @@ async function handleChatStream(request, env, user, origin, extraHeaders = {}) {
 
           for (const tc of normalizedRoundToolCalls) {
             const toolStart = Date.now();
+            const toolFnName = String(tc.function?.name || '');
+            const isMcpToolCall = Boolean(pluginRuntime.mcpToolBindingMap?.has?.(toolFnName));
             if (!hasClientVisibleOutput) {
               await sendEvent({
                 type: 'research_status',
-                stage: 'web_search',
-                label: 'Menjalankan tool model',
+                stage: isMcpToolCall ? 'mcp_tool' : 'web_search',
+                label: isMcpToolCall ? 'Menjalankan tool MCP' : 'Menjalankan tool model',
                 status: 'running',
-                detail: `Menjalankan ${tc.function?.name || 'tool'}...`
+                detail: `Menjalankan ${toolFnName || 'tool'}...`
               }).catch(() => {});
             }
             let toolResult;
             try {
-              toolResult = await withSseKeepalive(() => executeRegisteredToolCall({
-                name: tc.function?.name,
-                argumentsInput: tc.function?.arguments,
-                env,
-                db: env.DB,
-                vectorize: env.VECTORIZE,
-                ai: env.AI,
-                userId: user.id,
-                projectId: ragScopeProjectId,
-                timeZone: userTimeZone,
-                signal: request.signal
-              }));
+              if (isMcpToolCall) {
+                const mcpRes = await withSseKeepalive(() => pluginRuntime.callMcpToolByBinding(
+                  toolFnName,
+                  tc.function?.arguments,
+                  { confirmedCallIds: approvedMcpCalls }
+                ));
+                if (mcpRes?.confirmationRequired) {
+                  await sendEvent({
+                    type: 'mcp_confirm_required',
+                    approvalKey: mcpRes.approvalKey,
+                    serverId: mcpRes.serverId,
+                    serverName: mcpRes.serverName,
+                    toolName: mcpRes.toolName,
+                    args: mcpRes.args || {},
+                    reason: mcpRes.error || 'Tool MCP ini memerlukan persetujuan eksplisit Anda sebelum dieksekusi.'
+                  }).catch(() => {});
+                  toolResult = {
+                    ok: false,
+                    content: JSON.stringify({
+                      confirmationRequired: true,
+                      serverName: mcpRes.serverName,
+                      toolName: mcpRes.toolName,
+                      message: 'Eksekusi tool MCP ditahan sementara menunggu tombol persetujuan pengguna.'
+                    }),
+                    sources: [],
+                    queries: []
+                  };
+                } else if (mcpRes?.denied) {
+                  toolResult = {
+                    ok: false,
+                    content: JSON.stringify({ denied: true, error: mcpRes.error || 'Tool MCP ditolak oleh kebijakan izin pengguna.' }),
+                    sources: [],
+                    queries: []
+                  };
+                } else {
+                  toolResult = {
+                    ok: Boolean(mcpRes?.ok),
+                    content: redactMcpSecrets(
+                      mcpRes?.ok ? (mcpRes.outputText || JSON.stringify(mcpRes.result ?? {})) : JSON.stringify({ error: mcpRes?.error || 'MCP tool gagal dijalankan.' }),
+                      {}
+                    ),
+                    sources: [],
+                    queries: []
+                  };
+                }
+              } else {
+                toolResult = await withSseKeepalive(() => executeRegisteredToolCall({
+                  name: tc.function?.name,
+                  argumentsInput: tc.function?.arguments,
+                  env,
+                  db: env.DB,
+                  vectorize: env.VECTORIZE,
+                  ai: env.AI,
+                  userId: user.id,
+                  projectId: ragScopeProjectId,
+                  timeZone: userTimeZone,
+                  signal: request.signal
+                }));
+              }
               if (toolResult?.errorCode === 'tool_execution_failed') {
                 lastDiagnosticCode = NVIDIA_DIAGNOSTIC_CODES.NVIDIA_TOOL_CALL_ERROR;
                 logNvidiaDiagnosticEvent({
@@ -10705,6 +10874,27 @@ async function handleAgentRunStream(request, env, user, origin, extraHeaders = {
       await emitLog(`Terindeks ${index.totalFiles} file, ${index.totalSymbols} simbol, ${index.dependencies.length} dependensi.`);
       await emitStep(2, 'Indexing struktur codebase & dependensi', 'done');
 
+      const agentPluginRuntime = await loadActiveAiPluginRuntimeForUser(
+        createD1DbAdapter(env.DB),
+        user.id,
+        resolveByokEncryptionEnv(env),
+        {
+          prompt: instruction,
+          projectId: project.id,
+          projectFiles: files,
+          runtimeEnv: env
+        }
+      );
+      if (agentPluginRuntime.matchedCommand || agentPluginRuntime.matchedAgent || agentPluginRuntime.matchedSkills.length > 0) {
+        const parts = [];
+        if (agentPluginRuntime.matchedCommand) parts.push(`cmd /${agentPluginRuntime.matchedCommand.command}`);
+        if (agentPluginRuntime.matchedAgent) parts.push(`agent @${agentPluginRuntime.matchedAgent.id}`);
+        if (agentPluginRuntime.matchedSkills.length > 0) {
+          parts.push(`skills: ${agentPluginRuntime.matchedSkills.map((s) => s.name).join(', ')}`);
+        }
+        await emitLog(`Ekosistem Plugin aktif: ${parts.join(' · ')}`);
+      }
+
       await emitStep(3, 'Membaca file relevan sesuai context budget', 'running');
       const ctx = selectRelevantProjectContext({
         files,
@@ -11267,6 +11457,7 @@ async function handleAgentRunStream(request, env, user, origin, extraHeaders = {
         externalRagNotes: agentExternalRagNote,
         internetRetrievalNote: agentInternetNote,
         documentResearchNote: agentOrchestrated.documentResearchNote || '',
+        executionNote: agentPluginRuntime.runtimePromptNote || '',
         shouldDisplaySources: agentCanDisplaySources,
         aiLanguage: agentAiLanguage,
         aiLanguageMode: agentAiLanguageMode,
@@ -11372,7 +11563,7 @@ async function handleAgentRunStream(request, env, user, origin, extraHeaders = {
             : '';
 
           const agentLangInstruction = agentLangDirective;
-          const singleFilePrompt = `PROJECT: ${project.name}\nINSTRUKSI USER: ${instruction}\nTARGET FILE (${fileIdx + 1}/${plannedTargetFiles.length}): ${targetPath}\nSEMUA FILE RENCANA: ${plannedTargetFiles.join(', ')}\nRENCANA LENGKAP: ${JSON.stringify(planItems)}\n${existingContent ? `\nISI FILE SAAT INI (${targetPath}):\n${existingContent}\n` : ''}\nFILE YANG SUDAH DIBUAT DI SESI INI:\n${prevFilesSummary}\n${agentExternalRagNote ? `\n${agentExternalRagNote}\n` : ''}${agentInternetNote ? `\n${agentInternetNote}\n` : ''}\nKONTEKS PROJECT:\n${ctx.contextText.slice(0, 12000)}\n\n${agentLangInstruction}\n\nHasilkan HANYA JSON VALID untuk file "${targetPath}" dengan skema EXACT:\n{\n  "action": "create" | "update" | "delete",\n  "path": "${targetPath}",\n  "reason": "Alasan perubahan",\n  "content": "ISI FILE LENGKAP jika create/update, kosongkan jika delete"\n}\nATURAN KERAS:\n- Path wajib persis "${targetPath}".\n- Tulis kode lengkap, produksi-siap, konsisten dengan file lain di rencana.`;
+          const singleFilePrompt = `PROJECT: ${project.name}\nINSTRUKSI USER: ${instruction}\nTARGET FILE (${fileIdx + 1}/${plannedTargetFiles.length}): ${targetPath}\nSEMUA FILE RENCANA: ${plannedTargetFiles.join(', ')}\nRENCANA LENGKAP: ${JSON.stringify(planItems)}\n${existingContent ? `\nISI FILE SAAT INI (${targetPath}):\n${existingContent}\n` : ''}\nFILE YANG SUDAH DIBUAT DI SESI INI:\n${prevFilesSummary}\n${agentPluginRuntime.runtimePromptNote ? `\n${agentPluginRuntime.runtimePromptNote}\n` : ''}${agentExternalRagNote ? `\n${agentExternalRagNote}\n` : ''}${agentInternetNote ? `\n${agentInternetNote}\n` : ''}\nKONTEKS PROJECT:\n${ctx.contextText.slice(0, 12000)}\n\n${agentLangInstruction}\n\nHasilkan HANYA JSON VALID untuk file "${targetPath}" dengan skema EXACT:\n{\n  "action": "create" | "update" | "delete",\n  "path": "${targetPath}",\n  "reason": "Alasan perubahan",\n  "content": "ISI FILE LENGKAP jika create/update, kosongkan jika delete"\n}\nATURAN KERAS:\n- Path wajib persis "${targetPath}".\n- Tulis kode lengkap, produksi-siap, konsisten dengan file lain di rencana.`;
 
           let fileCandidate = await callAgentJson(
             `Kamu adalah generator file Ocong AI (${fileIdx + 1}/${plannedTargetFiles.length}). Keluarkan HANYA JSON valid untuk 1 file "${targetPath}".`,
@@ -11442,7 +11633,7 @@ async function handleAgentRunStream(request, env, user, origin, extraHeaders = {
         validation = { valid: true, error: '', patches: generatedPatches, warnings: allWarnings };
       } else {
         const agentLangInstruction = agentLangDirective;
-        const editPrompt = `PROJECT: ${project.name}\nINSTRUKSI USER: ${instruction}\nRENCANA: ${JSON.stringify(planItems)}\n${agentExternalRagNote ? `\n${agentExternalRagNote}\n` : ''}${agentInternetNote ? `\n${agentInternetNote}\n` : ''}\nKONTEKS PROJECT:\n${ctx.contextText}\n\n${agentLangInstruction}\n\nHASILKAN JSON VALID dengan skema EXACT:\n{\n  "summary": "Ringkasan perubahan secara jujur sesuai preferensi bahasa AI",\n  "patches": [\n    {\n      "action": "create" | "update" | "delete",\n      "path": "relative/path.ext",\n      "reason": "Alasan perubahan",\n      "content": "ISI FILE LENGKAP jika create/update, kosongkan jika delete"\n    }\n  ]\n}\nATURAN KERAS:\n- Gunakan path relatif yang aman (tanpa .. atau leading /).\n- Untuk update, sertakan isi file LENGKAP setelah diubah, bukan snippet potongan.\n- Jangan sertakan klaim bahwa test/build telah dijalankan jika belum.`;
+        const editPrompt = `PROJECT: ${project.name}\nINSTRUKSI USER: ${instruction}\nRENCANA: ${JSON.stringify(planItems)}\n${agentPluginRuntime.runtimePromptNote ? `\n${agentPluginRuntime.runtimePromptNote}\n` : ''}${agentExternalRagNote ? `\n${agentExternalRagNote}\n` : ''}${agentInternetNote ? `\n${agentInternetNote}\n` : ''}\nKONTEKS PROJECT:\n${ctx.contextText}\n\n${agentLangInstruction}\n\nHASILKAN JSON VALID dengan skema EXACT:\n{\n  "summary": "Ringkasan perubahan secara jujur sesuai preferensi bahasa AI",\n  "patches": [\n    {\n      "action": "create" | "update" | "delete",\n      "path": "relative/path.ext",\n      "reason": "Alasan perubahan",\n      "content": "ISI FILE LENGKAP jika create/update, kosongkan jika delete"\n    }\n  ]\n}\nATURAN KERAS:\n- Gunakan path relatif yang aman (tanpa .. atau leading /).\n- Untuk update, sertakan isi file LENGKAP setelah diubah, bukan snippet potongan.\n- Jangan sertakan klaim bahwa test/build telah dijalankan jika belum.`;
         rawPatchResp = await callAgentJson(
           'Kamu adalah engine multi-file refactoring Ocong AI. Keluarkan HANYA JSON valid sesuai skema. Pastikan kode bersih, aman, bebas syntax error, dan tanpa API key hardcoded.',
           editPrompt,
@@ -11666,12 +11857,24 @@ async function handleAgentReview(request, env, user, origin, extraHeaders = {}) 
     latestUserMessage: reviewInstruction || project.name,
     fallbackLanguage: reviewAiLanguage
   });
+  const reviewPluginRuntime = await loadActiveAiPluginRuntimeForUser(
+    createD1DbAdapter(env.DB),
+    user.id,
+    resolveByokEncryptionEnv(env),
+    {
+      prompt: reviewInstruction || project.name,
+      projectId: project.id,
+      projectFiles: targetFiles,
+      runtimeEnv: env
+    }
+  );
   const reviewPromptText = buildUnifiedContext({
     baseSystemPrompt: `Lakukan post-apply review & security check singkat (maks 8 poin) atas perubahan project "${project.name}". Cek bug potensial, XSS/injection, secret leak, dan apakah file saling nyambung. JANGAN pernah mengklaim unit test atau build sudah dijalankan.`,
     projectCodebaseContext: snippetBlock,
     externalRagNotes: reviewRagNote,
     webSearchNote: reviewInternetNote,
     documentResearchNote: reviewOrchestrated.documentResearchNote || '',
+    executionNote: reviewPluginRuntime.runtimePromptNote || '',
     shouldDisplaySources: reviewCanDisplaySources,
     aiLanguage: reviewAiLanguage,
     aiLanguageMode: reviewAiLanguageMode,
@@ -13360,6 +13563,130 @@ export default {
 
       if (path.startsWith('/api/terminal/')) {
         return await handleTerminalProxyOrStatus(request, url, env, user, origin, authHeaders);
+      }
+
+      // Plugin Marketplace & MCP Ecosystem APIs
+      if (path.startsWith('/api/plugins/') || path.startsWith('/api/mcp/')) {
+        await ensureD1Schema(env);
+        const d1Db = createD1DbAdapter(env.DB);
+        const encEnv = resolveByokEncryptionEnv(env);
+
+        if (path === '/api/plugins/marketplace' && request.method === 'GET') {
+          const out = await listMarketplacePluginsService(d1Db, user.id, {
+            category: url.searchParams.get('category') || '',
+            search: url.searchParams.get('search') || ''
+          });
+          return jsonResponse(out, 200, origin, env, authHeaders);
+        }
+
+        const plugDetailMatch = path.match(/^\/api\/plugins\/marketplace\/([^/]+)$/);
+        if (plugDetailMatch && request.method === 'GET') {
+          const detail = await getMarketplacePluginDetailService(d1Db, user.id, decodeURIComponent(plugDetailMatch[1]));
+          if (!detail) return jsonResponse({ error: 'Plugin tidak ditemukan di marketplace.' }, 404, origin, env, authHeaders);
+          return jsonResponse({ plugin: detail }, 200, origin, env, authHeaders);
+        }
+
+        if (path === '/api/plugins/installed' && request.method === 'GET') {
+          const out = await listInstalledPluginsService(d1Db, user.id, encEnv);
+          return jsonResponse(out, 200, origin, env, authHeaders);
+        }
+
+        if (path === '/api/plugins/commands' && request.method === 'GET') {
+          const out = await getAvailableSlashCommandsForUser(d1Db, user.id, encEnv, url.searchParams.get('projectId') || '');
+          return jsonResponse(out, 200, origin, env, authHeaders);
+        }
+
+        if (path === '/api/plugins/custom' && request.method === 'POST') {
+          const body = await request.json().catch(() => null);
+          if (!body) return jsonResponse({ error: 'Payload JSON tidak valid.' }, 400, origin, env, authHeaders);
+          if (typeof body.zipBase64 === 'string' && body.zipBase64.trim() && (!body.files || Object.keys(body.files).length === 0)) {
+            return jsonResponse({ error: 'Ekstrak arsip ZIP di browser terlebih dahulu sebelum mengunggah.' }, 400, origin, env, authHeaders);
+          }
+          const out = await importCustomPluginService(d1Db, user.id, body, env);
+          if (!out.ok) return jsonResponse({ error: out.error || 'Gagal mengimpor plugin custom.' }, out.status || 400, origin, env, authHeaders);
+          return jsonResponse(out, out.status || 201, origin, env, authHeaders);
+        }
+
+        const customDelMatch = path.match(/^\/api\/plugins\/custom\/([^/]+)$/);
+        if (customDelMatch && request.method === 'DELETE') {
+          const out = await deleteCustomMarketplacePluginService(d1Db, user.id, decodeURIComponent(customDelMatch[1]));
+          if (!out.ok) return jsonResponse({ error: out.error }, out.status || 404, origin, env, authHeaders);
+          return jsonResponse({ ok: true }, 200, origin, env, authHeaders);
+        }
+
+        if (path === '/api/plugins/install' && request.method === 'POST') {
+          const body = await request.json().catch(() => null);
+          if (!body) return jsonResponse({ error: 'Payload JSON tidak valid.' }, 400, origin, env, authHeaders);
+          const out = await installPluginService(d1Db, user.id, encEnv, body);
+          if (!out.ok) return jsonResponse({ error: out.error }, out.status || 400, origin, env, authHeaders);
+          return jsonResponse(out, 200, origin, env, authHeaders);
+        }
+
+        const installedUpdateMatch = path.match(/^\/api\/plugins\/installed\/([^/]+)\/update$/);
+        if (installedUpdateMatch && request.method === 'POST') {
+          const out = await updateInstalledPluginService(d1Db, user.id, encEnv, decodeURIComponent(installedUpdateMatch[1]), { applyUpdate: true });
+          if (!out.ok) return jsonResponse({ error: out.error }, out.status || 404, origin, env, authHeaders);
+          return jsonResponse(out, 200, origin, env, authHeaders);
+        }
+
+        const installedPlugMatch = path.match(/^\/api\/plugins\/installed\/([^/]+)$/);
+        if (installedPlugMatch && request.method === 'PATCH') {
+          const body = await request.json().catch(() => ({}));
+          const out = await updateInstalledPluginService(d1Db, user.id, encEnv, decodeURIComponent(installedPlugMatch[1]), body || {});
+          if (!out.ok) return jsonResponse({ error: out.error }, out.status || 404, origin, env, authHeaders);
+          return jsonResponse(out, 200, origin, env, authHeaders);
+        }
+        if (installedPlugMatch && request.method === 'DELETE') {
+          const out = await uninstallPluginService(d1Db, user.id, decodeURIComponent(installedPlugMatch[1]));
+          if (!out.ok) return jsonResponse({ error: out.error }, out.status || 404, origin, env, authHeaders);
+          return jsonResponse(out, 200, origin, env, authHeaders);
+        }
+
+        if (path === '/api/mcp/servers' && request.method === 'GET') {
+          const out = await listMcpServersService(d1Db, user.id, encEnv, env);
+          return jsonResponse(out, 200, origin, env, authHeaders);
+        }
+        if (path === '/api/mcp/servers' && request.method === 'POST') {
+          const body = await request.json().catch(() => null);
+          if (!body) return jsonResponse({ error: 'Payload JSON tidak valid.' }, 400, origin, env, authHeaders);
+          const out = await createMcpServerService(d1Db, user.id, encEnv, body, env);
+          if (!out.ok) return jsonResponse({ error: out.error }, out.status || 400, origin, env, authHeaders);
+          return jsonResponse(out, out.status || 201, origin, env, authHeaders);
+        }
+
+        const mcpInvokeMatch = path.match(/^\/api\/mcp\/servers\/([^/]+)\/tools\/([^/]+)\/invoke$/);
+        if (mcpInvokeMatch && request.method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const out = await invokeMcpServerToolService(
+            d1Db,
+            user.id,
+            encEnv,
+            decodeURIComponent(mcpInvokeMatch[1]),
+            decodeURIComponent(mcpInvokeMatch[2]),
+            body?.args && typeof body.args === 'object' ? body.args : {},
+            { confirmed: Boolean(body?.confirmed), runtimeEnv: env }
+          );
+          return jsonResponse(out, out.status || (out.ok ? 200 : 400), origin, env, authHeaders);
+        }
+
+        const mcpTestMatch = path.match(/^\/api\/mcp\/servers\/([^/]+)\/test$/);
+        if (mcpTestMatch && request.method === 'POST') {
+          const out = await testMcpServerService(d1Db, user.id, encEnv, decodeURIComponent(mcpTestMatch[1]), env);
+          return jsonResponse(out, out.status || (out.ok ? 200 : 502), origin, env, authHeaders);
+        }
+
+        const mcpSrvMatch = path.match(/^\/api\/mcp\/servers\/([^/]+)$/);
+        if (mcpSrvMatch && request.method === 'PATCH') {
+          const body = await request.json().catch(() => ({}));
+          const out = await updateMcpServerService(d1Db, user.id, encEnv, decodeURIComponent(mcpSrvMatch[1]), body || {}, env);
+          if (!out.ok) return jsonResponse({ error: out.error }, out.status || 400, origin, env, authHeaders);
+          return jsonResponse(out, 200, origin, env, authHeaders);
+        }
+        if (mcpSrvMatch && request.method === 'DELETE') {
+          const out = await deleteMcpServerService(d1Db, user.id, decodeURIComponent(mcpSrvMatch[1]));
+          if (!out.ok) return jsonResponse({ error: out.error }, out.status || 404, origin, env, authHeaders);
+          return jsonResponse(out, 200, origin, env, authHeaders);
+        }
       }
 
       return jsonResponse({ error: 'Endpoint tidak ditemukan.' }, 404, origin, env);

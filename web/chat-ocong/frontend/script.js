@@ -712,6 +712,13 @@
 
   function syncSelectOptions(selectEl, items, desiredValue, opts = {}) {
     if (!selectEl) return false;
+    if (items === undefined) {
+      if (desiredValue !== undefined && selectEl.value !== String(desiredValue)) {
+        selectEl.value = String(desiredValue);
+      }
+      if (typeof selectEl._ocongSyncUi === 'function') selectEl._ocongSyncUi();
+      return false;
+    }
     const normalized = (Array.isArray(items) ? items : []).map((it) => ({
       value: String(it?.value ?? ''),
       label: String(it?.label ?? it?.text ?? it?.value ?? ''),
@@ -2449,6 +2456,7 @@
   function enterWorkspaceView(projectId = '') {
     if (!state.user) return;
     closeMobileSidebar();
+    window.OcongPlugins?.closeEcosystemViews?.();
     if (el.appShell && window.innerWidth > 768) {
       if (el.workspaceShell?.classList.contains('hidden')) {
         state._chatSidebarWasCollapsed = el.appShell.classList.contains('sidebar-collapsed');
@@ -2463,6 +2471,7 @@
   }
 
   function leaveWorkspaceView() {
+    window.OcongPlugins?.closeEcosystemViews?.();
     if (el.workspaceShell) el.workspaceShell.classList.add('hidden');
     if (el.mainChat) el.mainChat.classList.remove('hidden');
     if (el.appShell && window.innerWidth > 768 && state._chatSidebarWasCollapsed !== undefined) {
@@ -2880,6 +2889,7 @@
       loadConversations(true),
       loadMemories()
     ]);
+    window.OcongPlugins?.refreshSlashCommands?.().catch(() => {});
     renderMessages();
   }
 
@@ -3782,6 +3792,22 @@
       col.appendChild(truncNotice);
     }
 
+    if (!msg.streaming && !readOnly && Array.isArray(msg.pendingMcpApprovals) && msg.pendingMcpApprovals.length > 0 && window.OcongPlugins?.createMcpConfirmCard) {
+      msg.pendingMcpApprovals.forEach((approval) => {
+        const card = window.OcongPlugins.createMcpConfirmCard(approval, (chosen) => {
+          const prevUser = idx > 0 ? state.messages[idx - 1] : null;
+          const retryPrompt = (prevUser && prevUser.role === 'user') ? String(prevUser.content || '') : (state.lastFailedRequest?.promptText || '');
+          const retryUserId = (prevUser && prevUser.role === 'user' && !String(prevUser.id || '').startsWith('local_u_')) ? prevUser.id : null;
+          sendChatMessage(retryPrompt, null, null, {
+            retryUserMessageId: retryUserId,
+            failedAssistantMessageId: msg.id,
+            approvedMcpCalls: [chosen.approvalKey]
+          });
+        });
+        col.appendChild(card);
+      });
+    }
+
     if (!msg.streaming && msg.warning) {
       const warnBanner = document.createElement('div');
       warnBanner.className = 'ai-warning-banner';
@@ -4343,6 +4369,7 @@
     const isRetryAttempt = Boolean(retryOptions && typeof retryOptions === 'object' && !isContinuation);
     const retryUserMessageId = isRetryAttempt ? (retryOptions.retryUserMessageId || null) : null;
     const failedAssistantMessageId = isRetryAttempt ? (retryOptions.failedAssistantMessageId || null) : null;
+    const approvedMcpCalls = Array.isArray(retryOptions?.approvedMcpCalls) ? retryOptions.approvedMcpCalls : undefined;
 
     state.activeRequestId = reqId;
     state.streamBuffer = '';
@@ -4597,6 +4624,18 @@
           assistantMsg.sources = Array.isArray(evt.sources) ? evt.sources : [];
           assistantMsg.queries = Array.isArray(evt.queries) ? evt.queries : [];
         }
+      } else if (evt.type === 'mcp_confirm_required') {
+        if (!Array.isArray(assistantMsg.pendingMcpApprovals)) assistantMsg.pendingMcpApprovals = [];
+        const approvalKey = String(evt.approvalKey || '').trim();
+        if (approvalKey && !assistantMsg.pendingMcpApprovals.some((a) => a.approvalKey === approvalKey)) {
+          assistantMsg.pendingMcpApprovals.push({
+            approvalKey,
+            serverId: evt.serverId || '',
+            serverName: evt.serverName || 'MCP Server',
+            toolName: evt.toolName || '',
+            args: evt.args && typeof evt.args === 'object' ? evt.args : {}
+          });
+        }
       } else if (evt.type === 'done') {
         sawDoneEvent = true;
         if (!state.temporaryMode && evt.conversationId) {
@@ -4717,6 +4756,7 @@
           failedAssistantMessageId: isRetryAttempt ? failedAssistantMessageId : undefined,
           continueAssistantMessageId: isContinuation ? assistantMsg.id : undefined,
           continuationPartialText: isContinuation ? basePartialContent : undefined,
+          approvedMcpCalls,
           clientHistory
         }),
         signal: state.abortController.signal
@@ -5061,6 +5101,7 @@
     const loadSeq = ++state.convLoadSeq;
     state.temporaryMode = false;
     state.editingMessageId = null;
+    window.OcongPlugins?.closeEcosystemViews?.({ restoreChat: true });
     el.tempChatIndicator.classList.add('hidden');
     state.activeConversationId = convId;
     closeMobileSidebar();
@@ -5102,6 +5143,7 @@
 
   function startNewChat(temporary = false) {
     state.convLoadSeq += 1;
+    window.OcongPlugins?.closeEcosystemViews?.({ restoreChat: true });
     if (state.isStreaming) {
       stopStreaming();
     } else {
@@ -6072,10 +6114,19 @@
       openPremiumModal();
       return;
     }
+    if (feature === 'mcp') feature = 'jelajahi';
     if (!['gambar', 'terjadwal', 'pustaka', 'plugin', 'jelajahi'].includes(feature)) {
       return;
     }
     closeMobileSidebar();
+    if (feature === 'plugin' && window.OcongPlugins?.openPluginsView) {
+      window.OcongPlugins.openPluginsView('marketplace');
+      return;
+    }
+    if (feature === 'jelajahi' && window.OcongPlugins?.openMcpView) {
+      window.OcongPlugins.openMcpView();
+      return;
+    }
     el.featureModalBody.innerHTML = '';
 
     if (feature === 'gambar') {

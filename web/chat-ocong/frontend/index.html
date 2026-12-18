@@ -318,11 +318,11 @@
         </button>
         <button type="button" class="nav-item" data-feature="plugin">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
-          <span>Plugin</span>
+          <span>Plugin &amp; Ekstensi</span>
         </button>
         <button type="button" class="nav-item" data-feature="jelajahi">
-          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
-          <span>Jelajahi</span>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="6" height="6" x="9" y="2" rx="1"/><rect width="6" height="6" x="2" y="16" rx="1"/><rect width="6" height="6" x="16" y="16" rx="1"/><path d="M12 8v4"/><path d="M5 16v-2a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2"/></svg>
+          <span>MCP</span>
         </button>
       </nav>
 
@@ -560,6 +560,9 @@
           <input type="file" id="file-input" class="hidden" multiple accept=".txt,.md,.markdown,.csv,.pdf,.docx,.xlsx,.pptx,.json,.xml,.html,.css,.js,.ts,.jsx,.tsx,.php,.py,.c,.h,.cpp,.java,.go,.rs,.sql,.log,.yaml,.yml,.toml,.zip,.jpg,.jpeg,.png,.webp,.gif,.mp4,.webm,.mov,.m4v" />
           <input type="file" id="media-input" class="hidden" multiple accept="image/*,video/*" />
           <input type="file" id="native-camera-input" class="hidden" accept="image/*,video/*" capture="environment" />
+
+          <!-- Slash Command Autocomplete Popover -->
+          <div id="chat-slash-popover" class="slash-popover hidden" role="listbox" aria-label="Slash Commands"></div>
 
           <!-- Rounded Pill Composer -->
           <div class="composer-pill" id="composer-pill">
@@ -1010,6 +1013,7 @@
           <!-- Agentic Coding Panel -->
           <div id="ws-wb-agent" class="ws-wb-panel hidden">
             <div class="ws-agent-compose">
+              <div id="ws-slash-popover" class="slash-popover hidden" role="listbox" aria-label="Workspace Slash Commands"></div>
               <textarea id="ws-agent-input" rows="3" placeholder="Instruksikan Agentic Coding bertahap (mis. Buat halaman portfolio responsif, tambahkan validasi form, atau refactor modul)..." aria-label="Instruksi Agentic Coding"></textarea>
               <div class="ws-agent-controls">
                 <button type="button" id="ws-agent-start-btn" class="btn-primary small">Jalankan Agent</button>
@@ -1032,6 +1036,194 @@
           </div>
 
         </aside>
+      </div>
+    </section>
+
+    <!-- PLUGIN & EKSTENSI MARKETPLACE SHELL -->
+    <section id="plugin-marketplace-shell" class="eco-shell hidden" aria-label="Plugin &amp; Ekstensi">
+      <header class="eco-topbar">
+        <div class="eco-topbar-left">
+          <button type="button" id="eco-plugin-sidebar-btn" class="icon-btn" title="Tampilkan / Sembunyikan Sidebar" aria-label="Tampilkan atau sembunyikan sidebar">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+          </button>
+          <button type="button" id="eco-plugin-back-btn" class="topbar-action-btn">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+            <span>Chat</span>
+          </button>
+          <div class="eco-heading-group">
+            <h2 class="eco-title">Plugin &amp; Ekstensi</h2>
+            <p class="eco-subtitle">Skills, Sub-Agents, Slash Commands &amp; Bundled MCP kompatibel Claude Code, VS Code, dan Cursor</p>
+          </div>
+        </div>
+        <div class="eco-topbar-actions">
+          <button type="button" id="eco-plugin-goto-mcp-btn" class="btn-secondary small">Konsol MCP</button>
+        </div>
+      </header>
+
+      <div class="eco-tabs" role="tablist" aria-label="Bagian Plugin &amp; Ekstensi">
+        <button type="button" class="eco-tab active" data-eco-tab="marketplace" role="tab" aria-selected="true">Marketplace</button>
+        <button type="button" class="eco-tab" data-eco-tab="installed" role="tab" aria-selected="false">Plugin Saya <span id="eco-installed-count" class="eco-tab-count">0</span></button>
+        <button type="button" class="eco-tab" data-eco-tab="custom" role="tab" aria-selected="false">Tambah Custom</button>
+      </div>
+
+      <div class="eco-body">
+        <!-- TAB: MARKETPLACE -->
+        <div id="eco-panel-marketplace" class="eco-panel" role="tabpanel">
+          <div class="eco-toolbar">
+            <input type="search" id="eco-plugin-search" class="search-input eco-search-input" placeholder="Cari plugin, skill, agent, slash command, atau MCP..." aria-label="Cari plugin di marketplace" autocomplete="off" />
+            <div class="eco-filter-row" role="group" aria-label="Filter kategori plugin">
+              <button type="button" class="eco-filter-btn active" data-eco-cat="all">Semua</button>
+              <button type="button" class="eco-filter-btn" data-eco-cat="skills">Skills</button>
+              <button type="button" class="eco-filter-btn" data-eco-cat="agents">Agents</button>
+              <button type="button" class="eco-filter-btn" data-eco-cat="commands">Commands</button>
+              <button type="button" class="eco-filter-btn" data-eco-cat="mcp">MCP</button>
+              <button type="button" class="eco-filter-btn" data-eco-cat="full">Full Bundle</button>
+            </div>
+          </div>
+          <div id="eco-plugin-grid" class="eco-grid"></div>
+        </div>
+
+        <!-- TAB: PLUGIN SAYA -->
+        <div id="eco-panel-installed" class="eco-panel hidden" role="tabpanel">
+          <div class="eco-toolbar">
+            <div class="eco-installed-summary" id="eco-installed-summary">Memuat plugin terpasang...</div>
+            <div class="eco-filter-row" role="group" aria-label="Filter scope plugin terpasang">
+              <button type="button" class="eco-scope-filter-btn active" data-eco-scope="all">Semua Scope</button>
+              <button type="button" class="eco-scope-filter-btn" data-eco-scope="user">User Global</button>
+              <button type="button" class="eco-scope-filter-btn" data-eco-scope="project">Proyek Workspace</button>
+            </div>
+          </div>
+          <div id="eco-installed-list" class="eco-installed-list"></div>
+        </div>
+
+        <!-- TAB: TAMBAH CUSTOM -->
+        <div id="eco-panel-custom" class="eco-panel hidden" role="tabpanel">
+          <div class="eco-custom-layout">
+            <div class="eco-custom-methods">
+              <section class="eco-custom-card">
+                <h3>1. Impor dari GitHub Repository</h3>
+                <p class="eco-card-desc">Mendukung repo dengan <code>.claude-plugin/plugin.json</code>, <code>SKILL.md</code>, <code>.mcp.json</code>, <code>agents/</code>, <code>commands/</code>, <code>package.json</code> VS Code, atau <code>.cursorrules</code>.</p>
+                <form id="eco-custom-github-form" class="eco-form-stack">
+                  <label class="eco-field">
+                    <span>URL Repository GitHub</span>
+                    <input type="url" id="eco-custom-github-url" class="search-input" placeholder="https://github.com/owner/repo" required />
+                  </label>
+                  <div class="eco-form-actions">
+                    <button type="submit" id="eco-custom-github-submit" class="btn-primary small">Impor dari GitHub</button>
+                  </div>
+                </form>
+              </section>
+
+              <section class="eco-custom-card">
+                <h3>2. Impor dari Registry JSON / URL Langsung</h3>
+                <p class="eco-card-desc">Tempel URL publik ke <code>marketplace.json</code>, <code>plugin.json</code>, atau file mentah <code>SKILL.md</code>.</p>
+                <form id="eco-custom-url-form" class="eco-form-stack">
+                  <label class="eco-field">
+                    <span>URL Publik JSON / Markdown</span>
+                    <input type="url" id="eco-custom-url-input" class="search-input" placeholder="https://example.com/SKILL.md" required />
+                  </label>
+                  <div class="eco-form-actions">
+                    <button type="submit" id="eco-custom-url-submit" class="btn-primary small">Impor dari URL</button>
+                  </div>
+                </form>
+              </section>
+
+              <section class="eco-custom-card">
+                <h3>3. Upload Bundle File (.zip / .json / .md)</h3>
+                <p class="eco-card-desc">Pilih arsip <code>.zip</code>, <code>plugin.json</code>, <code>SKILL.md</code>, <code>.mcp.json</code>, atau beberapa file sekaligus.</p>
+                <form id="eco-custom-upload-form" class="eco-form-stack">
+                  <label class="eco-field">
+                    <span>Pilih File Bundle Plugin</span>
+                    <input type="file" id="eco-custom-file-input" class="eco-file-input" accept=".zip,.json,.md,.mdx,.mdc,.txt,.yaml,.yml,.toml,.cursorrules" multiple />
+                  </label>
+                  <div id="eco-custom-upload-preview" class="eco-upload-preview hidden"></div>
+                  <div class="eco-form-actions">
+                    <button type="submit" id="eco-custom-upload-submit" class="btn-primary small">Unggah &amp; Validasi</button>
+                  </div>
+                </form>
+              </section>
+
+              <section class="eco-custom-card eco-custom-card-wide">
+                <h3>4. Buat Plugin Custom Secara Manual</h3>
+                <p class="eco-card-desc">Rakit skill, sub-agent, slash command, dan endpoint MCP Streamable HTTP langsung dari form ini.</p>
+                <form id="eco-custom-manual-form" class="eco-form-grid">
+                  <label class="eco-field">
+                    <span>Nama Plugin</span>
+                    <input type="text" id="eco-manual-name" class="search-input" placeholder="Contoh: Prisma Migration Guard" required />
+                  </label>
+                  <label class="eco-field">
+                    <span>Versi</span>
+                    <input type="text" id="eco-manual-version" class="search-input" value="1.0.0" placeholder="1.0.0" />
+                  </label>
+                  <label class="eco-field eco-field-full">
+                    <span>Ringkasan</span>
+                    <input type="text" id="eco-manual-summary" class="search-input" placeholder="Deskripsi singkat fungsi plugin ini..." />
+                  </label>
+                  <label class="eco-field">
+                    <span>Trigger Kata Kunci (pisahkan koma)</span>
+                    <input type="text" id="eco-manual-triggers" class="search-input" placeholder="prisma, migration, schema" />
+                  </label>
+                  <label class="eco-field">
+                    <span>Slash Command Opsional</span>
+                    <input type="text" id="eco-manual-cmd-name" class="search-input" placeholder="/cek-prisma" />
+                  </label>
+                  <label class="eco-field eco-field-full">
+                    <span>Prompt Slash Command (Opsional)</span>
+                    <textarea id="eco-manual-cmd-prompt" rows="2" class="eco-textarea" placeholder="Audit file schema dan migration berikut sebelum dijalankan ke production..."></textarea>
+                  </label>
+                  <label class="eco-field eco-field-full">
+                    <span>Instruksi Skill / Knowledge Markdown (SKILL.md)</span>
+                    <textarea id="eco-manual-skill-md" rows="4" class="eco-textarea" placeholder="# Panduan Skill&#10;Aturan dan best practice yang diikuti AI saat skill ini aktif..."></textarea>
+                  </label>
+                  <label class="eco-field eco-field-full">
+                    <span>Instruksi Sub-Agent Opsional (agents/*.md)</span>
+                    <textarea id="eco-manual-agent-md" rows="3" class="eco-textarea" placeholder="Peran sub-agent khusus untuk review atau eksekusi tugas..."></textarea>
+                  </label>
+                  <label class="eco-field eco-field-full">
+                    <span>URL Endpoint MCP Opsional (Streamable HTTP)</span>
+                    <input type="url" id="eco-manual-mcp-url" class="search-input" placeholder="https://mcp.example.com/mcp" />
+                  </label>
+                  <div class="eco-form-actions eco-field-full">
+                    <button type="submit" id="eco-custom-manual-submit" class="btn-primary small">Simpan ke Marketplace Saya</button>
+                  </div>
+                </form>
+              </section>
+            </div>
+
+            <div class="eco-custom-owned">
+              <h3>Plugin Custom Saya</h3>
+              <div id="eco-my-custom-list" class="eco-installed-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MCP ECOSYSTEM CONSOLE SHELL -->
+    <section id="mcp-console-shell" class="eco-shell hidden" aria-label="Konsol MCP Server">
+      <header class="eco-topbar">
+        <div class="eco-topbar-left">
+          <button type="button" id="eco-mcp-sidebar-btn" class="icon-btn" title="Tampilkan / Sembunyikan Sidebar" aria-label="Tampilkan atau sembunyikan sidebar">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+          </button>
+          <button type="button" id="eco-mcp-back-btn" class="topbar-action-btn">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+            <span>Chat</span>
+          </button>
+          <div class="eco-heading-group">
+            <h2 class="eco-title">MCP Ecosystem</h2>
+            <p class="eco-subtitle">Kelola server Model Context Protocol, uji koneksi JSON-RPC, dan atur izin per tool</p>
+          </div>
+        </div>
+        <div class="eco-topbar-actions">
+          <button type="button" id="eco-mcp-goto-plugins-btn" class="btn-secondary small">Plugin &amp; Ekstensi</button>
+          <button type="button" id="eco-mcp-add-btn" class="btn-primary small">+ Tambah MCP Server</button>
+        </div>
+      </header>
+
+      <div class="eco-body">
+        <div id="eco-mcp-capability-banner" class="eco-banner"></div>
+        <div id="eco-mcp-servers-list" class="eco-mcp-list"></div>
       </div>
     </section>
   </div>
@@ -2082,6 +2274,164 @@
     </div>
   </div>
 
+  <!-- PLUGIN DETAIL & INSTALL MODAL -->
+  <div id="plugin-detail-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="plugin-detail-title">
+    <div class="modal-dialog large">
+      <div class="modal-header">
+        <div>
+          <h3 id="plugin-detail-title">Detail Plugin</h3>
+          <p id="plugin-detail-subtitle" class="modal-subtitle">Informasi komponen, kompatibilitas, dan konfigurasi</p>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close="plugin-detail-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body eco-modal-body">
+        <div id="plugin-detail-meta" class="eco-detail-meta"></div>
+        <div id="plugin-detail-warnings" class="eco-detail-warnings hidden"></div>
+
+        <section class="eco-detail-section">
+          <h4>Kompatibilitas Lintas Platform</h4>
+          <div id="plugin-detail-compat" class="eco-compat-grid"></div>
+        </section>
+
+        <section class="eco-detail-section">
+          <h4>Komponen Ekstensi</h4>
+          <div id="plugin-detail-components" class="eco-components-list"></div>
+        </section>
+
+        <section class="eco-detail-section">
+          <h4>README &amp; Dokumentasi</h4>
+          <div id="plugin-detail-readme" class="ai-markdown eco-readme-box"></div>
+        </section>
+
+        <section class="eco-detail-section" id="plugin-detail-install-panel">
+          <h4>Izin &amp; Pengaturan Instalasi</h4>
+          <div id="plugin-detail-permissions" class="eco-perm-checklist"></div>
+          <div class="eco-install-config-grid">
+            <label class="eco-field">
+              <span>Scope Instalasi</span>
+              <select id="plugin-install-scope">
+                <option value="user">User Global (Semua Obrolan &amp; Proyek)</option>
+                <option value="project">Proyek Workspace Spesifik</option>
+              </select>
+            </label>
+            <label class="eco-field hidden" id="plugin-install-project-wrap">
+              <span>Pilih Proyek Target</span>
+              <select id="plugin-install-project"></select>
+            </label>
+          </div>
+          <label class="eco-field">
+            <span>Konfigurasi JSON Plugin (Terenkripsi per Pengguna)</span>
+            <textarea id="plugin-install-config" rows="3" class="eco-textarea eco-mono" placeholder="{}">{}</textarea>
+          </label>
+        </section>
+      </div>
+      <div id="plugin-detail-actions" class="modal-footer-actions eco-modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- ADD / EDIT MCP SERVER MODAL -->
+  <div id="mcp-server-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mcp-server-modal-title">
+    <div class="modal-dialog medium">
+      <div class="modal-header">
+        <div>
+          <h3 id="mcp-server-modal-title">Tambah MCP Server</h3>
+          <p id="mcp-server-modal-subtitle" class="modal-subtitle">Hubungkan tool eksternal via Streamable HTTP atau subprocess stdio</p>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close="mcp-server-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="mcp-server-form" class="eco-form-stack">
+          <input type="hidden" id="mcp-form-id" value="" />
+          <label class="eco-field">
+            <span>Nama Server</span>
+            <input type="text" id="mcp-form-name" class="search-input" placeholder="Contoh: GitHub MCP Server" required />
+          </label>
+
+          <label class="eco-field">
+            <span>Transport Protocol</span>
+            <select id="mcp-form-transport">
+              <option value="streamable_http">Streamable HTTP (Direkomendasikan · Web &amp; Serverless)</option>
+              <option value="stdio">Subprocess stdio (Node.js Linux Lokal)</option>
+            </select>
+          </label>
+
+          <div id="mcp-form-http-group" class="eco-form-stack">
+            <label class="eco-field">
+              <span>Endpoint URL MCP</span>
+              <input type="url" id="mcp-form-url" class="search-input" placeholder="https://mcp.example.com/mcp" />
+            </label>
+          </div>
+
+          <div id="mcp-form-stdio-group" class="eco-form-stack hidden">
+            <label class="eco-field">
+              <span>Command Executable (npx, node, uvx, uv, python, python3, docker)</span>
+              <input type="text" id="mcp-form-command" class="search-input eco-mono" placeholder="npx" />
+            </label>
+            <label class="eco-field">
+              <span>Argumen Command (pisahkan spasi)</span>
+              <input type="text" id="mcp-form-args" class="search-input eco-mono" placeholder="-y @modelcontextprotocol/server-github" />
+            </label>
+          </div>
+
+          <div class="eco-kv-section">
+            <div class="eco-kv-head">
+              <span>Custom Headers (Terenkripsi AES-256-GCM)</span>
+              <button type="button" id="mcp-add-header-btn" class="btn-secondary small">+ Header</button>
+            </div>
+            <div id="mcp-headers-list" class="eco-kv-list"></div>
+          </div>
+
+          <div class="eco-kv-section">
+            <div class="eco-kv-head">
+              <span>Environment Variables (Terenkripsi AES-256-GCM)</span>
+              <button type="button" id="mcp-add-env-btn" class="btn-secondary small">+ Env Var</button>
+            </div>
+            <div id="mcp-env-list" class="eco-kv-list"></div>
+          </div>
+
+          <label class="eco-checkbox-inline">
+            <input type="checkbox" id="mcp-form-enabled" checked />
+            <span>Aktifkan MCP Server ini untuk AI Chat &amp; Agent</span>
+          </label>
+
+          <div class="modal-footer-actions">
+            <button type="button" class="btn-secondary small modal-close" data-close="mcp-server-modal">Batal</button>
+            <button type="submit" id="mcp-form-save-btn" class="btn-primary small">Simpan Server</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- INTERACTIVE MCP TOOL TEST RUNNER MODAL -->
+  <div id="mcp-tool-test-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mcp-tool-test-title">
+    <div class="modal-dialog medium">
+      <div class="modal-header">
+        <div>
+          <h3 id="mcp-tool-test-title">Test MCP Tool</h3>
+          <p id="mcp-tool-test-subtitle" class="modal-subtitle">Eksekusi tool MCP langsung dan lihat output JSON-RPC</p>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close="mcp-tool-test-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body eco-form-stack">
+        <div id="mcp-tool-schema-box" class="eco-schema-box"></div>
+        <label class="eco-field">
+          <span>Argumen JSON</span>
+          <textarea id="mcp-tool-args-input" rows="5" class="eco-textarea eco-mono" placeholder="{}">{}</textarea>
+        </label>
+        <div id="mcp-tool-confirm-box" class="eco-confirm-alert hidden" role="alert">
+          <p id="mcp-tool-confirm-text">Tool ini membutuhkan konfirmasi eksplisit sebelum dijalankan.</p>
+          <button type="button" id="mcp-tool-confirm-run-btn" class="btn-primary small">Setujui &amp; Jalankan Tool</button>
+        </div>
+        <div class="modal-footer-actions">
+          <button type="button" class="btn-secondary small modal-close" data-close="mcp-tool-test-modal">Tutup</button>
+          <button type="button" id="mcp-tool-run-btn" class="btn-primary small">Jalankan Tool</button>
+        </div>
+        <pre id="mcp-tool-result-pre" class="eco-tool-output hidden"></pre>
+      </div>
+    </div>
+  </div>
+
   <script src="assets/vendor/marked.umd.js" defer></script>
   <script src="assets/vendor/purify.min.js" defer></script>
   <script src="assets/vendor/highlight.min.js" defer></script>
@@ -2091,5 +2441,6 @@
   <script src="placeholders-i18n.js" defer></script>
   <script src="script.js" defer></script>
   <script src="workspace.js" defer></script>
+  <script src="plugin-mcp.js" defer></script>
 </body>
 </html>
