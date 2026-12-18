@@ -13,15 +13,20 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +64,13 @@ import com.example.data.repository.BillingRepository
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.CloudWorkspaceRepository
 import com.example.data.repository.LocalProjectRepository
+import com.example.hybrid.HybridConfig
+import com.example.hybrid.HybridIntentParser
+import com.example.hybrid.HybridSecureVault
+import com.example.hybrid.HybridWebViewScreen
+import com.example.hybrid.IncomingHybridEvent
+import com.example.hybrid.RemoteUiUpdateManager
+import com.example.hybrid.TrustedOriginGuard
 import com.example.ui.admin.AdminUiState
 import com.example.ui.admin.AdminViewModel
 import com.example.ui.auth.AppDestination
@@ -82,6 +94,7 @@ import com.example.ui.workspace.LocalWorkspaceUiState
 import com.example.ui.workspace.LocalWorkspaceViewModel
 
 object Routes {
+  const val HYBRID = "hybrid"
   const val LOADING = "loading"
   const val AUTH = "auth"
   const val BLOCKED = "blocked"
@@ -133,12 +146,36 @@ class MainActivity : ComponentActivity() {
       moshi = networkClient.moshi,
     )
   }
+  private val hybridSecureVault by lazy { HybridSecureVault(applicationContext) }
+  private val remoteUiUpdateManager by lazy {
+    RemoteUiUpdateManager(
+      context = applicationContext,
+      okHttpClient = networkClient.okHttpClient,
+    )
+  }
 
   private var pendingGitHubOAuthCallbackError: String? = null
   private var pendingGitHubOAuthForceRefresh: Boolean = false
+  private var useLegacyNativeUi by mutableStateOf(false)
+  private var hybridDarkThemeOverride by mutableStateOf<Boolean?>(null)
+  private var pendingHybridEvents by mutableStateOf<List<IncomingHybridEvent>>(emptyList())
 
-  private fun captureGitHubOAuthCallbackIntent(incomingIntent: Intent?) {
-    val data = incomingIntent?.data ?: return
+  private fun captureIncomingIntent(incomingIntent: Intent?) {
+    if (incomingIntent == null) return
+    if (incomingIntent.getBooleanExtra(HybridConfig.EXTRA_FORCE_NATIVE_UI, false)) {
+      useLegacyNativeUi = true
+    }
+    val parsedHybrid = HybridIntentParser.parse(incomingIntent)
+    if (parsedHybrid is IncomingHybridEvent.DeepLink && TrustedOriginGuard.isNativeFallbackDeepLink(parsedHybrid.url)) {
+      useLegacyNativeUi = true
+      incomingIntent.data = null
+      return
+    }
+    if (parsedHybrid != null) {
+      pendingHybridEvents = pendingHybridEvents + parsedHybrid
+    }
+
+    val data = incomingIntent.data ?: return
     if (data.scheme == "chatocong" && data.host == "github-oauth-callback") {
       val status = data.getQueryParameter("status").orEmpty()
       if (status == "error") {
@@ -157,13 +194,13 @@ class MainActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    captureGitHubOAuthCallbackIntent(intent)
+    captureIncomingIntent(intent)
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     installSplashScreen()
     super.onCreate(savedInstanceState)
-    captureGitHubOAuthCallbackIntent(intent)
+    captureIncomingIntent(intent)
     Coil.setImageLoader {
       OcongImageLoader.createImageLoader(
         context = applicationContext,
@@ -277,39 +314,91 @@ class MainActivity : ComponentActivity() {
         }
       }
 
-      LaunchedEffect(uiState.currentUser?.id, uiState.currentUser?.plan, uiState.currentUser?.isAdmin) {
+      LaunchedEffect(
+        uiState.currentUser?.id,
+        uiState.currentUser?.plan,
+        uiState.currentUser?.isAdmin,
+        uiState.currentUser?.isAdminSession,
+      ) {
         val currentUserId = uiState.currentUser?.id
+        val isAdmin = uiState.currentUser?.isAdmin == true || uiState.currentUser?.isAdminSession == true
         cloudWorkspaceViewModel.onUserSessionChanged(
           userId = currentUserId,
           isProOrAdmin = uiState.currentUser?.isProOrAdmin == true,
         )
         localWorkspaceViewModel.onUserSessionChanged(currentUserId ?: 0L)
+        adminViewModel.onUserSessionChanged(userId = currentUserId, isAdmin = isAdmin)
       }
 
+      val effectiveDarkTheme = hybridDarkThemeOverride ?: uiState.isDarkTheme
       ChatOcongTheme(
-        darkTheme = uiState.isDarkTheme,
+        darkTheme = effectiveDarkTheme,
         aiLanguageMode = uiState.aiLanguageMode,
         aiLanguageCode = uiState.aiLanguageCode,
       ) {
-        ChatOcongNavRoot(
-          uiState = uiState,
-          chatUiState = chatUiState,
-          billingUiState = billingUiState,
-          adminUiState = adminUiState,
-          localUiState = localUiState,
-          cloudUiState = cloudUiState,
-          appUpdateUiState = appUpdateUiState,
-          viewModel = authViewModel,
-          chatViewModel = chatViewModel,
-          billingViewModel = billingViewModel,
-          adminViewModel = adminViewModel,
-          localWorkspaceViewModel = localWorkspaceViewModel,
-          cloudWorkspaceViewModel = cloudWorkspaceViewModel,
-          appUpdateViewModel = appUpdateViewModel,
-          onTriggerUpdateNow = {
-            appUpdateViewModel.startUpdateOrInstall(ApkInstaller.canRequestPackageInstalls(context))
-          },
-        )
+        if (!useLegacyNativeUi) {
+          HybridWebViewScreen(
+            isDarkTheme = effectiveDarkTheme,
+            onThemeChanged = { dark -> hybridDarkThemeOverride = dark },
+            networkClient = networkClient,
+            networkMonitor = networkMonitor,
+            sessionDataStore = sessionDataStore,
+            secureVault = hybridSecureVault,
+            authRepository = authRepository,
+            localProjectRepository = localProjectRepository,
+            remoteUiUpdateManager = remoteUiUpdateManager,
+            appUpdateViewModel = appUpdateViewModel,
+            pendingEvents = pendingHybridEvents,
+            onConsumePendingEvents = { pendingHybridEvents = emptyList() },
+            onOpenNativeFallback = { openLocal ->
+              hybridSecureVault.getNativeAuthToken()?.let { token ->
+                networkClient.tokenHolder.token = token
+              }
+              if (openLocal) {
+                authViewModel.enterOfflineLocalMode()
+              }
+              useLegacyNativeUi = true
+            },
+          )
+          if (appUpdateUiState.availableUpdate?.isRequired == true && !appUpdateUiState.isMandatoryPromptDismissedTemporarily) {
+            MandatoryUpdateDialog(
+              state = appUpdateUiState,
+              onUpdateNow = {
+                appUpdateViewModel.startUpdateOrInstall(ApkInstaller.canRequestPackageInstalls(context))
+              },
+              onCancelDownload = appUpdateViewModel::cancelDownload,
+              onMinimizeToBanner = appUpdateViewModel::dismissMandatoryPromptTemporarily,
+            )
+          }
+        } else {
+          Box(modifier = Modifier.fillMaxSize()) {
+            ChatOcongNavRoot(
+              uiState = uiState,
+              chatUiState = chatUiState,
+              billingUiState = billingUiState,
+              adminUiState = adminUiState,
+              localUiState = localUiState,
+              cloudUiState = cloudUiState,
+              appUpdateUiState = appUpdateUiState,
+              viewModel = authViewModel,
+              chatViewModel = chatViewModel,
+              billingViewModel = billingViewModel,
+              adminViewModel = adminViewModel,
+              localWorkspaceViewModel = localWorkspaceViewModel,
+              cloudWorkspaceViewModel = cloudWorkspaceViewModel,
+              appUpdateViewModel = appUpdateViewModel,
+              onTriggerUpdateNow = {
+                appUpdateViewModel.startUpdateOrInstall(ApkInstaller.canRequestPackageInstalls(context))
+              },
+            )
+            FilledTonalButton(
+              onClick = { useLegacyNativeUi = false },
+              modifier = Modifier.align(Alignment.BottomEnd).statusBarsPadding().padding(end = 16.dp, bottom = 76.dp),
+            ) {
+              Text("Mode Hybrid")
+            }
+          }
+        }
       }
     }
   }

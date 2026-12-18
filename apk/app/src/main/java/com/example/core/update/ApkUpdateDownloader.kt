@@ -3,7 +3,12 @@ package com.example.core.update
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.net.URI
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -25,6 +30,8 @@ object ApkUpdateDownloader {
   private const val MAX_REDIRECTS = 5
   private const val MAX_DOWNLOAD_BYTES = 350L * 1024L * 1024L
   private const val BUFFER_SIZE = 32 * 1024
+  private const val METADATA_READ_TIMEOUT_SECONDS = 20L
+  private const val METADATA_CALL_TIMEOUT_SECONDS = 30L
 
   fun updatesCacheDir(cacheDir: File): File {
     val dir = File(cacheDir, "updates")
@@ -65,22 +72,52 @@ object ApkUpdateDownloader {
       }
 
       var currentUrl = (initialCheck as UrlValidationResult.Valid).normalizedUrl
-      val noRedirectClient =
+      val clientBuilder =
         httpClient.newBuilder()
           .followRedirects(false)
           .followSslRedirects(false)
-          .build()
+      if (!requireApkInitialUrl) {
+        clientBuilder
+          .readTimeout(METADATA_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+          .callTimeout(METADATA_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+      }
+      val noRedirectClient = clientBuilder.build()
 
       for (hop in 0..MAX_REDIRECTS) {
         currentCoroutineContext().ensureActive()
-        val request =
-          Request.Builder()
-            .url(currentUrl)
-            .header("Accept", acceptHeader)
-            .header("User-Agent", "ChatOcong-Android-Updater")
-            .get()
-            .build()
-        val response = noRedirectClient.newCall(request).execute()
+        val response =
+          try {
+            val request =
+              Request.Builder()
+                .url(currentUrl)
+                .header("Accept", acceptHeader)
+                .header("User-Agent", "ChatOcong-Android-Updater")
+                .get()
+                .build()
+            noRedirectClient.newCall(request).execute()
+          } catch (e: CancellationException) {
+            throw e
+          } catch (_: SocketTimeoutException) {
+            return@withContext Result.failure(
+              SocketTimeoutException("Waktu koneksi habis saat menghubungi server pembaruan. Coba lagi."),
+            )
+          } catch (_: UnknownHostException) {
+            return@withContext Result.failure(
+              UnknownHostException("Server pembaruan tidak dapat dijangkau. Periksa koneksi internet kamu."),
+            )
+          } catch (e: SSLException) {
+            return@withContext Result.failure(
+              IOException("Koneksi aman HTTPS ke server pembaruan gagal: ${e.message ?: "kesalahan sertifikat"}", e),
+            )
+          } catch (e: IOException) {
+            return@withContext Result.failure(
+              IOException("Gagal terhubung ke server pembaruan: ${e.message ?: "gangguan jaringan"}", e),
+            )
+          } catch (e: Exception) {
+            return@withContext Result.failure(
+              IOException(e.message ?: "Terjadi kesalahan saat menghubungi server pembaruan.", e),
+            )
+          }
         if (response.code in listOf(301, 302, 303, 307, 308)) {
           val location = response.header("Location").orEmpty().trim()
           response.close()

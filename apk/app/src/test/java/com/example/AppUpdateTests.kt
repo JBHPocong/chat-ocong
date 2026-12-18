@@ -38,6 +38,8 @@ import com.example.ui.update.ShellUpdateBanner
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import java.io.File
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -59,6 +61,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -207,14 +210,21 @@ class AppUpdateTests {
       .build()
   }
 
-  private fun jsonResponse(request: Request, code: Int, json: String): Response {
-    return Response.Builder()
-      .request(request)
-      .protocol(Protocol.HTTP_1_1)
-      .code(code)
-      .message("OK")
-      .body(json.toResponseBody("application/json".toMediaType()))
-      .build()
+  private fun jsonResponse(
+    request: Request,
+    code: Int,
+    json: String,
+    headers: Map<String, String> = emptyMap(),
+  ): Response {
+    val builder =
+      Response.Builder()
+        .request(request)
+        .protocol(Protocol.HTTP_1_1)
+        .code(code)
+        .message("OK")
+        .body(json.toResponseBody("application/json".toMediaType()))
+    headers.forEach { (k, v) -> builder.header(k, v) }
+    return builder.build()
   }
 
   private fun binaryResponse(
@@ -943,5 +953,292 @@ class AppUpdateTests {
     }
     composeRule.onNodeWithText("Pembaruan Wajib Tersedia").assertIsDisplayed()
     composeRule.onNodeWithTag("mandatory_update_now_btn").assertIsDisplayed()
+  }
+
+  private fun buildRepository(
+    client: OkHttpClient,
+    installedCode: Int = 10300,
+    installedName: String = "1.3",
+  ): AppUpdateRepository {
+    return AppUpdateRepository(
+      context = context,
+      sessionDataStore = sessionDataStore,
+      networkMonitor = FakeNetworkMonitor(context, online = true),
+      moshi = moshi,
+      httpClient = client,
+      archiveInspector = FakeArchiveInspector({ null }, setOf(validSigningHex)),
+      cacheDirProvider = { tempCacheDir },
+      installedVersionCodeProvider = { installedCode },
+      installedVersionNameProvider = { installedName },
+      installedPackageNameProvider = { "com.chatocong" },
+    )
+  }
+
+  @Test
+  fun repository_distinguishesPrivateRepo404_emptyPublicRepo_andPrereleaseOnly() = runBlocking {
+    var listCode = 404
+    var listBody = """{"message":"Not Found"}"""
+    val client =
+      buildInterceptorClient { req ->
+        when (req.url.toString()) {
+          ApiConfig.UPDATE_METADATA_URL -> jsonResponse(req, 404, """{"message":"Not Found"}""")
+          ApiConfig.GITHUB_LATEST_RELEASE_API_URL -> jsonResponse(req, 404, """{"message":"Not Found"}""")
+          ApiConfig.GITHUB_RELEASES_LIST_API_URL -> jsonResponse(req, listCode, listBody)
+          else -> jsonResponse(req, 404, "{}")
+        }
+      }
+    val repo = buildRepository(client)
+
+    // 1. Both /releases/latest and /releases return 404 -> private/inaccessible repo
+    val privateOutcome = repo.checkForUpdate(forceRefresh = true, nowMs = 1_000L)
+    assertTrue(privateOutcome is UpdateCheckOutcome.Failure)
+    val privateFailure = privateOutcome as UpdateCheckOutcome.Failure
+    assertFalse(privateFailure.isNetworkError)
+    assertTrue(privateFailure.message.contains("tidak dapat diakses secara publik", ignoreCase = true))
+    assertTrue(privateFailure.message.contains("private", ignoreCase = true))
+
+    // 2. /releases returns 200 [] -> truly no public releases yet
+    listCode = 200
+    listBody = "[]"
+    val emptyOutcome = repo.checkForUpdate(forceRefresh = true, nowMs = 2_000L)
+    assertTrue(emptyOutcome is UpdateCheckOutcome.Failure)
+    val emptyFailure = emptyOutcome as UpdateCheckOutcome.Failure
+    assertFalse(emptyFailure.isNetworkError)
+    assertEquals("Belum ada rilis APK publik yang ditemukan.", emptyFailure.message)
+
+    // 3. /releases contains only prerelease -> clear prerelease message
+    listBody = """[{"tag_name":"v1.4-beta1","draft":false,"prerelease":true,"assets":[]}]"""
+    val preOutcome = repo.checkForUpdate(forceRefresh = true, nowMs = 3_000L)
+    assertTrue(preOutcome is UpdateCheckOutcome.Failure)
+    val preFailure = preOutcome as UpdateCheckOutcome.Failure
+    assertFalse(preFailure.isNetworkError)
+    assertTrue(preFailure.message.contains("prarilis", ignoreCase = true))
+  }
+
+  @Test
+  fun repository_recoversStableReleaseWithoutLatestBadge_andHandlesNullJsonFields() = runBlocking {
+    val fakeSha = sha256Hex("V1.4-PAYLOAD".toByteArray())
+    val assetMetaUrl = "https://github.com/JBHPocong/chat-ocong/releases/download/v1.4/update-metadata.json"
+    val client =
+      buildInterceptorClient { req ->
+        when (req.url.toString()) {
+          ApiConfig.UPDATE_METADATA_URL -> jsonResponse(req, 404, """{"message":"Not Found"}""")
+          ApiConfig.GITHUB_LATEST_RELEASE_API_URL -> jsonResponse(req, 404, """{"message":"Not Found"}""")
+          ApiConfig.GITHUB_RELEASES_LIST_API_URL ->
+            jsonResponse(
+              req,
+              200,
+              """
+              [
+                {
+                  "tag_name": "v1.4",
+                  "name": null,
+                  "body": null,
+                  "published_at": null,
+                  "draft": false,
+                  "prerelease": false,
+                  "assets": [
+                    {
+                      "name": "update-metadata.json",
+                      "browser_download_url": "$assetMetaUrl",
+                      "size": 128,
+                      "content_type": null
+                    }
+                  ]
+                }
+              ]
+              """.trimIndent(),
+            )
+          assetMetaUrl ->
+            jsonResponse(
+              req,
+              200,
+              """
+              {
+                "versionCode": 10400,
+                "versionName": "1.4",
+                "downloadUrl": "https://github.com/JBHPocong/chat-ocong/releases/download/v1.4/chat-ocong-v1.4.apk",
+                "sha256": "$fakeSha",
+                "fileSize": 12,
+                "packageName": "com.chatocong"
+              }
+              """.trimIndent(),
+            )
+          else -> jsonResponse(req, 404, "{}")
+        }
+      }
+
+    val outcome = buildRepository(client).checkForUpdate(forceRefresh = true, nowMs = 4_000L)
+    assertTrue(outcome is UpdateCheckOutcome.UpdateAvailable)
+    val avail = (outcome as UpdateCheckOutcome.UpdateAvailable).availability
+    assertEquals(10400, avail.metadata.versionCode)
+    assertEquals("1.4", avail.metadata.versionName)
+  }
+
+  @Test
+  fun repository_distinguishesGithub403RateLimitFromAccessDenied() = runBlocking {
+    val futureReset = ((System.currentTimeMillis() / 1000L) + 600L).toString()
+    var apiHeaders = mapOf("X-RateLimit-Remaining" to "0", "X-RateLimit-Reset" to futureReset)
+    val client =
+      buildInterceptorClient { req ->
+        when (req.url.toString()) {
+          ApiConfig.UPDATE_METADATA_URL -> jsonResponse(req, 404, """{"message":"Not Found"}""")
+          ApiConfig.GITHUB_LATEST_RELEASE_API_URL -> jsonResponse(req, 403, """{"message":"Forbidden"}""", apiHeaders)
+          else -> jsonResponse(req, 404, "{}")
+        }
+      }
+    val repo = buildRepository(client)
+
+    val rateLimited = repo.checkForUpdate(forceRefresh = true, nowMs = 5_000L) as UpdateCheckOutcome.Failure
+    assertFalse(rateLimited.isNetworkError)
+    assertTrue(rateLimited.message.contains("Batas permintaan", ignoreCase = true))
+
+    apiHeaders = emptyMap()
+    val denied = repo.checkForUpdate(forceRefresh = true, nowMs = 6_000L) as UpdateCheckOutcome.Failure
+    assertFalse(denied.isNetworkError)
+    assertTrue(denied.message.contains("ditolak", ignoreCase = true))
+    assertFalse(denied.message.contains("Batas permintaan", ignoreCase = true))
+  }
+
+  @Test
+  fun downloaderAndRepository_returnFailureInsteadOfThrowingOnTimeoutAndDnsError() = runBlocking {
+    val timeoutClient = buildInterceptorClient { throw SocketTimeoutException("read timed out") }
+    val rawResult =
+      ApkUpdateDownloader.executeValidatedGet(
+        httpClient = timeoutClient,
+        initialUrl = ApiConfig.GITHUB_LATEST_RELEASE_API_URL,
+        acceptHeader = "application/vnd.github+json",
+        requireApkInitialUrl = false,
+      )
+    assertTrue(rawResult.isFailure)
+    assertTrue(rawResult.exceptionOrNull() is SocketTimeoutException)
+
+    // Primary 404 must NOT mask fallback DNS error as a non-network 404
+    val dnsClient =
+      buildInterceptorClient { req ->
+        when (req.url.toString()) {
+          ApiConfig.UPDATE_METADATA_URL -> jsonResponse(req, 404, """{"message":"Not Found"}""")
+          ApiConfig.GITHUB_LATEST_RELEASE_API_URL -> throw UnknownHostException("api.github.com")
+          else -> jsonResponse(req, 404, "{}")
+        }
+      }
+    val outcome = buildRepository(dnsClient).checkForUpdate(forceRefresh = true, nowMs = 7_000L)
+    assertTrue(outcome is UpdateCheckOutcome.Failure)
+    assertTrue((outcome as UpdateCheckOutcome.Failure).isNetworkError)
+  }
+
+  @Test
+  fun repository_fallbackRelease_prefersSignedApk_parsesBuildNumber_andSeparatesSigningSha256() = runBlocking {
+    val apkSha = sha256Hex("RELEASE-APK-10400".toByteArray())
+    val client =
+      buildInterceptorClient { req ->
+        when (req.url.toString()) {
+          ApiConfig.UPDATE_METADATA_URL -> jsonResponse(req, 404, """{"message":"Not Found"}""")
+          ApiConfig.GITHUB_LATEST_RELEASE_API_URL ->
+            jsonResponse(
+              req,
+              200,
+              """
+              {
+                "tag_name": "v1.4",
+                "name": "Chat Ocong AI v1.4",
+                "body": "Pembaruan Chat Ocong AI v1.4 (Build 10400).\nsigningSha256: $validSigningHex\nsha256: $apkSha",
+                "published_at": "2026-12-18T10:00:00Z",
+                "draft": false,
+                "prerelease": false,
+                "assets": [
+                  {
+                    "name": "app-debug.apk",
+                    "browser_download_url": "https://github.com/JBHPocong/chat-ocong/releases/download/v1.4/app-debug.apk",
+                    "size": 100
+                  },
+                  {
+                    "name": "chat-ocong-v1.4.apk",
+                    "browser_download_url": "https://github.com/JBHPocong/chat-ocong/releases/download/v1.4/chat-ocong-v1.4.apk",
+                    "size": 200
+                  }
+                ]
+              }
+              """.trimIndent(),
+            )
+          else -> jsonResponse(req, 404, "{}")
+        }
+      }
+
+    val outcome = buildRepository(client, installedCode = 10300, installedName = "1.3")
+      .checkForUpdate(forceRefresh = true, nowMs = 8_000L)
+    assertTrue(outcome is UpdateCheckOutcome.UpdateAvailable)
+    val meta = (outcome as UpdateCheckOutcome.UpdateAvailable).availability.metadata
+    assertEquals(10400, meta.versionCode)
+    assertTrue(meta.downloadUrl.endsWith("/chat-ocong-v1.4.apk"))
+    assertEquals(apkSha, meta.sha256)
+    assertEquals(validSigningHex, meta.signingSha256)
+  }
+
+  @Test
+  fun viewModel_failureSyncsCachedVerifiedApkPath_andSettingsCardAvoidsDoubleVersionPrefix() = runBlocking {
+    val avail =
+      UpdateAvailability(
+        installedVersionCode = 10300,
+        installedVersionName = "1.3",
+        metadata =
+          AppUpdateMetadata(
+            versionCode = 10400,
+            versionName = "1.4",
+            downloadUrl = "https://github.com/JBHPocong/chat-ocong/releases/download/v1.4/chat-ocong-v1.4.apk",
+            sha256 = "a".repeat(64),
+            fileSize = 1024L,
+          ),
+        isRequired = false,
+      )
+    val repo =
+      FakeUpdateRepository(
+        context = context,
+        sessionDataStore = sessionDataStore,
+        networkMonitor = FakeNetworkMonitor(context, online = true),
+        moshi = moshi,
+        cacheDir = tempCacheDir,
+        checkHandler = { _, _, now ->
+          UpdateCheckOutcome.UpdateAvailable(avail, checkedAtMs = now, verifiedApkPath = "/tmp/old.apk")
+        },
+      )
+
+    val vm = AppUpdateViewModel(repository = repo)
+    awaitUntil { repo.checkCallCount == 1 && vm.uiState.value.status == AppUpdateStatus.READY_TO_INSTALL }
+
+    // Failure without cache clears stale verifiedApkPath
+    repo.checkHandler = { _, _, _ ->
+      UpdateCheckOutcome.Failure("Gagal koneksi", cachedAvailability = null, cachedVerifiedApkPath = null, isNetworkError = true)
+    }
+    vm.checkForUpdatesManual()
+    awaitUntil { repo.checkCallCount == 2 && vm.uiState.value.status == AppUpdateStatus.ERROR }
+    assertNull(vm.uiState.value.verifiedApkPath)
+    assertTrue(vm.uiState.value.isOfflineError)
+
+    // Failure with cached verified APK keeps READY_TO_INSTALL
+    repo.checkHandler = { _, _, _ ->
+      UpdateCheckOutcome.Failure("Timeout", cachedAvailability = avail, cachedVerifiedApkPath = "/tmp/cached.apk", isNetworkError = true)
+    }
+    vm.checkForUpdatesManual()
+    awaitUntil { repo.checkCallCount == 3 && vm.uiState.value.status == AppUpdateStatus.READY_TO_INSTALL }
+    assertEquals("/tmp/cached.apk", vm.uiState.value.verifiedApkPath)
+    assertTrue(vm.uiState.value.isError)
+  }
+
+  @Test
+  fun composeUi_settingsCard_avoidsDoubleVersionPrefix() {
+    composeRule.setContent {
+      ChatOcongTheme {
+        AppUpdateSettingsCard(
+          state = AppUpdateUiState(installedVersionCode = 10300, installedVersionName = "v1.3", status = AppUpdateStatus.UP_TO_DATE),
+          isOnline = true,
+          onCheckManual = {},
+          onUpdateNow = {},
+          onCancelDownload = {},
+          onOpenReleaseNotes = {},
+        )
+      }
+    }
+    composeRule.onNodeWithText("Versi terpasang: v1.3 (Build 10300)").assertIsDisplayed()
   }
 }

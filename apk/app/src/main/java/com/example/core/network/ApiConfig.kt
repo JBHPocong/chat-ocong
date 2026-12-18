@@ -65,4 +65,6 @@ object ApiConfig {
     "https://github.com/JBHPocong/chat-ocong/releases/latest/download/update-metadata.json"
   const val GITHUB_LATEST_RELEASE_API_URL =
     "https://api.github.com/repos/JBHPocong/chat-ocong/releases/latest"
+  const val GITHUB_RELEASES_LIST_API_URL =
+    "https://api.github.com/repos/JBHPocong/chat-ocong/releases?per_page=10"
 }

@@ -16,13 +16,16 @@ import com.example.core.update.GitHubReleaseDto
 import com.example.core.update.UpdateAvailability
 import com.example.data.local.SessionDataStore
 import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.Response
 
 sealed interface UpdateCheckOutcome {
   data class UpdateAvailable(
@@ -48,6 +51,7 @@ sealed interface UpdateCheckOutcome {
   data class Failure(
     val message: String,
     val cachedAvailability: UpdateAvailability? = null,
+    val cachedVerifiedApkPath: String? = null,
     val isNetworkError: Boolean = false,
   ) : UpdateCheckOutcome
 }
@@ -74,6 +78,7 @@ open class AppUpdateRepository(
   private val installedPackageNameProvider: () -> String = { context.packageName },
   private val metadataUrl: String = ApiConfig.UPDATE_METADATA_URL,
   private val githubReleaseApiUrl: String = ApiConfig.GITHUB_LATEST_RELEASE_API_URL,
+  private val githubReleasesListApiUrl: String = ApiConfig.GITHUB_RELEASES_LIST_API_URL,
 ) {
   companion object {
     const val AUTO_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L // 6 jam
@@ -104,8 +109,18 @@ open class AppUpdateRepository(
     }
   }
 
+  private class HttpStatusException(
+    val code: Int,
+    message: String,
+  ) : IOException(message)
+
   private val metadataAdapter by lazy { moshi.adapter(AppUpdateMetadata::class.java) }
   private val releaseAdapter by lazy { moshi.adapter(GitHubReleaseDto::class.java) }
+  private val releaseListAdapter by lazy {
+    moshi.adapter<List<GitHubReleaseDto>>(
+      Types.newParameterizedType(List::class.java, GitHubReleaseDto::class.java),
+    )
+  }
 
   val isOnlineFlow: Flow<Boolean> get() = networkMonitor.isOnline
 
@@ -194,10 +209,12 @@ open class AppUpdateRepository(
       val fetchResult = fetchLatestMetadata(installedPkg)
       val fetchedMetadata =
         fetchResult.getOrElse { err ->
+          val isNetwork = err is IOException && (err !is HttpStatusException || err.code >= 500)
           return@withContext UpdateCheckOutcome.Failure(
             message = err.message ?: "Gagal memeriksa pembaruan aplikasi.",
             cachedAvailability = cachedAvailability,
-            isNetworkError = err is IOException,
+            cachedVerifiedApkPath = cachedVerifiedPath,
+            isNetworkError = isNetwork,
           )
         }
 
@@ -206,6 +223,7 @@ open class AppUpdateRepository(
         return@withContext UpdateCheckOutcome.Failure(
           message = validationErr,
           cachedAvailability = cachedAvailability,
+          cachedVerifiedApkPath = cachedVerifiedPath,
         )
       }
 
@@ -335,8 +353,9 @@ open class AppUpdateRepository(
     if (primaryResult.isSuccess) {
       return primaryResult
     }
+    val primaryErr = primaryResult.exceptionOrNull()
 
-    // Fallback to GitHub Releases API if direct metadata asset URL wasn't found (e.g. HTTP 404)
+    // Fallback to GitHub Releases API if direct metadata asset URL wasn't found or failed
     val releaseResp =
       ApkUpdateDownloader.executeValidatedGet(
         httpClient = httpClient,
@@ -344,69 +363,191 @@ open class AppUpdateRepository(
         acceptHeader = "application/vnd.github+json",
         requireApkInitialUrl = false,
       ).getOrElse { err ->
-        return Result.failure(primaryResult.exceptionOrNull() ?: err)
+        val primaryWasNotFound = primaryErr is HttpStatusException && primaryErr.code == 404
+        return Result.failure(if (primaryWasNotFound) err else (primaryErr ?: err))
       }
 
-    releaseResp.use { resp ->
-      if (!resp.isSuccessful) {
-        val reason =
-          when (resp.code) {
-            404 -> "Belum ada rilis APK publik yang ditemukan."
-            403, 429 -> "Batas permintaan GitHub API tercapai. Coba lagi nanti."
-            else -> "Gagal memeriksa rilis GitHub (HTTP ${resp.code})."
+    val latestOutcome: Result<GitHubReleaseDto>? =
+      releaseResp.use { resp ->
+        if (!resp.isSuccessful) {
+          if (resp.code == 404) {
+            null
+          } else {
+            Result.failure(HttpStatusException(resp.code, formatGitHubHttpError(resp)))
           }
-        return Result.failure(IOException(reason))
-      }
-      val rawBody = resp.body?.string().orEmpty()
-      val release =
-        runCatching { releaseAdapter.fromJson(rawBody) }.getOrNull()
-          ?: return Result.failure(IOException("Format respon GitHub Release tidak valid."))
-      if (release.draft) {
-        return Result.failure(IOException("Tidak ada rilis stabil yang tersedia."))
-      }
-
-      val metadataAsset =
-        release.assets.firstOrNull {
-          it.name.equals("update-metadata.json", ignoreCase = true) ||
-            it.name.equals("version.json", ignoreCase = true)
-        }
-      if (metadataAsset != null && metadataAsset.browser_download_url.isNotBlank()) {
-        val assetMeta = fetchMetadataJsonFromUrl(metadataAsset.browser_download_url)
-        if (assetMeta.isSuccess) return assetMeta
-      }
-
-      val apkAsset =
-        release.assets.firstOrNull { it.name.lowercase().endsWith(".apk") }
-          ?: return Result.failure(IOException("Rilis terbaru tidak memiliki lampiran file APK."))
-
-      val shaAsset =
-        release.assets.firstOrNull { it.name.lowercase().endsWith(".sha256") }
-      val shaFromAsset =
-        if (shaAsset != null && shaAsset.browser_download_url.isNotBlank()) {
-          fetchSha256Asset(shaAsset.browser_download_url)
         } else {
-          ""
+          val rawBody = readResponseBodySafely(resp).getOrElse { return Result.failure(it) }
+          if (rawBody.isBlank()) {
+            Result.failure(IOException("Respon GitHub Release kosong."))
+          } else {
+            val release = runCatching { releaseAdapter.fromJson(rawBody) }.getOrNull()
+            when {
+              release == null -> Result.failure(IOException("Format respon GitHub Release tidak valid."))
+              release.draft -> Result.failure(HttpStatusException(404, "Tidak ada rilis stabil yang tersedia."))
+              else -> Result.success(release)
+            }
+          }
         }
-      val shaFromBody = extractSha256FromText(release.body)
-      val resolvedSha = shaFromAsset.ifBlank { shaFromBody }
-      val resolvedVersionCode = extractVersionCodeFromText(release.body) ?: 0
-      val resolvedVersionName =
-        release.tag_name.removePrefix("v").removePrefix("V").ifBlank { release.name }
+      }
 
-      return Result.success(
-        AppUpdateMetadata(
-          versionCode = resolvedVersionCode,
-          versionName = resolvedVersionName,
-          downloadUrl = apkAsset.browser_download_url,
-          releaseNotes = release.body,
-          fileSize = apkAsset.size,
-          sha256 = resolvedSha,
-          releaseDate = release.published_at,
-          minimumSupportedVersionCode = 1,
-          updateRequired = false,
-          packageName = expectedPackageName,
-        ),
-      )
+    val resolvedRelease =
+      if (latestOutcome != null) {
+        latestOutcome.getOrElse { return Result.failure(it) }
+      } else {
+        probeReleasesListAfterLatest404().getOrElse { return Result.failure(it) }
+      }
+
+    return resolveMetadataFromRelease(resolvedRelease, expectedPackageName)
+  }
+
+  private suspend fun probeReleasesListAfterLatest404(): Result<GitHubReleaseDto> {
+    if (githubReleasesListApiUrl.isBlank()) {
+      return Result.failure(HttpStatusException(404, "Belum ada rilis APK publik yang ditemukan."))
+    }
+    val listResp =
+      ApkUpdateDownloader.executeValidatedGet(
+        httpClient = httpClient,
+        initialUrl = githubReleasesListApiUrl,
+        acceptHeader = "application/vnd.github+json",
+        requireApkInitialUrl = false,
+      ).getOrElse { err ->
+        return Result.failure(err)
+      }
+
+    return listResp.use { resp ->
+      if (!resp.isSuccessful) {
+        if (resp.code == 404) {
+          return Result.failure(
+            HttpStatusException(
+              404,
+              "Repositori rilis ${ApiConfig.GITHUB_OWNER}/${ApiConfig.GITHUB_REPO} tidak dapat diakses secara publik (HTTP 404). Jika repositori masih private, ubah ke public atau sediakan rilis publik.",
+            ),
+          )
+        }
+        return Result.failure(HttpStatusException(resp.code, formatGitHubHttpError(resp)))
+      }
+
+      val rawBody = readResponseBodySafely(resp).getOrElse { return Result.failure(it) }
+      if (rawBody.isBlank()) {
+        return Result.failure(IOException("Respon daftar rilis GitHub kosong."))
+      }
+      val releases =
+        runCatching { releaseListAdapter.fromJson(rawBody) }.getOrNull()
+          ?: return Result.failure(IOException("Format daftar rilis GitHub tidak valid."))
+      val published = releases.filter { !it.draft }
+      if (published.isEmpty()) {
+        return Result.failure(HttpStatusException(404, "Belum ada rilis APK publik yang ditemukan."))
+      }
+      val stable = published.firstOrNull { !it.prerelease }
+      if (stable != null) {
+        Result.success(stable)
+      } else {
+        Result.failure(
+          HttpStatusException(
+            404,
+            "Belum ada rilis stabil publik yang ditemukan (saat ini hanya tersedia prarilis).",
+          ),
+        )
+      }
+    }
+  }
+
+  private suspend fun resolveMetadataFromRelease(
+    release: GitHubReleaseDto,
+    expectedPackageName: String,
+  ): Result<AppUpdateMetadata> {
+    val assets = release.assets.orEmpty()
+    val bodyText = release.body.orEmpty()
+    val tagName = release.tag_name.orEmpty()
+    val releaseName = release.name.orEmpty()
+    val publishedAt = release.published_at.orEmpty()
+
+    val metadataAsset =
+      assets.firstOrNull {
+        it.name.equals("update-metadata.json", ignoreCase = true) ||
+          it.name.equals("version.json", ignoreCase = true)
+      }
+    if (metadataAsset != null && metadataAsset.browser_download_url.isNotBlank()) {
+      val assetMeta = fetchMetadataJsonFromUrl(metadataAsset.browser_download_url)
+      if (assetMeta.isSuccess) return assetMeta
+    }
+
+    val apkAssets = assets.filter { it.name.lowercase().endsWith(".apk") }
+    val apkAsset =
+      apkAssets.firstOrNull { asset ->
+        val lower = asset.name.lowercase()
+        lower.startsWith("chat-ocong") && !lower.contains("debug") && !lower.contains("unsigned")
+      }
+        ?: apkAssets.firstOrNull { asset ->
+          val lower = asset.name.lowercase()
+          !lower.contains("debug") && !lower.contains("unsigned")
+        }
+        ?: apkAssets.firstOrNull()
+        ?: return Result.failure(IOException("Rilis terbaru tidak memiliki lampiran file APK."))
+
+    val shaAsset =
+      assets.firstOrNull { it.name.equals("${apkAsset.name}.sha256", ignoreCase = true) }
+        ?: assets.firstOrNull { it.name.lowercase().endsWith(".sha256") }
+    val shaFromAsset =
+      if (shaAsset != null && shaAsset.browser_download_url.isNotBlank()) {
+        fetchSha256Asset(shaAsset.browser_download_url)
+      } else {
+        ""
+      }
+    val shaFromBody = extractSha256FromText(bodyText)
+    val resolvedSha = shaFromAsset.ifBlank { shaFromBody }
+    val resolvedSigningSha = extractSigningSha256FromText(bodyText)
+    val resolvedVersionCode =
+      extractVersionCodeFromText(bodyText) ?: extractVersionCodeFromText(releaseName) ?: 0
+    val resolvedVersionName =
+      tagName.trim().removePrefix("v").removePrefix("V").ifBlank { releaseName.trim() }
+
+    return Result.success(
+      AppUpdateMetadata(
+        versionCode = resolvedVersionCode,
+        versionName = resolvedVersionName,
+        downloadUrl = apkAsset.browser_download_url,
+        releaseNotes = bodyText,
+        fileSize = apkAsset.size,
+        sha256 = resolvedSha,
+        releaseDate = publishedAt,
+        minimumSupportedVersionCode = 1,
+        updateRequired = false,
+        packageName = expectedPackageName,
+        signingSha256 = resolvedSigningSha,
+      ),
+    )
+  }
+
+  private fun formatGitHubHttpError(resp: Response): String {
+    return when (resp.code) {
+      403 -> {
+        val remaining = resp.header("X-RateLimit-Remaining")?.trim()
+        val resetEpochSec = resp.header("X-RateLimit-Reset")?.trim()?.toLongOrNull()
+        if (remaining == "0") {
+          val waitHint =
+            resetEpochSec?.let { reset ->
+              val diffMin = ((reset - (System.currentTimeMillis() / 1000L)) + 59L) / 60L
+              if (diffMin > 0L) " Coba lagi dalam sekitar $diffMin menit." else " Coba lagi sebentar lagi."
+            }.orEmpty()
+          "Batas permintaan GitHub API tercapai (HTTP 403).$waitHint"
+        } else {
+          "Akses ke GitHub API ditolak (HTTP 403). Periksa akses jaringan atau status repositori."
+        }
+      }
+      429 -> "Terlalu banyak permintaan ke GitHub API (HTTP 429). Coba lagi nanti."
+      in 500..599 -> "Server GitHub sedang mengalami gangguan (HTTP ${resp.code}). Coba lagi nanti."
+      else -> "Gagal memeriksa rilis GitHub (HTTP ${resp.code})."
+    }
+  }
+
+  private fun readResponseBodySafely(response: Response): Result<String> {
+    return try {
+      Result.success(response.body?.string().orEmpty())
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Result.failure(IOException("Gagal membaca respon server pembaruan: ${e.message ?: "gangguan jaringan"}", e))
     }
   }
 
@@ -421,9 +562,14 @@ open class AppUpdateRepository(
     val resp = respResult.getOrElse { return Result.failure(it) }
     resp.use { response ->
       if (!response.isSuccessful) {
-        return Result.failure(IOException("Metadata update belum tersedia (HTTP ${response.code})."))
+        return Result.failure(
+          HttpStatusException(response.code, "Metadata update belum tersedia (HTTP ${response.code})."),
+        )
       }
-      val body = response.body?.string().orEmpty()
+      val body = readResponseBodySafely(response).getOrElse { return Result.failure(it) }
+      if (body.isBlank()) {
+        return Result.failure(IOException("Respon metadata update kosong."))
+      }
       val parsed =
         runCatching { metadataAdapter.fromJson(body) }.getOrNull()
           ?: return Result.failure(IOException("Format JSON metadata update tidak valid."))
@@ -440,17 +586,53 @@ open class AppUpdateRepository(
         requireApkInitialUrl = false,
       ).getOrNull() ?: return ""
     return resp.use { r ->
-      if (!r.isSuccessful) "" else extractSha256FromText(r.body?.string().orEmpty())
+      if (!r.isSuccessful) "" else extractSha256FromText(readResponseBodySafely(r).getOrDefault(""))
     }
   }
 
   private fun extractSha256FromText(text: String): String {
-    val match = Regex("\\b([0-9a-fA-F]{64})\\b").find(text)
-    return match?.groupValues?.getOrNull(1)?.lowercase().orEmpty()
+    val lines = text.lineSequence().filter { !it.contains("signing", ignoreCase = true) }.toList()
+    val labeledRegex =
+      Regex("""\*{0,2}(?:apk[\s_-]*)?sha-?256\*{0,2}\s*[:=]\s*`?\*{0,2}([0-9a-fA-F]{64})\*{0,2}`?""", RegexOption.IGNORE_CASE)
+    for (line in lines) {
+      val labeled = labeledRegex.find(line)?.groupValues?.getOrNull(1)
+      if (!labeled.isNullOrBlank()) return labeled.lowercase()
+    }
+    val bareRegex = Regex("\\b([0-9a-fA-F]{64})\\b")
+    for (line in lines) {
+      val bare = bareRegex.find(line)?.groupValues?.getOrNull(1)
+      if (!bare.isNullOrBlank()) return bare.lowercase()
+    }
+    return ""
+  }
+
+  private fun extractSigningSha256FromText(text: String): String {
+    val regex =
+      Regex("""\*{0,2}signing[\s_-]*sha-?256\*{0,2}\s*[:=]\s*`?\*{0,2}([0-9a-fA-F]{64})\*{0,2}`?""", RegexOption.IGNORE_CASE)
+    return regex.find(text)?.groupValues?.getOrNull(1)?.lowercase().orEmpty()
   }
 
   private fun extractVersionCodeFromText(text: String): Int? {
-    val match = Regex("""\*{0,2}versionCode\*{0,2}\s*[:=]\s*`?\*{0,2}(\d+)\*{0,2}`?""", RegexOption.IGNORE_CASE).find(text)
-    return match?.groupValues?.getOrNull(1)?.toIntOrNull()
+    val explicit =
+      Regex("""\*{0,2}versionCode\*{0,2}\s*[:=]\s*`?\*{0,2}(\d+)\*{0,2}`?""", RegexOption.IGNORE_CASE)
+        .find(text)
+        ?.groupValues
+        ?.getOrNull(1)
+        ?.toIntOrNull()
+    if (explicit != null) return explicit
+
+    val parenBuild =
+      Regex("""\(\s*build\s*[:=#]?\s*(\d+)\s*\)""", RegexOption.IGNORE_CASE)
+        .find(text)
+        ?.groupValues
+        ?.getOrNull(1)
+        ?.toIntOrNull()
+    if (parenBuild != null) return parenBuild
+
+    return Regex("""\bbuild\s*[:=#]\s*(\d+)\b""", RegexOption.IGNORE_CASE)
+      .find(text)
+      ?.groupValues
+      ?.getOrNull(1)
+      ?.toIntOrNull()
   }
 }

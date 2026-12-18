@@ -308,7 +308,7 @@
 
   async function refreshProjects(preferredId = '') {
     const bridge = getBridge();
-    if (!bridge || !bridge.getToken()) return;
+    if (!bridge || (!bridge.isAuthenticated?.() && !bridge.getToken())) return;
     if (!hasWorkspaceAccess()) {
       ws.projects = [];
       ws.activeProject = null;
@@ -779,17 +779,25 @@
             try {
               const controller = typeof AbortController === 'function' ? new AbortController() : null;
               importState.abortController = controller;
+              const chunkOpts = window.OcongHybrid?.buildAuthFetchOptions
+                ? window.OcongHybrid.buildAuthFetchOptions({
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/octet-stream' },
+                    body: slice,
+                    signal: controller ? controller.signal : undefined
+                  }, bridge.getToken())
+                : {
+                    method: 'POST',
+                    headers: {
+                      'Authorization': `Bearer ${bridge.getToken()}`,
+                      'Content-Type': 'application/octet-stream'
+                    },
+                    body: slice,
+                    signal: controller ? controller.signal : undefined
+                  };
               const res = await fetch(
                 bridge.apiUrl(`/api/projects/${encodeURIComponent(ws.activeProject.id)}/import-zip/sessions/${encodeURIComponent(sess.id)}/chunks?index=${idx}`),
-                {
-                  method: 'POST',
-                  headers: {
-                    'Authorization': `Bearer ${bridge.getToken()}`,
-                    'Content-Type': 'application/octet-stream'
-                  },
-                  body: slice,
-                  signal: controller ? controller.signal : undefined
-                }
+                chunkOpts
               );
               const json = await res.json().catch(() => ({}));
               if (!res.ok) {
@@ -933,23 +941,29 @@
       return;
     }
     try {
-      const res = await fetch(bridge.apiUrl(`/api/projects/${encodeURIComponent(ws.activeProject.id)}/export-zip`), {
-        headers: { Authorization: `Bearer ${bridge.getToken()}` }
-      });
+      const zipFetchOpts = window.OcongHybrid?.buildAuthFetchOptions
+        ? window.OcongHybrid.buildAuthFetchOptions({}, bridge.getToken())
+        : { headers: { Authorization: `Bearer ${bridge.getToken()}` } };
+      const res = await fetch(bridge.apiUrl(`/api/projects/${encodeURIComponent(ws.activeProject.id)}/export-zip`), zipFetchOpts);
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Gagal export ZIP (${res.status})`);
       }
       const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
       const slug = ws.activeProject.name.toLowerCase().replace(/[^a-z0-9-]+/g, '-') || 'project';
-      a.download = `${slug}.zip`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      const zipName = `${slug}.zip`;
+      if (window.OcongHybrid?.isNative?.() && window.OcongHybrid?.hasCapability?.('fileDownload')) {
+        await window.OcongHybrid.app.downloadBlob(zipName, blob, 'application/zip');
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = zipName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
       bridge.showToast('Proyek diexport sebagai ZIP.', 'success');
     } catch (err) {
       bridge.showToast(err.message || 'Gagal export ZIP.', 'error');
@@ -3065,8 +3079,12 @@
     renderGitHubPanel();
 
     try {
+      const isHybridAndroid = Boolean(window.OcongHybrid?.isNative?.());
+      const oauthQuery = isHybridAndroid
+        ? `platform=android&clientOrigin=${encodeURIComponent(window.location.origin)}`
+        : `clientOrigin=${encodeURIComponent(window.location.origin)}`;
       const data = await bridge.apiFetch(
-        `/api/github/oauth/url?clientOrigin=${encodeURIComponent(window.location.origin)}`,
+        `/api/github/oauth/url?${oauthQuery}`,
         { credentials: 'include' }
       );
       const rawUrl = String(data?.url || '').trim();
@@ -3082,6 +3100,11 @@
         parsedAuthUrl.pathname !== '/login/oauth/authorize'
       ) {
         throw new Error('URL otorisasi GitHub tidak valid.');
+      }
+
+      if (isHybridAndroid) {
+        await window.OcongHybrid.app.openExternalUrl(parsedAuthUrl.toString());
+        return;
       }
 
       const width = 600;
@@ -4261,7 +4284,7 @@
     }
     const url = new URL(baseWs);
     url.searchParams.set('projectId', projectId);
-    url.searchParams.set('token', token);
+    if (token) url.searchParams.set('token', token);
     url.searchParams.set('cols', '96');
     url.searchParams.set('rows', '24');
     if (restart) url.searchParams.set('restart', '1');
@@ -4415,9 +4438,12 @@
     const pollOnce = async () => {
       if (!ws.terminal.httpMode || ws.terminal.projectId !== projectId) return;
       try {
+        const termOutOpts = window.OcongHybrid?.buildAuthFetchOptions
+          ? window.OcongHybrid.buildAuthFetchOptions({}, bridge.getToken())
+          : { headers: { Authorization: `Bearer ${bridge.getToken()}` } };
         const res = await fetch(
           bridge.apiUrl(`/api/terminal/output?projectId=${encodeURIComponent(projectId)}&since=${encodeURIComponent(String(ws.terminal.httpSeq || 0))}`),
-          { headers: { Authorization: `Bearer ${bridge.getToken()}` } }
+          termOutOpts
         );
         if (!res.ok) return;
         const out = await res.json().catch(() => ({}));
@@ -4481,12 +4507,20 @@
 
     try {
       await loadTerminalHistory(projectId);
+      const termSessInit = window.OcongHybrid?.buildAuthFetchOptions
+        ? window.OcongHybrid.buildAuthFetchOptions({
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+          }, bridge.getToken())
+        : {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${bridge.getToken()}`
+            }
+          };
       const sessionRes = await fetch(bridge.apiUrl('/api/terminal/session'), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${bridge.getToken()}`
-        },
+        ...termSessInit,
         body: JSON.stringify({
           projectId,
           files: buildCurrentProjectFileList(),
@@ -5583,7 +5617,8 @@
 
     const bridge = getBridge();
     const token = bridge?.getToken?.();
-    if (!bridge || !ws.activeProject?.id || !token) {
+    const isAuthed = Boolean(bridge?.isAuthenticated?.() || token);
+    if (!bridge || !ws.activeProject?.id || !isAuthed) {
       renderPreviewDomNotice(
         'Login Diperlukan untuk Live Preview',
         'Masuk ke akun Pro/Admin dan pilih project aktif untuk merender preview terisolasi melalui CSP frame endpoint.',
@@ -5593,12 +5628,20 @@
     }
 
     try {
+      const previewInit = window.OcongHybrid?.buildAuthFetchOptions
+        ? window.OcongHybrid.buildAuthFetchOptions({
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+          }, token)
+        : {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`
+            }
+          };
       const res = await fetch(bridge.apiUrl(`/api/projects/${encodeURIComponent(ws.activeProject.id)}/preview-frame`), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
+        ...previewInit,
         body: JSON.stringify({
           html: String(htmlDoc ?? ''),
           entryPath: String(entryPath || ws.previewEntry || '')
@@ -5715,12 +5758,20 @@
     };
 
     try {
+      const phpInit = window.OcongHybrid?.buildAuthFetchOptions
+        ? window.OcongHybrid.buildAuthFetchOptions({
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+          }, token)
+        : {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {})
+            }
+          };
       const res = await fetch(bridge.apiUrl(`/api/projects/${encodeURIComponent(ws.activeProject.id)}/php-preview`), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
-        },
+        ...phpInit,
         body: JSON.stringify(reqPayload)
       });
 
@@ -6152,12 +6203,20 @@
 
     try {
       armAgentWireWatchdog();
+      const agentInit = window.OcongHybrid?.buildAuthFetchOptions
+        ? window.OcongHybrid.buildAuthFetchOptions({
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+          }, bridge.getToken())
+        : {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${bridge.getToken()}`
+            }
+          };
       const res = await fetch(bridge.apiUrl('/api/agent/run'), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${bridge.getToken()}`
-        },
+        ...agentInit,
         body: JSON.stringify({
           projectId: ws.activeProject.id,
           instruction,
@@ -8018,5 +8077,25 @@
     document.addEventListener('DOMContentLoaded', bindWorkspaceEvents);
   } else {
     bindWorkspaceEvents();
+  }
+
+  if (window.OcongHybrid && typeof window.OcongHybrid.on === 'function') {
+    window.OcongHybrid.on('github:oauth-callback', async (detail) => {
+      ws.github.oauthConnecting = false;
+      const bridge = getBridge();
+      const status = String(detail?.status || '').toLowerCase();
+      if (status === 'success') {
+        ws.github.oauthError = '';
+        await loadGitHubStatus?.().catch?.(() => {});
+        await loadGitHubRepos?.().catch?.(() => {});
+        renderGitHubPanel();
+        bridge?.showToast?.(detail?.login ? `GitHub terhubung (@${detail.login}).` : 'Akun GitHub berhasil terhubung.', 'success');
+      } else {
+        const msg = String(detail?.error || 'Otorisasi GitHub dibatalkan atau gagal.');
+        ws.github.oauthError = msg;
+        renderGitHubPanel();
+        bridge?.showToast?.(msg, 'error');
+      }
+    });
   }
 })();

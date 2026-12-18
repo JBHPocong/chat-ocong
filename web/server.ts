@@ -12,6 +12,15 @@ import { unzipSync } from 'fflate';
 import nodemailer from 'nodemailer';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
+  buildAppPlatformConfig,
+  buildClearSessionCookieHeaders,
+  buildSessionCookieHeader,
+  getSessionTokenFromCookie,
+  hasValidCookieCsrfCheck,
+  isHttpsRequest,
+  wantsCookieOnlyAuth
+} from './chat-ocong/backend/app-platform-config.js';
+import {
   WORKSPACE_MAX_FILE_BYTES,
   WORKSPACE_MAX_FILES_PER_PROJECT,
   WORKSPACE_MAX_PATCH_FILES,
@@ -2148,7 +2157,7 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, X-File-Name, X-Mime-Type, X-Conversation-Id, X-Index-Rag, X-Project-Id, X-Chunk-Index, X-Requested-With'
+      'Content-Type, Authorization, X-File-Name, X-Mime-Type, X-Conversation-Id, X-Index-Rag, X-Project-Id, X-Chunk-Index, X-Requested-With, X-Ocong-Auth-Mode, X-Ocong-Platform, X-Ocong-Native-Version'
     );
     res.setHeader('Access-Control-Expose-Headers', 'X-Refreshed-Token, Content-Disposition');
     res.setHeader('Access-Control-Max-Age', '86400');
@@ -2274,13 +2283,98 @@ function isAllowedOriginHeader(
   return isAllowedOriginHeaderEarly(origin, host, forwardedHost);
 }
 
+function isReqHttps(req: Request): boolean {
+  return isHttpsRequest({
+    forwardedProto: String(req.headers['x-forwarded-proto'] || ''),
+    secure: Boolean(req.secure),
+    url: `${req.protocol}://${req.headers.host || ''}${req.originalUrl || ''}`
+  });
+}
+
+function reqWantsCookieOnly(req: Request): boolean {
+  return wantsCookieOnlyAuth((name: string) => req.headers[name.toLowerCase()]);
+}
+
+function attachSessionCookie(req: Request, res: Response, token: string): void {
+  const secure = isReqHttps(req);
+  const cookieOnly = reqWantsCookieOnly(req);
+  const headerVal = buildSessionCookieHeader(token, {
+    secure,
+    partitioned: secure && !cookieOnly
+  });
+  if (headerVal) res.append('Set-Cookie', headerVal);
+}
+
+function clearSessionCookies(req: Request, res: Response): void {
+  for (const headerVal of buildClearSessionCookieHeaders({ secure: isReqHttps(req) })) {
+    res.append('Set-Cookie', headerVal);
+  }
+}
+
+function sendAuthSuccess(
+  req: Request,
+  res: Response,
+  token: string,
+  payload: Record<string, unknown>,
+  status = 200
+): void {
+  attachSessionCookie(req, res, token);
+  if (reqWantsCookieOnly(req)) {
+    res.status(status).json({
+      ...payload,
+      authenticated: true,
+      sessionMode: 'cookie'
+    });
+    return;
+  }
+  res.status(status).json({
+    ...payload,
+    token
+  });
+}
+
+function resolveOptionalAuthUser(req: Request): AuthUser | null {
+  const authHeader = req.headers.authorization || '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const token = bearerToken || getSessionTokenFromCookie(req.headers.cookie);
+  if (!token) return null;
+  const payload = verifyJwt(token);
+  if (!payload) return null;
+  const user = db.prepare(
+    `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`
+  ).get(payload.sub) as AuthUser | undefined;
+  if (!user) return null;
+  const userTokenVersion = Number(user.token_version || 1);
+  const claimTokenVersion = payload.tv !== undefined && payload.tv !== null ? Number(payload.tv) : 1;
+  if (!Number.isFinite(claimTokenVersion) || claimTokenVersion !== userTokenVersion) return null;
+  const isAdminSession = Boolean(payload.role === 'admin' && isAdminUser(user));
+  return sanitizeUserForClient(user, isAdminSession) as AuthUser;
+}
+
 function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
   const authHeader = req.headers.authorization || '';
-  if (!authHeader.startsWith('Bearer ')) {
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const cookieToken = bearerToken ? '' : getSessionTokenFromCookie(req.headers.cookie);
+  const token = bearerToken || cookieToken;
+  const viaCookie = !bearerToken && Boolean(cookieToken);
+  if (!token) {
     res.status(401).json({ error: 'Sesi lu habis atau token nggak valid. Login ulang sono!' });
     return;
   }
-  const token = authHeader.slice(7).trim();
+  if (viaCookie) {
+    const host = (req.headers.host || '').split(',')[0].trim();
+    const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+    const csrfOk = hasValidCookieCsrfCheck({
+      method: req.method,
+      origin: String(req.headers.origin || ''),
+      isOriginAllowed: (orig: string) => isAllowedOriginHeaderEarly(orig.trim().replace(/\/+$/, ''), host, forwardedHost),
+      requestedWith: String(req.headers['x-requested-with'] || '')
+    });
+    if (!csrfOk) {
+      res.status(403).json({ error: 'Permintaan lintas-origin tidak terverifikasi (CSRF guard).' });
+      return;
+    }
+  }
   const payload = verifyJwt(token);
   if (!payload) {
     res.status(401).json({ error: 'Sesi lu habis atau token nggak valid. Login ulang sono!' });
@@ -2305,7 +2399,13 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
     const refreshClaims = isAdminSession
       ? { sub: user.id, email: user.email, role: 'admin', tv: userTokenVersion }
       : { sub: user.id, email: user.email, tv: userTokenVersion };
-    res.setHeader('X-Refreshed-Token', signJwt(refreshClaims));
+    const refreshed = signJwt(refreshClaims);
+    if (viaCookie || reqWantsCookieOnly(req)) {
+      attachSessionCookie(req, res, refreshed);
+    }
+    if (!reqWantsCookieOnly(req)) {
+      res.setHeader('X-Refreshed-Token', refreshed);
+    }
   }
   const sanitized = sanitizeUserForClient(user, isAdminSession) as AuthUser;
   if ((sanitized.premiumBlocked || sanitized.premium_blocked) && !isAdminSession) {
@@ -2322,6 +2422,101 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
 
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ ok: true, service: 'chat-ocong-server' });
+});
+
+app.get('/api/app/config', (req: Request, res: Response) => {
+  const optUser = resolveOptionalAuthUser(req);
+  const availablePlugins: Array<Record<string, unknown>> = [];
+  try {
+    const rows = db.prepare(
+      'SELECT id, name, version, category FROM plugin_marketplace_items WHERE is_public = 1 ORDER BY updated_at DESC LIMIT 60'
+    ).all() as Array<{ id: string; name: string; version: string; category: string }>;
+    const installedIds = new Set<string>();
+    if (optUser) {
+      const inst = db.prepare(
+        'SELECT plugin_id FROM user_installed_plugins WHERE user_id = ? AND enabled = 1'
+      ).all(optUser.id) as Array<{ plugin_id: string }>;
+      for (const r of inst) installedIds.add(String(r.plugin_id));
+    }
+    for (const r of rows) {
+      availablePlugins.push({
+        id: r.id,
+        name: r.name,
+        version: r.version,
+        category: r.category,
+        enabled: true,
+        installed: installedIds.has(String(r.id))
+      });
+    }
+  } catch {
+    // Plugin catalog table may not be populated yet
+  }
+  const payload = buildAppPlatformConfig({
+    platform: String(req.query.platform || req.headers['x-ocong-platform'] || 'web'),
+    nativeVersionCode: Number(req.query.nativeVersionCode || req.headers['x-ocong-native-version'] || 0),
+    nativeVersionName: String(req.query.nativeVersionName || ''),
+    uiVersion: String(req.query.uiVersion || ''),
+    capabilities: String(req.query.capabilities || ''),
+    user: optUser,
+    availablePlugins,
+    env: process.env
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(payload);
+});
+
+app.get('/api/app/ui-manifest', (_req: Request, res: Response) => {
+  const activeFrontendDir = fs.existsSync(path.resolve(__dirname, 'chat-ocong/frontend'))
+    ? path.resolve(__dirname, 'chat-ocong/frontend')
+    : path.resolve(__dirname, 'dist/chat-ocong-frontend');
+  const manifestFile = path.join(activeFrontendDir, 'ui-manifest.json');
+  if (!fs.existsSync(manifestFile)) {
+    res.status(404).json({ error: 'UI manifest belum tersedia.' });
+    return;
+  }
+  try {
+    const raw = fs.readFileSync(manifestFile, 'utf8');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.send(raw);
+  } catch {
+    res.status(500).json({ error: 'Gagal membaca UI manifest.' });
+  }
+});
+
+app.post('/api/auth/session-cookie', (req: Request, res: Response) => {
+  const authHeader = req.headers.authorization || '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!bearerToken) {
+    res.status(401).json({ error: 'Authorization Bearer token diperlukan.' });
+    return;
+  }
+  const payload = verifyJwt(bearerToken);
+  if (!payload) {
+    res.status(401).json({ error: 'Token sesi tidak valid.' });
+    return;
+  }
+  const user = db.prepare(
+    `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`
+  ).get(payload.sub) as AuthUser | undefined;
+  if (!user) {
+    res.status(401).json({ error: 'Akun tidak ditemukan.' });
+    return;
+  }
+  const userTokenVersion = Number(user.token_version || 1);
+  const claimTokenVersion = payload.tv !== undefined && payload.tv !== null ? Number(payload.tv) : 1;
+  if (!Number.isFinite(claimTokenVersion) || claimTokenVersion !== userTokenVersion) {
+    res.status(401).json({ error: 'Sesi sudah dicabut.' });
+    return;
+  }
+  const isAdminSession = Boolean(payload.role === 'admin' && isAdminUser(user));
+  const sanitized = sanitizeUserForClient(user, isAdminSession) as AuthUser;
+  if ((sanitized.premiumBlocked || sanitized.premium_blocked) && !isAdminSession) {
+    res.status(403).json(buildBlockedPayload(sanitized));
+    return;
+  }
+  attachSessionCookie(req, res, bearerToken);
+  res.json({ ok: true, authenticated: true, sessionMode: 'cookie', user: sanitized });
 });
 
 const MAX_APPEAL_ATTEMPTS = 3;
@@ -2681,10 +2876,9 @@ app.post('/api/register', async (req: Request, res: Response) => {
       `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`
     ).get(userId) as unknown as AuthUser;
     const token = signJwt({ sub: userId, email, tv: 1 });
-    res.status(201).json({
-      token,
+    sendAuthSuccess(req, res, token, {
       user: sanitizeUserForClient(createdUser, false)
-    });
+    }, 201);
   } catch {
     res.status(500).json({ error: 'Gagal memproses registrasi.' });
   }
@@ -2763,8 +2957,7 @@ app.post('/api/login', async (req: Request, res: Response) => {
     ).get(user.id) as unknown as AuthUser;
     const tv = Number(freshUser?.token_version || user.token_version || 1);
     const token = signJwt({ sub: user.id, email: user.email, tv });
-    res.json({
-      token,
+    sendAuthSuccess(req, res, token, {
       user: sanitizeUserForClient(freshUser, false)
     });
   } catch {
@@ -2983,10 +3176,9 @@ app.post('/api/auth/password/reset', async (req: Request, res: Response) => {
     const nextTv = Number(updatedUser?.token_version || Number(existing.token_version || 1) + 1);
     const token = signJwt({ sub: existing.id, email: existing.email, tv: nextTv });
 
-    res.json({
+    sendAuthSuccess(req, res, token, {
       ok: true,
       message: 'Password berhasil disimpan. Sekarang kamu bisa masuk dengan Email & Password maupun Google.',
-      token,
       user: sanitizeUserForClient(updatedUser, false)
     });
   } catch {
@@ -3928,9 +4120,8 @@ app.post('/api/auth/google/link', async (req: Request, res: Response) => {
 
     const tv = Number(updatedUser?.token_version || user.token_version || 1);
     const token = signJwt({ sub: user.id, email: user.email, tv });
-    res.json({
+    sendAuthSuccess(req, res, token, {
       ok: true,
-      token,
       user: sanitizeUserForClient(updatedUser, false)
     });
   } catch {
@@ -4135,11 +4326,10 @@ app.post('/api/auth/google/native', async (req: Request, res: Response) => {
       const tv = Number(refreshedUser?.token_version || user.token_version || 1);
       const token = signJwt({ sub: user.id, email: user.email, tv });
 
-      res.json({
+      sendAuthSuccess(req, res, token, {
         ok: true,
         isNewUser: false,
         mode,
-        token,
         user: sanitizeUserForClient(refreshedUser, false)
       });
       return;
@@ -4160,11 +4350,10 @@ app.post('/api/auth/google/native', async (req: Request, res: Response) => {
     ).get(newUserId) as unknown as AuthUser;
 
     const token = signJwt({ sub: newUserId, email, tv: 1 });
-    res.json({
+    sendAuthSuccess(req, res, token, {
       ok: true,
       isNewUser: true,
       mode,
-      token,
       user: sanitizeUserForClient(createdUser, false)
     });
   } catch {
@@ -4314,13 +4503,24 @@ app.post('/api/account/google/link', requireAuth, async (req: AuthedRequest, res
       ? { sub: targetRow.id, email: targetRow.email, role: 'admin', tv }
       : { sub: targetRow.id, email: targetRow.email, tv };
     const refreshedToken = signJwt(tokenClaims);
-    res.setHeader('X-Refreshed-Token', refreshedToken);
-    res.json({
-      ok: true,
-      linked: true,
-      token: refreshedToken,
-      user: sanitizeUserForClient(updatedUser, Boolean(authUser.isAdminSession))
-    });
+    attachSessionCookie(req, res, refreshedToken);
+    if (reqWantsCookieOnly(req)) {
+      res.json({
+        ok: true,
+        linked: true,
+        authenticated: true,
+        sessionMode: 'cookie',
+        user: sanitizeUserForClient(updatedUser, Boolean(authUser.isAdminSession))
+      });
+    } else {
+      res.setHeader('X-Refreshed-Token', refreshedToken);
+      res.json({
+        ok: true,
+        linked: true,
+        token: refreshedToken,
+        user: sanitizeUserForClient(updatedUser, Boolean(authUser.isAdminSession))
+      });
+    }
   } catch {
     res.status(500).json({ error: 'Gagal menghubungkan akun Google.' });
   }
@@ -4414,10 +4614,9 @@ app.post('/api/admin/setup', async (req: Request, res: Response) => {
 
     const tv = Number(createdUser?.token_version || 1);
     const token = signJwt({ sub: userId, email, role: 'admin', tv });
-    res.status(201).json({
-      token,
+    sendAuthSuccess(req, res, token, {
       user: sanitizeUserForClient(createdUser, true)
-    });
+    }, 201);
   } catch {
     res.status(500).json({ error: 'Gagal menyimpan akun Admin.' });
   }
@@ -4510,8 +4709,7 @@ app.post('/api/admin/login', async (req: Request, res: Response) => {
     ).get(user.id) as unknown as AuthUser;
     const tv = Number(freshUser?.token_version || user.token_version || 1);
     const token = signJwt({ sub: user.id, email: user.email, role: 'admin', tv });
-    res.json({
-      token,
+    sendAuthSuccess(req, res, token, {
       user: sanitizeUserForClient(freshUser, true)
     });
   } catch {
@@ -4519,7 +4717,8 @@ app.post('/api/admin/login', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/logout', (_req: Request, res: Response) => {
+app.post('/api/logout', (req: Request, res: Response) => {
+  clearSessionCookies(req, res);
   res.json({ ok: true, message: 'Logout berhasil.' });
 });
 
@@ -5630,16 +5829,21 @@ app.patch('/api/account', requireAuth, async (req: AuthedRequest, res: Response)
       ? { sub: updated.id, email: updated.email, role: 'admin', tv }
       : { sub: updated.id, email: updated.email, tv };
     rotatedToken = signJwt(claims);
-    res.setHeader('X-Refreshed-Token', rotatedToken);
+    attachSessionCookie(req, res, rotatedToken);
+    if (!reqWantsCookieOnly(req)) {
+      res.setHeader('X-Refreshed-Token', rotatedToken);
+    }
   }
+  const cookieOnly = reqWantsCookieOnly(req);
   res.json({
-    ...(rotatedToken ? { token: rotatedToken } : {}),
+    ...(rotatedToken && !cookieOnly ? { token: rotatedToken } : {}),
     user: sanitizeUserForClient(updated, Boolean(user.isAdminSession))
   });
 });
 
 app.delete('/api/account', requireAuth, (req: AuthedRequest, res: Response) => {
   db.prepare('DELETE FROM users WHERE id = ?').run(req.authUser!.id);
+  clearSessionCookies(req, res);
   res.json({ ok: true });
 });
 
@@ -14272,7 +14476,17 @@ const frontendDir = fs.existsSync(path.resolve(__dirname, 'chat-ocong/frontend')
   ? path.resolve(__dirname, 'chat-ocong/frontend')
   : path.resolve(__dirname, 'dist/chat-ocong-frontend');
 
-app.use(express.static(frontendDir, { index: 'index.html' }));
+app.use(express.static(frontendDir, {
+  index: 'index.html',
+  setHeaders(res, filePath) {
+    const base = path.basename(filePath);
+    if (base === 'ui-manifest.json') {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    } else if (base.endsWith('.html')) {
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    }
+  }
+}));
 
 app.get('*', (req: Request, res: Response) => {
   if (req.path.startsWith('/api/')) {
@@ -14350,7 +14564,8 @@ server.on('upgrade', (req, socket, head) => {
     const authHeader = String(req.headers.authorization || '');
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const queryToken = String(parsedUrl.searchParams.get('token') || '').trim();
-    const token = bearerToken || queryToken;
+    const cookieToken = getSessionTokenFromCookie(req.headers.cookie);
+    const token = bearerToken || queryToken || cookieToken;
     const payload = verifyJwt(token);
     if (!payload) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');

@@ -112,9 +112,18 @@
     return mapped;
   }
 
+  function isHybridCookieMode() {
+    return Boolean(window.OcongHybrid && typeof window.OcongHybrid.isNative === 'function' && window.OcongHybrid.isNative());
+  }
+
+  if (isHybridCookieMode()) {
+    try { localStorage.removeItem(JWT_STORAGE_KEY); } catch {}
+  }
+
   // Application State
   const state = {
-    token: localStorage.getItem(JWT_STORAGE_KEY) || '',
+    token: isHybridCookieMode() ? '' : (localStorage.getItem(JWT_STORAGE_KEY) || ''),
+    isAuthenticated: false,
     user: null,
     settings: {
       theme: 'dark',
@@ -548,12 +557,20 @@
   }
 
   function apiUrl(path) {
-    return `${CONFIG.API_BASE_URL || ''}${path}`;
+    const base = window.OcongHybrid?.getApiBaseUrl?.() || CONFIG.API_BASE_URL || '';
+    return `${base}${path}`;
   }
 
   function persistToken(token) {
+    if (isHybridCookieMode()) {
+      state.token = '';
+      state.isAuthenticated = true;
+      try { localStorage.removeItem(JWT_STORAGE_KEY); } catch {}
+      return;
+    }
     if (!token) return;
     state.token = token;
+    state.isAuthenticated = true;
     try {
       localStorage.setItem(JWT_STORAGE_KEY, token);
     } catch {
@@ -563,6 +580,12 @@
 
   function persistUser(user) {
     state.user = user || null;
+    if (user) {
+      state.isAuthenticated = true;
+      window.OcongHybrid?.auth?.syncSession?.(user);
+    } else if (isHybridCookieMode()) {
+      state.isAuthenticated = false;
+    }
     try {
       if (user) {
         localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
@@ -584,17 +607,19 @@
   }
 
   async function apiFetch(path, options = {}) {
-    const headers = new Headers(options.headers || {});
-    if (state.token) {
-      headers.set('Authorization', `Bearer ${state.token}`);
+    const fetchOpts = window.OcongHybrid?.buildAuthFetchOptions
+      ? window.OcongHybrid.buildAuthFetchOptions(options, state.token)
+      : { ...options, headers: new Headers(options.headers || {}) };
+    if (!window.OcongHybrid?.buildAuthFetchOptions && state.token) {
+      fetchOpts.headers.set('Authorization', `Bearer ${state.token}`);
     }
-    if (options.body && typeof options.body === 'string' && !headers.has('Content-Type')) {
-      headers.set('Content-Type', 'application/json');
+    if (options.body && typeof options.body === 'string' && !fetchOpts.headers.has('Content-Type')) {
+      fetchOpts.headers.set('Content-Type', 'application/json');
     }
 
-    const res = await fetch(apiUrl(path), { ...options, headers });
+    const res = await fetch(apiUrl(path), fetchOpts);
     const refreshedToken = res.headers.get('X-Refreshed-Token');
-    if (refreshedToken) {
+    if (refreshedToken && !isHybridCookieMode()) {
       persistToken(refreshedToken);
     }
 
@@ -606,7 +631,9 @@
       path.startsWith('/api/admin/login') ||
       path.startsWith('/api/admin/setup');
     if (res.status === 401 && !isAuthEndpoint) {
-      handleForceLogout('Sesi lu ditolak server. Login ulang dulu ya!');
+      if (!options.silentUnauthorized) {
+        handleForceLogout('Sesi lu ditolak server. Login ulang dulu ya!');
+      }
       const err = new Error('Unauthorized');
       err.status = 401;
       err.isUnauthorized = true;
@@ -1726,6 +1753,7 @@
     const theme = state.settings.theme === 'light' ? 'light' : 'dark';
     document.body.setAttribute('data-theme', theme);
     document.documentElement.classList.toggle('dark', theme === 'dark');
+    window.OcongHybrid?.app?.setTheme?.(theme);
 
     const darkSheet = $('hljs-theme-dark');
     const lightSheet = $('hljs-theme-light');
@@ -2111,21 +2139,33 @@
     el.byokTestBtn.disabled = true;
     el.byokTestBtn.textContent = 'Menguji...';
     try {
-      const res = await fetch(apiUrl('/api/account/ai-provider/test'), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${state.token}`
-        },
-        body: JSON.stringify({
-          providerId,
-          baseUrl,
-          modelId,
-          apiKey: apiKey || undefined
-        })
-      });
+      const testFetchInit = window.OcongHybrid?.buildAuthFetchOptions
+        ? window.OcongHybrid.buildAuthFetchOptions({
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              providerId,
+              baseUrl,
+              modelId,
+              apiKey: apiKey || undefined
+            })
+          }, state.token)
+        : {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${state.token}`
+            },
+            body: JSON.stringify({
+              providerId,
+              baseUrl,
+              modelId,
+              apiKey: apiKey || undefined
+            })
+          };
+      const res = await fetch(apiUrl('/api/account/ai-provider/test'), testFetchInit);
       const refreshedToken = res.headers.get('X-Refreshed-Token');
-      if (refreshedToken) {
+      if (refreshedToken && !isHybridCookieMode()) {
         persistToken(refreshedToken);
       }
       if (res.status === 401) {
@@ -2644,7 +2684,9 @@
       // Ignore storage errors
     }
     state.token = '';
+    state.isAuthenticated = false;
     state.user = null;
+    window.OcongHybrid?.auth?.logout?.();
     state.conversations = [];
     state.messages = [];
     state.activeConversationId = null;
@@ -2727,6 +2769,7 @@
       // Ignore storage errors
     }
     state.token = '';
+    state.isAuthenticated = false;
     state.user = null;
     state.conversations = [];
     state.messages = [];
@@ -2806,16 +2849,27 @@
       return;
     }
 
-    if (!state.token) {
+    let nativeCachedUser = null;
+    if (isHybridCookieMode()) {
+      try {
+        const prep = await window.OcongHybrid.auth.prepareSession();
+        nativeCachedUser = prep?.cachedUser || null;
+      } catch {
+        nativeCachedUser = null;
+      }
+    }
+
+    if (!state.token && !isHybridCookieMode()) {
       el.authScreen.classList.remove('hidden');
       el.appShell.classList.add('hidden');
       if (el.adminShell) el.adminShell.classList.add('hidden');
       if (isAdminEntry) setAuthMode('admin');
+      window.OcongHybrid?.app?.markUiReady?.();
       return;
     }
 
-    const fetchMe = async () => {
-      const data = await apiFetch('/api/me');
+    const fetchMe = async (silentUnauth = false) => {
+      const data = await apiFetch('/api/me', silentUnauth ? { silentUnauthorized: true } : {});
       if (data.user && data.user.premiumBlocked && !data.user.isAdminSession) {
         enterBlockedScreen(data.user.premiumBlockedReason, data.user.email);
         return;
@@ -2830,31 +2884,52 @@
     };
 
     try {
-      await fetchMe();
+      await fetchMe(isHybridCookieMode());
     } catch (err) {
+      if (err && err.isUnauthorized && isHybridCookieMode()) {
+        state.isAuthenticated = false;
+        el.authScreen.classList.remove('hidden');
+        el.appShell.classList.add('hidden');
+        if (el.adminShell) el.adminShell.classList.add('hidden');
+        if (isAdminEntry) setAuthMode('admin');
+        window.OcongHybrid?.app?.markUiReady?.();
+        return;
+      }
       if (err && (err.isUnauthorized || err.isBlocked)) {
+        window.OcongHybrid?.app?.markUiReady?.();
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, 750));
       try {
-        await fetchMe();
+        await fetchMe(isHybridCookieMode());
       } catch (retryErr) {
-        if (retryErr && (retryErr.isUnauthorized || retryErr.isBlocked)) {
+        if (retryErr && retryErr.isUnauthorized && isHybridCookieMode()) {
+          state.isAuthenticated = false;
+          el.authScreen.classList.remove('hidden');
+          el.appShell.classList.add('hidden');
+          if (el.adminShell) el.adminShell.classList.add('hidden');
+          if (isAdminEntry) setAuthMode('admin');
+          window.OcongHybrid?.app?.markUiReady?.();
           return;
         }
-        const cachedUser = readCachedUser();
+        if (retryErr && (retryErr.isUnauthorized || retryErr.isBlocked)) {
+          window.OcongHybrid?.app?.markUiReady?.();
+          return;
+        }
+        const cachedUser = readCachedUser() || nativeCachedUser;
         if (cachedUser) {
           if (cachedUser.premiumBlocked && !cachedUser.isAdminSession) {
             enterBlockedScreen(cachedUser.premiumBlockedReason, cachedUser.email);
             return;
           }
           state.user = cachedUser;
+          state.isAuthenticated = true;
           if (cachedUser.isAdminSession) {
             await enterAdminPortal();
           } else {
             await enterAuthenticatedApp();
           }
-          showToast('Server lagi sibuk/restart, sesi login lu tetap aman.', 'info');
+          showToast('Server lagi sibuk/offline, sesi login lu tetap aman.', 'info');
         } else {
           el.authScreen.classList.remove('hidden');
           el.appShell.classList.add('hidden');
@@ -2863,6 +2938,7 @@
         }
       }
     }
+    window.OcongHybrid?.app?.markUiReady?.();
   }
 
   async function enterAdminPortal() {
@@ -2891,6 +2967,9 @@
     ]);
     window.OcongPlugins?.refreshSlashCommands?.().catch(() => {});
     renderMessages();
+    window.OcongHybrid?.loadDynamicConfig?.().catch(() => {});
+    window.OcongHybrid?.app?.markUiReady?.();
+    window.OcongHybrid?.app?.flushPendingActions?.();
   }
 
   async function loadSharedConversation(shareToken) {
@@ -3066,6 +3145,14 @@
   }
 
   async function copyToClipboard(text) {
+    if (window.OcongHybrid?.isNative?.() && window.OcongHybrid?.hasCapability?.('clipboard')) {
+      try {
+        await window.OcongHybrid.clipboard.writeText(text);
+        return;
+      } catch {
+        // Fallback to web clipboard
+      }
+    }
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -3079,6 +3166,12 @@
   }
 
   function downloadTextFile(filename, content) {
+    if (window.OcongHybrid?.isNative?.() && window.OcongHybrid?.hasCapability?.('fileDownload')) {
+      window.OcongHybrid.app.downloadFile(filename, content, 'text/plain;charset=utf-8').catch(() => {
+        showToast('Gagal menyimpan file ke penyimpanan perangkat.', 'error');
+      });
+      return;
+    }
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -4717,12 +4810,20 @@
 
     try {
       armClientStallWatchdog();
+      const chatFetchInit = window.OcongHybrid?.buildAuthFetchOptions
+        ? window.OcongHybrid.buildAuthFetchOptions({
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+          }, state.token)
+        : {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${state.token}`
+            }
+          };
       const res = await fetch(apiUrl('/api/chat'), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${state.token}`
-        },
+        ...chatFetchInit,
         body: JSON.stringify({
           conversationId: state.activeConversationId,
           projectId: state.activeWorkspaceProjectId || undefined,
@@ -5365,7 +5466,9 @@
       const xhr = new XMLHttpRequest();
       if (entryRef) entryRef._xhr = xhr;
       xhr.open('POST', apiUrl('/api/upload'));
-      if (state.token) {
+      if (window.OcongHybrid?.applyXhrAuth) {
+        window.OcongHybrid.applyXhrAuth(xhr, state.token);
+      } else if (state.token) {
         xhr.setRequestHeader('Authorization', `Bearer ${state.token}`);
       }
       xhr.setRequestHeader('Content-Type', 'application/octet-stream');
@@ -5890,8 +5993,24 @@
     updateCameraControlsUI('live');
   }
 
-  function openCameraModal(initialMode = 'photo') {
-    cameraState.mode = initialMode === 'video' ? 'video' : 'photo';
+  async function openCameraModal(initialMode = 'photo') {
+    const mode = initialMode === 'video' ? 'video' : 'photo';
+    if (window.OcongHybrid?.isNative?.() && window.OcongHybrid?.hasCapability?.('camera')) {
+      try {
+        const captured = await window.OcongHybrid.camera.capture(mode);
+        if (captured) {
+          await processUploadedFiles([captured]);
+        }
+        return;
+      } catch (err) {
+        if (err?.code === 'PERMISSION_DENIED') {
+          showToast(err.message || 'Izin kamera ditolak.', 'error');
+          return;
+        }
+        // Fall through to web camera overlay if native capture is unavailable
+      }
+    }
+    cameraState.mode = mode;
     document.querySelectorAll('.camera-tab').forEach((btn) => {
       const active = btn.dataset.camMode === cameraState.mode;
       btn.classList.toggle('active', active);
@@ -7466,7 +7585,47 @@
     el.chatInput.style.height = `${Math.min(200, el.chatInput.scrollHeight)}px`;
   }
 
+  let nativeVoiceBound = false;
+  function bindNativeVoiceEvents() {
+    if (nativeVoiceBound || !window.OcongHybrid?.on) return;
+    nativeVoiceBound = true;
+    window.OcongHybrid.on('voice:state', (d) => {
+      const listening = Boolean(d?.listening);
+      state.isRecording = listening;
+      el.micBtn?.classList.toggle('recording', listening);
+    });
+    window.OcongHybrid.on('voice:result', (d) => {
+      const transcript = String(d?.text || '').trim();
+      if (transcript && el.chatInput) {
+        el.chatInput.value = el.chatInput.value ? `${el.chatInput.value} ${transcript}` : transcript;
+        autoResizeTextarea();
+      }
+      state.isRecording = false;
+      el.micBtn?.classList.remove('recording');
+    });
+    window.OcongHybrid.on('voice:error', (d) => {
+      state.isRecording = false;
+      el.micBtn?.classList.remove('recording');
+      if (d?.message && d?.code !== 'CANCELLED') {
+        showToast(String(d.message), 'error');
+      }
+    });
+  }
+
   function toggleSpeechRecognition() {
+    if (window.OcongHybrid?.isNative?.() && window.OcongHybrid?.hasCapability?.('voice')) {
+      bindNativeVoiceEvents();
+      if (state.isRecording) {
+        window.OcongHybrid.voice.stop().catch(() => {});
+        return;
+      }
+      const activeAiLang = String(state.aiLanguage || '').trim();
+      const locale = (activeAiLang && activeAiLang !== 'automatic') ? activeAiLang : (navigator.language || 'id-ID');
+      window.OcongHybrid.voice.start(locale).catch((err) => {
+        showToast(err?.message || 'Gagal memulai input suara native.', 'error');
+      });
+      return;
+    }
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
       showToast('Browser Anda belum mendukung input suara (Web Speech API).', 'error');
@@ -8007,7 +8166,7 @@
           closeModal('forgot-password-modal');
           if (el.loginEmail) el.loginEmail.value = email;
           if (el.loginPassword) el.loginPassword.value = '';
-          if (data.token && data.user) {
+          if ((data.token || data.authenticated || isHybridCookieMode()) && data.user) {
             clearBlockedLockout();
             persistToken(data.token);
             persistUser(data.user);
@@ -8033,7 +8192,8 @@
       closeGraceTimer: null,
       triggerBtn: null,
       pendingLinkToken: '',
-      pendingLinkEmail: ''
+      pendingLinkEmail: '',
+      pendingNativeLink: false
     };
 
     function resetGoogleAuthUiState() {
@@ -8071,6 +8231,7 @@
     function openGoogleLinkModal(payload) {
       googleAuthFlow.pendingLinkToken = String(payload.linkToken || '');
       googleAuthFlow.pendingLinkEmail = String(payload.email || '');
+      googleAuthFlow.pendingNativeLink = Boolean(payload.nativeLink);
       if (el.googleLinkError) {
         el.googleLinkError.textContent = '';
         el.googleLinkError.classList.add('hidden');
@@ -8153,6 +8314,59 @@
       if (googleAuthFlow.active) return;
       const isSettingsLink = mode === 'link';
       if (!isSettingsLink && el.authError) el.authError.classList.add('hidden');
+
+      if (window.OcongHybrid?.isNative?.() && window.OcongHybrid?.hasCapability?.('googleSignIn')) {
+        googleAuthFlow.active = true;
+        googleAuthFlow.mode = isSettingsLink ? 'link' : (mode === 'register' ? 'register' : 'login');
+        googleAuthFlow.triggerBtn = triggerBtn || null;
+        if (triggerBtn) setBtnLoading(triggerBtn, true);
+        try {
+          const res = await window.OcongHybrid.auth.signInWithGoogle({
+            mode: mode === 'register' ? 'register' : 'login',
+            intent: isSettingsLink ? 'link' : 'login'
+          });
+          if (res?.cancelled) return;
+          if (res?.blocked) {
+            enterBlockedScreen(res.blockedReason || res.error, res.email || '');
+            return;
+          }
+          if (res?.requiresLink) {
+            openGoogleLinkModal({
+              nativeLink: true,
+              email: res.email || '',
+              googleName: res.googleName || '',
+              avatarUrl: res.avatarUrl || ''
+            });
+            return;
+          }
+          if (res?.ok && res?.linked && res?.user) {
+            persistUser(res.user);
+            updateUserUI();
+            showToast('Akun Google berhasil dihubungkan! Kedua metode login kini aktif.', 'success');
+            return;
+          }
+          if (res?.ok && res?.user) {
+            clearBlockedLockout();
+            persistUser(res.user);
+            await enterAuthenticatedApp();
+            showToast(res.isNewUser ? 'Akun Google berhasil dibuat & masuk!' : 'Berhasil masuk dengan Google!', 'success');
+            return;
+          }
+          const errMsg = res?.error || 'Autentikasi Google gagal.';
+          if (isSettingsLink) showToast(errMsg, 'error');
+          else showAuthError(errMsg);
+        } catch (err) {
+          const errMsg = err?.message || 'Autentikasi Google gagal.';
+          if (err?.code !== 'CANCELLED') {
+            if (isSettingsLink) showToast(errMsg, 'error');
+            else showAuthError(errMsg);
+          }
+        } finally {
+          resetGoogleAuthUiState();
+          if (triggerBtn) setBtnLoading(triggerBtn, false);
+        }
+        return;
+      }
 
       const width = 500;
       const height = 640;
@@ -8277,15 +8491,18 @@
         }
         setBtnLoading(el.googleLinkSubmitBtn, true);
         try {
-          const data = await apiFetch('/api/auth/google/link', {
-            method: 'POST',
-            body: JSON.stringify({
-              linkToken: googleAuthFlow.pendingLinkToken,
-              password
-            })
-          });
+          const data = googleAuthFlow.pendingNativeLink && window.OcongHybrid?.isNative?.()
+            ? await window.OcongHybrid.auth.completeGoogleLink(password)
+            : await apiFetch('/api/auth/google/link', {
+                method: 'POST',
+                body: JSON.stringify({
+                  linkToken: googleAuthFlow.pendingLinkToken,
+                  password
+                })
+              });
           googleAuthFlow.pendingLinkToken = '';
           googleAuthFlow.pendingLinkEmail = '';
+          googleAuthFlow.pendingNativeLink = false;
           if (el.googleLinkPassword) el.googleLinkPassword.value = '';
           closeModal('google-link-modal');
           clearBlockedLockout();
@@ -8407,6 +8624,7 @@
     }
     el.logoutBtn.addEventListener('click', async () => {
       await apiFetch('/api/logout', { method: 'POST' }).catch(() => {});
+      await window.OcongHybrid?.auth?.logout?.();
       handleForceLogout();
     });
 
@@ -8969,6 +9187,7 @@
     el.settingsLogoutBtn.addEventListener('click', async () => {
       closeModal('settings-modal');
       await apiFetch('/api/logout', { method: 'POST' }).catch(() => {});
+      await window.OcongHybrid?.auth?.logout?.();
       handleForceLogout();
     });
 
@@ -8976,6 +9195,7 @@
       showConfirm('Hapus Akun Permanen?', 'Semua percakapan, memory, dan data akun lu akan dihapus selamanya.', async () => {
         try {
           await apiFetch('/api/account', { method: 'DELETE' });
+          await window.OcongHybrid?.auth?.logout?.();
           closeModal('settings-modal');
           handleForceLogout('Akun lu sudah dihapus.');
         } catch (err) {
@@ -9032,6 +9252,7 @@
     if (el.adminLogoutBtn) {
       el.adminLogoutBtn.addEventListener('click', async () => {
         await apiFetch('/api/logout', { method: 'POST' }).catch(() => {});
+        await window.OcongHybrid?.auth?.logout?.();
         handleForceLogout();
       });
     }
@@ -9243,6 +9464,7 @@
     apiUrl,
     getState: () => state,
     getToken: () => state.token,
+    isAuthenticated: () => Boolean(state.isAuthenticated || state.token || (isHybridCookieMode() && state.user)),
     getUser: () => state.user,
     isByokActive: isByokCurrentlyActive,
     getByokConfig: () => state.byokConfig,
@@ -9312,7 +9534,26 @@
     },
     handleChatPaste,
     extractClipboardFiles,
-    processUploadedFiles
+    processUploadedFiles,
+    loadSharedConversation,
+    handleHardwareBack: () => {
+      if (closeActiveCustomSelect?.({ restoreFocus: false })) return true;
+      if (closePopoversAndMenus?.()) return true;
+      if (closeTopModal?.()) return true;
+      if (window.OcongPlugins?.isEcosystemOpen?.()) {
+        window.OcongPlugins.closeEcosystemViews?.();
+        return true;
+      }
+      if (el.workspaceShell && !el.workspaceShell.classList.contains('hidden')) {
+        leaveWorkspaceView();
+        return true;
+      }
+      if (el.appShell && el.appShell.classList.contains('mobile-sidebar-open')) {
+        closeMobileSidebar();
+        return true;
+      }
+      return false;
+    }
   };
 
   // Initialize

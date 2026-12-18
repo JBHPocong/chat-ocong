@@ -110,6 +110,7 @@ data class AuthUiState(
   val isTestingByok: Boolean = false,
   val byokStatusMessage: String? = null,
   val byokStatusIsError: Boolean = false,
+  val byokConfigSavedVersion: Int = 0,
   // Blocked & Appeal
   val blockedState: BlockedUiState = BlockedUiState(),
 )

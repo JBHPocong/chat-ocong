@@ -8548,4 +8548,84 @@ body[data-theme="light"] .eco-compat-item.is-partial span {
   }
 }
 
+/* Hybrid Android Host Banners (Update, Compatibility, Offline) */
+.ocong-hybrid-banner-stack {
+  position: fixed;
+  top: env(safe-area-inset-top, 0px);
+  left: 0;
+  right: 0;
+  z-index: 11000;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  pointer-events: none;
+}
+
+.ocong-hybrid-banner-stack:empty {
+  display: none;
+}
+
+.ocong-hybrid-banner {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
+  background: var(--bg-elevated, #1a1d24);
+  color: var(--text-primary, #f3f4f6);
+  font-size: 0.85rem;
+  line-height: 1.35;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.ocong-hybrid-banner.is-danger {
+  border-color: rgba(239, 68, 68, 0.55);
+  background: rgba(127, 29, 29, 0.94);
+  color: #fee2e2;
+}
+
+.ocong-hybrid-banner.is-warn {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(120, 53, 15, 0.94);
+  color: #fef3c7;
+}
+
+.ocong-hybrid-banner.is-info {
+  border-color: rgba(99, 102, 241, 0.55);
+  background: var(--bg-elevated, #1e2230);
+}
+
+.ocong-hybrid-banner.is-offline {
+  border-color: rgba(148, 163, 184, 0.4);
+}
+
+.ocong-hybrid-banner-text {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.ocong-hybrid-banner-btn {
+  border: none;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  background: var(--accent, #6366f1);
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.ocong-hybrid-banner-btn.is-secondary {
+  background: transparent;
+  border: 1px solid currentColor;
+  color: inherit;
+}
+
+
 

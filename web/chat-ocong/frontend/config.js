@@ -18,6 +18,10 @@
   global.CHAT_OCONG_CONFIG = Object.freeze({
     APP_NAME: 'Chat Ocong',
     AI_NAME: 'Ocong AI',
+    UI_VERSION: '2026.12.18-hybrid.1',
+    API_VERSION: '2.0.0',
+    FEATURE_COMPAT_VERSION: 2,
+    OFFICIAL_WEB_ORIGIN: 'https://chat-ocongai.netlify.app',
     BRAND_ASSETS: Object.freeze({
       MAIN_LOGO: 'assets/images/ocong-logo.png',
       AVATAR_LOGO: 'assets/images/ocong-logo.png',

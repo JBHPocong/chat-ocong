@@ -1327,14 +1327,21 @@
 
     try {
       const url = bridge().apiUrl(`/api/mcp/servers/${encodeURIComponent(eco.activeToolTest.serverId)}/tools/${encodeURIComponent(eco.activeToolTest.tool.name)}/invoke`);
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${bridge().getToken()}`
-        },
-        body: JSON.stringify({ args: parsedArgs, confirmed })
-      });
+      const invokeOpts = window.OcongHybrid?.buildAuthFetchOptions
+        ? window.OcongHybrid.buildAuthFetchOptions({
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ args: parsedArgs, confirmed })
+          }, bridge().getToken())
+        : {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${bridge().getToken()}`
+            },
+            body: JSON.stringify({ args: parsedArgs, confirmed })
+          };
+      const res = await fetch(url, invokeOpts);
       const json = await res.json().catch(() => ({}));
 
       if (res.status === 409 && json.confirmationRequired) {
@@ -1368,7 +1375,7 @@
 
   async function refreshSlashCommands(projectId = '') {
     const b = bridge();
-    if (!b?.getToken?.()) return;
+    if (!b?.isAuthenticated?.() && !b?.getToken?.()) return;
     try {
       const activePid = projectId || b.getState?.()?.activeWorkspaceProjectId || '';
       const q = activePid ? `?projectId=${encodeURIComponent(activePid)}` : '';

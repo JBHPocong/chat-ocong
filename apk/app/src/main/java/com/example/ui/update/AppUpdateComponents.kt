@@ -3,6 +3,9 @@ package com.example.ui.update
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,6 +53,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ShellUpdateBanner(
   state: AppUpdateUiState,
@@ -101,7 +105,7 @@ fun ShellUpdateBanner(
           )
         }
         Text(
-          text = "v${update.installedVersionName} → v${update.metadata.versionName}",
+          text = "${formatVersionTag(update.installedVersionName)} → ${formatVersionTag(update.metadata.versionName)}",
           style = MaterialTheme.typography.labelMedium,
           fontWeight = FontWeight.SemiBold,
           color = ocongColors.textPrimary,
@@ -149,17 +153,17 @@ fun ShellUpdateBanner(
         )
       }
 
-      Row(
+      FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         if (state.status == AppUpdateStatus.DOWNLOADING) {
           OutlinedButton(
             onClick = onCancelDownload,
             modifier = Modifier.heightIn(min = 40.dp).testTag("shell_update_cancel_btn"),
           ) {
-            Text("Batal")
+            Text("Batal", maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
         } else {
           Button(
@@ -168,11 +172,14 @@ fun ShellUpdateBanner(
             modifier = Modifier.heightIn(min = 40.dp).testTag("shell_update_now_btn"),
           ) {
             Text(
-              when {
-                needsPermission -> "Izinkan & Pasang"
-                isReady -> "Pasang Sekarang"
-                else -> "Update Sekarang"
-              },
+              text =
+                when {
+                  needsPermission -> "Izinkan & Pasang"
+                  isReady -> "Pasang Sekarang"
+                  else -> "Update Sekarang"
+                },
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           }
         }
@@ -180,7 +187,7 @@ fun ShellUpdateBanner(
           onClick = onOpenReleaseNotes,
           modifier = Modifier.heightIn(min = 40.dp).testTag("shell_update_notes_btn"),
         ) {
-          Text("Catatan Rilis")
+          Text("Catatan Rilis", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
     }
@@ -246,7 +253,7 @@ fun AppUpdateSettingsCard(
               color = ocongColors.textPrimary,
             )
             Text(
-              text = "Versi terpasang: v${state.installedVersionName} (Build ${state.installedVersionCode})",
+              text = "Versi terpasang: ${formatVersionTag(state.installedVersionName)} (Build ${state.installedVersionCode})",
               style = MaterialTheme.typography.labelSmall,
               color = ocongColors.textSecondary,
             )
@@ -313,7 +320,7 @@ fun AppUpdateSettingsCard(
             verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
             Text(
-              text = "Versi terbaru: v${update.metadata.versionName} (Build ${update.metadata.versionCode})",
+              text = "Versi terbaru: ${formatVersionTag(update.metadata.versionName)} (Build ${update.metadata.versionCode})",
               style = MaterialTheme.typography.bodySmall,
               fontWeight = FontWeight.SemiBold,
               color = ocongColors.textPrimary,
@@ -359,10 +366,18 @@ fun AppUpdateSettingsCard(
       }
 
       if (!state.statusMessage.isNullOrBlank() && !isDownloading && !isVerifying && (state.showManualFeedback || state.isError || isReady || needsPermission)) {
+        val (bannerBg, bannerBorder) =
+          when {
+            state.isError -> ocongColors.dangerBg to ocongColors.danger
+            state.isOfflineError || needsPermission -> ocongColors.warningBg to ocongColors.warning
+            isChecking || state.status == AppUpdateStatus.AVAILABLE ->
+              ocongColors.indigoActiveBg to ocongColors.indigoActiveBorder
+            else -> ocongColors.emeraldBg to ocongColors.emerald.copy(alpha = 0.5f)
+          }
         Surface(
           shape = RoundedCornerShape(8.dp),
-          color = if (state.isError) ocongColors.dangerBg else ocongColors.emeraldBg,
-          border = BorderStroke(1.dp, if (state.isError) ocongColors.danger else ocongColors.emerald.copy(alpha = 0.5f)),
+          color = bannerBg,
+          border = BorderStroke(1.dp, bannerBorder),
         ) {
           Text(
             text = state.statusMessage,
@@ -381,14 +396,16 @@ fun AppUpdateSettingsCard(
           if (isDownloading) {
             OutlinedButton(
               onClick = onCancelDownload,
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
               modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_update_cancel_btn"),
             ) {
-              Text("Batalkan Unduhan")
+              Text("Batalkan Unduhan", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
           } else {
             Button(
               onClick = onUpdateNow,
               enabled = !isVerifying && (!state.isOfflineError || isReady || needsPermission || isOnline),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
               modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_update_now_btn"),
             ) {
               Icon(
@@ -398,23 +415,27 @@ fun AppUpdateSettingsCard(
               )
               Spacer(modifier = Modifier.width(6.dp))
               Text(
-                when {
-                  needsPermission -> "Izinkan & Pasang"
-                  isReady -> "Pasang Sekarang"
-                  state.isError -> "Coba Lagi"
-                  else -> "Update Sekarang"
-                },
+                text =
+                  when {
+                    needsPermission -> "Izinkan & Pasang"
+                    isReady -> "Pasang Sekarang"
+                    state.isError -> "Coba Lagi"
+                    else -> "Update Sekarang"
+                  },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
             }
           }
 
           OutlinedButton(
             onClick = onOpenReleaseNotes,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             modifier = Modifier.heightIn(min = 48.dp).testTag("settings_update_notes_btn"),
           ) {
             Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Changelog")
+            Text("Changelog", maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
         }
       }
@@ -463,8 +484,8 @@ fun ReleaseNotesDialog(
 
   OcongAdaptiveDialog(
     onDismissRequest = onDismiss,
-    title = "Catatan Rilis v${meta.versionName}",
-    subtitle = "Versi terpasang: v${update.installedVersionName} (Build ${update.installedVersionCode}) → Terbaru: Build ${meta.versionCode}",
+    title = "Catatan Rilis ${formatVersionTag(meta.versionName)}",
+    subtitle = "Versi terpasang: ${formatVersionTag(update.installedVersionName)} (Build ${update.installedVersionCode}) → Terbaru: Build ${meta.versionCode}",
     actions = {
       TextButton(
         onClick = onDismiss,
@@ -545,7 +566,7 @@ fun MandatoryUpdateDialog(
   OcongAdaptiveDialog(
     onDismissRequest = onMinimizeToBanner,
     title = "Pembaruan Wajib Tersedia",
-    subtitle = "Versi v${update.metadata.versionName} diperlukan untuk kompatibilitas penuh. Data lokal & login kamu tetap aman tersimpan.",
+    subtitle = "Versi ${formatVersionTag(update.metadata.versionName)} diperlukan untuk kompatibilitas penuh. Data lokal & login kamu tetap aman tersimpan.",
     actions = {
       if (isDownloading) {
         TextButton(onClick = onCancelDownload, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -568,7 +589,7 @@ fun MandatoryUpdateDialog(
   ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Text(
-        text = "Terpasang: v${update.installedVersionName} (Build ${update.installedVersionCode}) • Terbaru: v${update.metadata.versionName} (Build ${update.metadata.versionCode})",
+        text = "Terpasang: ${formatVersionTag(update.installedVersionName)} (Build ${update.installedVersionCode}) • Terbaru: ${formatVersionTag(update.metadata.versionName)} (Build ${update.metadata.versionCode})",
         style = MaterialTheme.typography.bodySmall,
         color = ocongColors.textSecondary,
       )
@@ -637,6 +658,11 @@ internal fun formatBytes(bytes: Long): String {
     bytes >= kb -> String.format(Locale.US, "%.0f KB", bytes / kb)
     else -> "$bytes B"
   }
+}
+
+private fun formatVersionTag(versionName: String): String {
+  val clean = versionName.trim().removePrefix("v").removePrefix("V")
+  return "v${clean.ifBlank { "0" }}"
 }
 
 private fun formatCheckedTime(epochMs: Long): String {

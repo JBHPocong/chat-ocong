@@ -11,6 +11,9 @@ import com.example.data.repository.AppUpdateRepository
 import com.example.data.repository.DownloadAndVerifyOutcome
 import com.example.data.repository.UpdateCheckOutcome
 import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +23,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface InstallPromptEvent {
   data class LaunchInstaller(val apkFile: File) : InstallPromptEvent
@@ -46,6 +50,7 @@ class AppUpdateViewModel(
 
   private var checkJob: Job? = null
   private var downloadJob: Job? = null
+  private var installJob: Job? = null
   private var lastBackgroundedAtMs: Long = 0L
   private var pendingInstallAfterPermissionGrant: Boolean = false
   private var lastCanRequestInstalls: Boolean = true
@@ -154,14 +159,23 @@ class AppUpdateViewModel(
           )
         }
 
-        when (
-          val outcome =
+        val outcome =
+          try {
             repository.checkForUpdate(
               forceRefresh = forceRefresh,
               minIntervalMs = minIntervalMs,
               nowMs = clockMs(),
             )
-        ) {
+          } catch (e: CancellationException) {
+            throw e
+          } catch (t: Throwable) {
+            UpdateCheckOutcome.Failure(
+              message = t.message ?: "Gagal memeriksa pembaruan aplikasi.",
+              isNetworkError = t is IOException,
+            )
+          }
+
+        when (outcome) {
           is UpdateCheckOutcome.UpdateAvailable -> {
             val readyPath = outcome.verifiedApkPath
             _uiState.update { state ->
@@ -174,9 +188,9 @@ class AppUpdateViewModel(
                   else AppUpdateStatus.AVAILABLE,
                 statusMessage =
                   if (!readyPath.isNullOrBlank()) {
-                    "Update v${outcome.availability.metadata.versionName} sudah terverifikasi dan siap dipasang."
+                    "Update ${formatVersionTag(outcome.availability.metadata.versionName)} sudah terverifikasi dan siap dipasang."
                   } else if (showManualFeedback) {
-                    "Versi terbaru v${outcome.availability.metadata.versionName} tersedia."
+                    "Versi terbaru ${formatVersionTag(outcome.availability.metadata.versionName)} tersedia."
                   } else {
                     null
                   },
@@ -197,7 +211,7 @@ class AppUpdateViewModel(
                 status = AppUpdateStatus.UP_TO_DATE,
                 statusMessage =
                   if (showManualFeedback) {
-                    "Aplikasi sudah menggunakan versi terbaru (v${outcome.installedVersionName})."
+                    "Aplikasi sudah menggunakan versi terbaru (${formatVersionTag(outcome.installedVersionName)})."
                   } else {
                     null
                   },
@@ -230,12 +244,15 @@ class AppUpdateViewModel(
           }
           is UpdateCheckOutcome.Failure -> {
             val cached = outcome.cachedAvailability
+            val cachedPath = outcome.cachedVerifiedApkPath
             _uiState.update { state ->
               state.copy(
                 availableUpdate = cached,
+                verifiedApkPath = cachedPath,
                 status =
                   when {
-                    showManualFeedback -> AppUpdateStatus.ERROR
+                    cached != null && !cachedPath.isNullOrBlank() -> AppUpdateStatus.READY_TO_INSTALL
+                    showManualFeedback && cached == null -> AppUpdateStatus.ERROR
                     cached != null -> AppUpdateStatus.AVAILABLE
                     else -> AppUpdateStatus.IDLE
                   },
@@ -254,23 +271,33 @@ class AppUpdateViewModel(
     lastCanRequestInstalls = canRequestInstalls
     val state = _uiState.value
     val availability = state.availableUpdate ?: return
+    if (downloadJob?.isActive == true || installJob?.isActive == true) return
 
     val existingPath = state.verifiedApkPath
-    if (!existingPath.isNullOrBlank()) {
-      val existingFile = File(existingPath)
-      if (
-        existingFile.exists() &&
-        repository.verifyExistingApkFile(existingFile, availability) is ApkVerificationResult.Valid
-      ) {
-        requestInstall(canRequestInstalls)
-        return
-      }
-    }
-
-    if (downloadJob?.isActive == true) return
-
     downloadJob =
       viewModelScope.launch {
+        if (!existingPath.isNullOrBlank()) {
+          val existingFile = File(existingPath)
+          _uiState.update {
+            it.copy(
+              status = AppUpdateStatus.VERIFYING,
+              statusMessage = "Memverifikasi file APK tersimpan...",
+              isError = false,
+              isOfflineError = false,
+              showManualFeedback = true,
+            )
+          }
+          val isExistingValid =
+            withContext(Dispatchers.IO) {
+              existingFile.exists() &&
+                repository.verifyExistingApkFile(existingFile, availability) is ApkVerificationResult.Valid
+            }
+          if (isExistingValid) {
+            emitInstallPrompt(existingFile, lastCanRequestInstalls)
+            return@launch
+          }
+        }
+
         _uiState.update {
           it.copy(
             status = AppUpdateStatus.DOWNLOADING,
@@ -278,7 +305,7 @@ class AppUpdateViewModel(
             totalBytes = availability.metadata.fileSize.coerceAtLeast(0L),
             progressPercent = 0,
             verifiedApkPath = null,
-            statusMessage = "Mengunduh Chat Ocong v${availability.metadata.versionName}...",
+            statusMessage = "Mengunduh Chat Ocong ${formatVersionTag(availability.metadata.versionName)}...",
             isError = false,
             isOfflineError = false,
             showManualFeedback = true,
@@ -325,7 +352,7 @@ class AppUpdateViewModel(
                 isOfflineError = false,
               )
             }
-            requestInstall(lastCanRequestInstalls)
+            verifyAndLaunchInstall(outcome.apkFile, availability, lastCanRequestInstalls)
           }
           is DownloadAndVerifyOutcome.Failed -> {
             _uiState.update {
@@ -350,10 +377,33 @@ class AppUpdateViewModel(
     val state = _uiState.value
     val availability = state.availableUpdate ?: return
     val path = state.verifiedApkPath ?: return
+    if (installJob?.isActive == true) return
     val apkFile = File(path)
-    when (val check = repository.verifyExistingApkFile(apkFile, availability)) {
+    installJob =
+      viewModelScope.launch {
+        _uiState.update {
+          it.copy(
+            status = AppUpdateStatus.VERIFYING,
+            statusMessage = "Memverifikasi SHA-256 & tanda tangan APK...",
+            isError = false,
+          )
+        }
+        verifyAndLaunchInstall(apkFile, availability, lastCanRequestInstalls)
+      }
+  }
+
+  private suspend fun verifyAndLaunchInstall(
+    apkFile: File,
+    availability: UpdateAvailability,
+    canRequestInstalls: Boolean,
+  ) {
+    val check =
+      withContext(Dispatchers.IO) {
+        repository.verifyExistingApkFile(apkFile, availability)
+      }
+    when (check) {
       is ApkVerificationResult.Invalid -> {
-        runCatching { apkFile.delete() }
+        withContext(Dispatchers.IO) { runCatching { apkFile.delete() } }
         _uiState.update {
           it.copy(
             status = AppUpdateStatus.ERROR,
@@ -367,7 +417,13 @@ class AppUpdateViewModel(
       }
       is ApkVerificationResult.Valid -> Unit
     }
+    emitInstallPrompt(apkFile, canRequestInstalls)
+  }
 
+  private fun emitInstallPrompt(
+    apkFile: File,
+    canRequestInstalls: Boolean,
+  ) {
     if (!canRequestInstalls) {
       pendingInstallAfterPermissionGrant = true
       _uiState.update {
@@ -410,7 +466,7 @@ class AppUpdateViewModel(
       if (state.verifiedApkPath != null && File(state.verifiedApkPath).exists()) {
         state.copy(
           status = AppUpdateStatus.READY_TO_INSTALL,
-          statusMessage = "File v${availability.metadata.versionName} terverifikasi dan siap dipasang.",
+          statusMessage = "File ${formatVersionTag(availability.metadata.versionName)} terverifikasi dan siap dipasang.",
           isError = false,
           showManualFeedback = true,
         )
@@ -459,6 +515,11 @@ class AppUpdateViewModel(
 
   fun closeReleaseNotes() {
     _uiState.update { it.copy(isReleaseNotesVisible = false) }
+  }
+
+  private fun formatVersionTag(versionName: String): String {
+    val clean = versionName.trim().removePrefix("v").removePrefix("V")
+    return "v${clean.ifBlank { "0" }}"
   }
 
   class Factory(

@@ -33,6 +33,8 @@ class AuthViewModel(
   private var forgotOtpCooldownJob: Job? = null
   private var byokModelsFetchJob: Job? = null
   private var byokModelsFetchSeq: Long = 0L
+  private var byokTestJob: Job? = null
+  private var byokTestSeq: Long = 0L
 
   init {
     observeConnectivity()
@@ -66,7 +68,7 @@ class AuthViewModel(
             byokEnabled = snapshot.byokEnabled,
             byokProviderId = provider.id,
             byokModelId = snapshot.byokModelId.ifBlank { provider.defaultModel },
-            byokCustomEndpoint = snapshot.byokCustomEndpoint,
+            byokCustomEndpoint = if (provider.requiresCustomEndpoint) snapshot.byokCustomEndpoint else "",
             byokConfiguredProviders = configured,
             byokMaskedKeys = masked,
             byokAvailableModels =
@@ -1042,15 +1044,21 @@ class AuthViewModel(
       } else {
         provider.defaultModel
       }
+    val nextCustomEndpoint = if (provider.requiresCustomEndpoint) state.byokCustomEndpoint else ""
     byokModelsFetchSeq++
     byokModelsFetchJob?.cancel()
     byokModelsFetchJob = null
+    byokTestSeq++
+    byokTestJob?.cancel()
+    byokTestJob = null
     _uiState.update {
       it.copy(
         byokProviderId = provider.id,
         byokModelId = nextModel,
+        byokCustomEndpoint = nextCustomEndpoint,
         byokAvailableModels = provider.curatedModels,
         isFetchingByokModels = false,
+        isTestingByok = false,
         byokStatusMessage = null,
         byokStatusIsError = false,
       )
@@ -1060,7 +1068,7 @@ class AuthViewModel(
         enabled = state.byokEnabled,
         providerId = provider.id,
         modelId = nextModel,
-        customEndpoint = if (provider.requiresCustomEndpoint) state.byokCustomEndpoint else "",
+        customEndpoint = nextCustomEndpoint,
       )
     }
   }
@@ -1107,8 +1115,8 @@ class AuthViewModel(
     enabled: Boolean,
   ) {
     val provider = ByokCatalog.findById(providerId)
-    val cleanEndpoint = customEndpoint.trim()
-    if (provider.requiresCustomEndpoint || cleanEndpoint.isNotEmpty()) {
+    val cleanEndpoint = if (provider.requiresCustomEndpoint) customEndpoint.trim() else ""
+    if (provider.requiresCustomEndpoint) {
       when (val validation = repository.validateByokEndpoint(cleanEndpoint)) {
         is ByokUrlValidationResult.Invalid -> {
           _uiState.update {
@@ -1125,7 +1133,16 @@ class AuthViewModel(
 
     val draftKey = rawApiKeyOrBlankToKeep.trim()
     if (draftKey.isNotEmpty()) {
-      repository.saveByokKey(provider.id, draftKey)
+      val saveError = runCatching { repository.saveByokKey(provider.id, draftKey) }.exceptionOrNull()
+      if (saveError != null) {
+        _uiState.update {
+          it.copy(
+            byokStatusMessage = saveError.message ?: "Gagal menyimpan API Key ke Android Keystore.",
+            byokStatusIsError = true,
+          )
+        }
+        return
+      }
     }
     val hasKey = !repository.getByokKeyOrNull(provider.id).isNullOrBlank()
     if (enabled && !hasKey) {
@@ -1152,6 +1169,7 @@ class AuthViewModel(
         byokStatusMessage =
           "Konfigurasi ${provider.displayName} ($finalModel) disimpan terenkripsi via Android Keystore.",
         byokStatusIsError = false,
+        byokConfigSavedVersion = it.byokConfigSavedVersion + 1,
       )
     }
     viewModelScope.launch {
@@ -1196,6 +1214,7 @@ class AuthViewModel(
     customEndpoint: String,
   ) {
     val provider = ByokCatalog.findById(providerId)
+    val effectiveEndpoint = if (provider.requiresCustomEndpoint) customEndpoint.trim() else ""
     val requestSeq = ++byokModelsFetchSeq
     byokModelsFetchJob?.cancel()
     byokModelsFetchJob =
@@ -1207,7 +1226,7 @@ class AuthViewModel(
             byokStatusIsError = false,
           )
         }
-        val res = repository.fetchByokModels(provider.id, rawApiKeyDraft, customEndpoint)
+        val res = repository.fetchByokModels(provider.id, rawApiKeyDraft, effectiveEndpoint)
         if (requestSeq != byokModelsFetchSeq || _uiState.value.byokProviderId != provider.id) {
           return@launch
         }
@@ -1261,23 +1280,34 @@ class AuthViewModel(
     customEndpoint: String,
   ) {
     val provider = ByokCatalog.findById(providerId)
-    viewModelScope.launch {
-      _uiState.update {
-        it.copy(
-          isTestingByok = true,
-          byokStatusMessage = null,
-          byokStatusIsError = false,
-        )
+    val effectiveEndpoint = if (provider.requiresCustomEndpoint) customEndpoint.trim() else ""
+    val requestSeq = ++byokTestSeq
+    byokTestJob?.cancel()
+    byokTestJob =
+      viewModelScope.launch {
+        _uiState.update {
+          it.copy(
+            isTestingByok = true,
+            byokStatusMessage = null,
+            byokStatusIsError = false,
+          )
+        }
+        val result = repository.testByokConnection(provider.id, rawApiKeyDraft, modelId, effectiveEndpoint)
+        if (requestSeq != byokTestSeq || _uiState.value.byokProviderId != provider.id) {
+          return@launch
+        }
+        _uiState.update {
+          if (requestSeq != byokTestSeq || it.byokProviderId != provider.id) {
+            it
+          } else {
+            it.copy(
+              isTestingByok = false,
+              byokStatusMessage = result.statusMessage,
+              byokStatusIsError = !result.ok,
+            )
+          }
+        }
       }
-      val result = repository.testByokConnection(provider.id, rawApiKeyDraft, modelId, customEndpoint)
-      _uiState.update {
-        it.copy(
-          isTestingByok = false,
-          byokStatusMessage = result.statusMessage,
-          byokStatusIsError = !result.ok,
-        )
-      }
-    }
   }
 
   fun clearByokStatus() {
@@ -1298,8 +1328,12 @@ class AuthViewModel(
         is AuthCallResult.Success -> onResult(Result.success("Username diperbarui."))
         is AuthCallResult.Failure -> onResult(Result.failure(Exception(res.message)))
         is AuthCallResult.RateLimited -> onResult(Result.failure(Exception(res.message)))
-        is AuthCallResult.Blocked -> handleBlockedTransition(res.email.orEmpty(), res.reason)
-        is AuthCallResult.SetupRequired -> Unit
+        is AuthCallResult.Blocked -> {
+          onResult(Result.failure(Exception(res.reason.ifBlank { "Akun sedang diblokir." })))
+          handleBlockedTransition(res.email.orEmpty(), res.reason)
+        }
+        is AuthCallResult.SetupRequired ->
+          onResult(Result.failure(Exception("Pengaturan akun admin diperlukan terlebih dahulu.")))
       }
     }
   }
@@ -1329,8 +1363,12 @@ class AuthViewModel(
         is AuthCallResult.Success -> onResult(Result.success("Password berhasil disimpan."))
         is AuthCallResult.Failure -> onResult(Result.failure(Exception(res.message)))
         is AuthCallResult.RateLimited -> onResult(Result.failure(Exception(res.message)))
-        is AuthCallResult.Blocked -> handleBlockedTransition(res.email.orEmpty(), res.reason)
-        is AuthCallResult.SetupRequired -> Unit
+        is AuthCallResult.Blocked -> {
+          onResult(Result.failure(Exception(res.reason.ifBlank { "Akun sedang diblokir." })))
+          handleBlockedTransition(res.email.orEmpty(), res.reason)
+        }
+        is AuthCallResult.SetupRequired ->
+          onResult(Result.failure(Exception("Pengaturan akun admin diperlukan terlebih dahulu.")))
       }
     }
   }

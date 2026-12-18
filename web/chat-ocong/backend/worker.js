@@ -1,4 +1,19 @@
 import {
+  BACKEND_API_VERSION,
+  FEATURE_COMPAT_VERSION,
+  MIN_NATIVE_VERSION_CODE,
+  MIN_NATIVE_VERSION_NAME,
+  OFFICIAL_WEB_ORIGIN,
+  WEB_UI_VERSION,
+  buildAppPlatformConfig,
+  buildClearSessionCookieHeaders,
+  buildSessionCookieHeader,
+  getSessionTokenFromCookie,
+  hasValidCookieCsrfCheck,
+  isHttpsRequest,
+  wantsCookieOnlyAuth
+} from './app-platform-config.js';
+import {
   WORKSPACE_MAX_FILE_BYTES,
   WORKSPACE_MAX_FILES_PER_PROJECT,
   WORKSPACE_MAX_PATCH_FILES,
@@ -1353,7 +1368,7 @@ function buildCorsHeaders(origin, env) {
   const headers = {
     'Vary': 'Origin',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-File-Name, X-Mime-Type, X-Conversation-Id, X-Index-Rag, X-Project-Id, X-Chunk-Index, X-Requested-With',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-File-Name, X-Mime-Type, X-Conversation-Id, X-Index-Rag, X-Project-Id, X-Chunk-Index, X-Requested-With, X-Ocong-Auth-Mode, X-Ocong-Platform, X-Ocong-Native-Version',
     'Access-Control-Expose-Headers': 'X-Refreshed-Token, Content-Disposition',
     'Access-Control-Max-Age': '86400',
     'X-Content-Type-Options': 'nosniff',
@@ -1367,6 +1382,50 @@ function buildCorsHeaders(origin, env) {
     headers['Access-Control-Allow-Credentials'] = 'true';
   }
   return headers;
+}
+
+function workerIsHttps(request) {
+  return isHttpsRequest({
+    forwardedProto: request?.headers?.get?.('X-Forwarded-Proto') || '',
+    secure: false,
+    url: request?.url || ''
+  });
+}
+
+function workerWantsCookieOnly(request) {
+  return wantsCookieOnlyAuth((name) => request?.headers?.get?.(name) || '');
+}
+
+function workerSessionCookieValue(request, token) {
+  const secure = workerIsHttps(request);
+  const cookieOnly = workerWantsCookieOnly(request);
+  return buildSessionCookieHeader(token, {
+    secure,
+    partitioned: secure && !cookieOnly
+  });
+}
+
+function withSetCookies(response, cookieHeaders) {
+  const list = Array.isArray(cookieHeaders) ? cookieHeaders.filter(Boolean) : [cookieHeaders].filter(Boolean);
+  if (list.length === 0) return response;
+  const headers = new Headers(response.headers);
+  for (const val of list) headers.append('Set-Cookie', val);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
+}
+
+function authJsonResponse(request, token, data, status, origin, env, extraHeaders = {}) {
+  const cookieOnly = workerWantsCookieOnly(request);
+  const body = cookieOnly
+    ? { ...data, authenticated: true, sessionMode: 'cookie' }
+    : { ...data, token };
+  const mergedHeaders = { ...extraHeaders };
+  if (cookieOnly) delete mergedHeaders['X-Refreshed-Token'];
+  const resp = jsonResponse(body, status, origin, env, mergedHeaders);
+  return withSetCookies(resp, workerSessionCookieValue(request, token));
 }
 
 function jsonResponse(data, status, origin, env, extraHeaders = {}) {
@@ -2842,16 +2901,34 @@ async function authenticateRequest(request, env) {
   await ensureD1Schema(env);
   if (!env.JWT_SECRET) return null;
   const authHeader = request.headers.get('Authorization') || '';
+  const isWsUpgrade = String(request.headers.get('Upgrade') || '').toLowerCase() === 'websocket';
   let token = '';
+  let viaCookie = false;
   if (authHeader.startsWith('Bearer ')) {
     token = authHeader.slice(7).trim();
-  } else if (String(request.headers.get('Upgrade') || '').toLowerCase() === 'websocket') {
+  } else if (isWsUpgrade) {
     const reqUrl = new URL(request.url);
     if (reqUrl.pathname === '/api/terminal/ws') {
       token = String(reqUrl.searchParams.get('token') || '').trim();
     }
   }
+  if (!token) {
+    const cookieToken = getSessionTokenFromCookie(request.headers.get('Cookie') || '');
+    if (cookieToken) {
+      token = cookieToken;
+      viaCookie = true;
+    }
+  }
   if (!token) return null;
+  if (viaCookie) {
+    const csrfOk = hasValidCookieCsrfCheck({
+      method: request.method,
+      origin: request.headers.get('Origin') || '',
+      isOriginAllowed: (orig) => isOriginAllowed(orig, env),
+      requestedWith: request.headers.get('X-Requested-With') || ''
+    });
+    if (!csrfOk) return { csrfRejected: true };
+  }
   const payload = await verifyJwt(token, env.JWT_SECRET);
   if (!payload) return null;
 
@@ -2875,7 +2952,7 @@ async function authenticateRequest(request, env) {
       : { sub: user.id, email: user.email, tv: userTokenVersion };
     refreshedToken = await signJwt(refreshClaims, env.JWT_SECRET);
   }
-  return { user: sanitizeUserForClient(user, env, isAdminSession), refreshedToken };
+  return { user: sanitizeUserForClient(user, env, isAdminSession), refreshedToken, viaCookie };
 }
 
 // ---------------------------------------------------------------------------
@@ -3085,8 +3162,7 @@ async function handleRegister(request, env, origin) {
     `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = ?`
   ).bind(userId).first();
   const token = await signJwt({ sub: userId, email, tv: 1 }, env.JWT_SECRET);
-  return jsonResponse({
-    token,
+  return authJsonResponse(request, token, {
     user: sanitizeUserForClient(createdUser, env, false)
   }, 201, origin, env);
 }
@@ -3155,8 +3231,7 @@ async function handleLogin(request, env, origin) {
   ).bind(user.id).first();
   const tv = Number(freshUser?.token_version || user.token_version || 1);
   const token = await signJwt({ sub: user.id, email: user.email, tv }, env.JWT_SECRET);
-  return jsonResponse({
-    token,
+  return authJsonResponse(request, token, {
     user: sanitizeUserForClient(freshUser, env, false)
   }, 200, origin, env);
 }
@@ -3325,10 +3400,9 @@ async function handlePasswordReset(request, env, origin) {
   const nextTv = Number(updatedUser?.token_version || Number(existing.token_version || 1) + 1);
   const token = await signJwt({ sub: existing.id, email: existing.email, tv: nextTv }, env.JWT_SECRET);
 
-  return jsonResponse({
+  return authJsonResponse(request, token, {
     ok: true,
     message: 'Password berhasil disimpan. Sekarang kamu bisa masuk dengan Email & Password maupun Google.',
-    token,
     user: sanitizeUserForClient(updatedUser, env, false)
   }, 200, origin, env);
 }
@@ -4063,9 +4137,8 @@ async function handleGoogleAuthLink(request, env, origin) {
 
   const tv = Number(updatedUser?.token_version || user.token_version || 1);
   const token = await signJwt({ sub: user.id, email: user.email, tv }, env.JWT_SECRET);
-  return jsonResponse({
+  return authJsonResponse(request, token, {
     ok: true,
-    token,
     user: sanitizeUserForClient(updatedUser, env, false)
   }, 200, origin, env);
 }
@@ -4225,11 +4298,10 @@ async function handleGoogleAuthNative(request, env, origin) {
     const tv = Number(refreshedUser?.token_version || user.token_version || 1);
     const token = await signJwt({ sub: user.id, email: user.email, tv }, env.JWT_SECRET);
 
-    return jsonResponse({
+    return authJsonResponse(request, token, {
       ok: true,
       isNewUser: false,
       mode,
-      token,
       user: sanitizeUserForClient(refreshedUser, env, false)
     }, 200, origin, env);
   }
@@ -4261,11 +4333,10 @@ async function handleGoogleAuthNative(request, env, origin) {
   ).bind(newUserId).first();
 
   const token = await signJwt({ sub: newUserId, email, tv: 1 }, env.JWT_SECRET);
-  return jsonResponse({
+  return authJsonResponse(request, token, {
     ok: true,
     isNewUser: true,
     mode,
-    token,
     user: sanitizeUserForClient(createdUser || {
       id: newUserId,
       email,
@@ -4391,10 +4462,9 @@ async function handleAccountGoogleLink(request, env, authUser, origin, authHeade
     : { sub: targetRow.id, email: targetRow.email, tv };
   const refreshedToken = await signJwt(tokenClaims, env.JWT_SECRET);
 
-  return jsonResponse({
+  return authJsonResponse(request, refreshedToken, {
     ok: true,
     linked: true,
-    token: refreshedToken,
     user: sanitizeUserForClient(updatedUser, env, Boolean(authUser.isAdminSession))
   }, 200, origin, env, { ...authHeaders, 'X-Refreshed-Token': refreshedToken });
 }
@@ -4489,8 +4559,7 @@ async function handleAdminSetup(request, env, origin) {
   ).bind(userId).first();
   const tv = Number(createdUser?.token_version || 1);
   const token = await signJwt({ sub: userId, email, role: 'admin', tv }, env.JWT_SECRET);
-  return jsonResponse({
-    token,
+  return authJsonResponse(request, token, {
     user: sanitizeUserForClient(createdUser || { id: userId, email, username, plan: 'pro' }, env, true)
   }, 201, origin, env);
 }
@@ -4578,8 +4647,7 @@ async function handleAdminLogin(request, env, origin) {
   ).bind(user.id).first();
   const tv = Number(freshUser?.token_version || user.token_version || 1);
   const token = await signJwt({ sub: user.id, email: user.email, role: 'admin', tv }, env.JWT_SECRET);
-  return jsonResponse({
-    token,
+  return authJsonResponse(request, token, {
     user: sanitizeUserForClient(freshUser, env, true)
   }, 200, origin, env);
 }
@@ -12138,6 +12206,85 @@ export default {
         return jsonResponse({ ok: true, service: 'chat-ocong-worker', version: 'v10.1-gemini-premium' }, 200, origin, env);
       }
 
+      if (path === '/api/app/config' && request.method === 'GET') {
+        let optUser = null;
+        const availablePlugins = [];
+        try {
+          const optAuth = await authenticateRequest(request, env);
+          if (optAuth && !optAuth.csrfRejected && optAuth.user) optUser = optAuth.user;
+        } catch {
+          optUser = null;
+        }
+        try {
+          const rows = await env.DB.prepare(
+            'SELECT id, name, version, category FROM plugin_marketplace_items WHERE is_public = 1 ORDER BY updated_at DESC LIMIT 60'
+          ).all();
+          const installedIds = new Set();
+          if (optUser) {
+            const inst = await env.DB.prepare(
+              'SELECT plugin_id FROM user_installed_plugins WHERE user_id = ? AND enabled = 1'
+            ).bind(optUser.id).all();
+            for (const r of (inst.results || [])) installedIds.add(String(r.plugin_id));
+          }
+          for (const r of (rows.results || [])) {
+            availablePlugins.push({
+              id: r.id,
+              name: r.name,
+              version: r.version,
+              category: r.category,
+              enabled: true,
+              installed: installedIds.has(String(r.id))
+            });
+          }
+        } catch {
+          // Optional catalog read
+        }
+        const cfg = buildAppPlatformConfig({
+          platform: url.searchParams.get('platform') || request.headers.get('X-Ocong-Platform') || 'web',
+          nativeVersionCode: Number(url.searchParams.get('nativeVersionCode') || request.headers.get('X-Ocong-Native-Version') || 0),
+          nativeVersionName: url.searchParams.get('nativeVersionName') || '',
+          uiVersion: url.searchParams.get('uiVersion') || '',
+          capabilities: url.searchParams.get('capabilities') || '',
+          user: optUser,
+          availablePlugins,
+          env
+        });
+        return jsonResponse(cfg, 200, origin, env, { 'Cache-Control': 'no-store' });
+      }
+
+      if (path === '/api/app/ui-manifest' && request.method === 'GET') {
+        const webOrigin = String(env?.OFFICIAL_WEB_ORIGIN || OFFICIAL_WEB_ORIGIN).trim().replace(/\/+$/, '');
+        return jsonResponse({
+          ok: true,
+          origin: webOrigin,
+          manifestUrl: String(env?.UI_MANIFEST_URL || `${webOrigin}/ui-manifest.json`),
+          uiVersion: String(env?.WEB_UI_VERSION || WEB_UI_VERSION),
+          apiVersion: BACKEND_API_VERSION,
+          featureCompatVersion: FEATURE_COMPAT_VERSION,
+          minNativeVersionCode: Number(env?.MIN_NATIVE_VERSION_CODE || MIN_NATIVE_VERSION_CODE),
+          minNativeVersionName: String(env?.MIN_NATIVE_VERSION_NAME || MIN_NATIVE_VERSION_NAME)
+        }, 200, origin, env, { 'Cache-Control': 'no-cache, no-store, must-revalidate' });
+      }
+
+      if (path === '/api/auth/session-cookie' && request.method === 'POST') {
+        const authHdr = request.headers.get('Authorization') || '';
+        const bearer = authHdr.startsWith('Bearer ') ? authHdr.slice(7).trim() : '';
+        if (!bearer) {
+          return jsonResponse({ error: 'Authorization Bearer token diperlukan.' }, 401, origin, env);
+        }
+        const resAuth = await authenticateRequest(request, env);
+        if (!resAuth || resAuth.csrfRejected || !resAuth.user) {
+          return jsonResponse({ error: 'Token sesi tidak valid.' }, 401, origin, env);
+        }
+        if ((resAuth.user.premiumBlocked || resAuth.user.premium_blocked) && !resAuth.user.isAdminSession) {
+          return jsonResponse(buildBlockedPayload(resAuth.user), 403, origin, env);
+        }
+        return withSetCookies(
+          jsonResponse({ ok: true, authenticated: true, sessionMode: 'cookie', user: resAuth.user }, 200, origin, env),
+          workerSessionCookieValue(request, resAuth.refreshedToken || bearer)
+        );
+      }
+
       if (path === '/api/register/send-otp' && request.method === 'POST') {
         const rl = await checkRateLimit(env.DB, `otp:${clientIp}`, 10, 300);
         if (!rl.allowed) return jsonResponse({ error: 'Terlalu banyak permintaan kode OTP. Tunggu beberapa menit dulu.' }, 429, origin, env);
@@ -12211,7 +12358,10 @@ export default {
       }
 
       if (path === '/api/logout' && request.method === 'POST') {
-        return jsonResponse({ ok: true, message: 'Logout berhasil.' }, 200, origin, env);
+        return withSetCookies(
+          jsonResponse({ ok: true, message: 'Logout berhasil.' }, 200, origin, env),
+          buildClearSessionCookieHeaders({ secure: workerIsHttps(request) })
+        );
       }
 
       const sharedMatch = path.match(/^\/api\/shared\/([a-zA-Z0-9_-]{16,100})$/);
@@ -12245,11 +12395,19 @@ export default {
       }
 
       const authResult = await authenticateRequest(request, env);
+      if (authResult?.csrfRejected) {
+        return jsonResponse({ error: 'Permintaan lintas-origin tidak terverifikasi (CSRF guard).' }, 403, origin, env);
+      }
       if (!authResult) {
         return jsonResponse({ error: 'Sesi Anda telah berakhir atau token tidak valid. Silakan login kembali.' }, 401, origin, env);
       }
-      const { user, refreshedToken } = authResult;
-      const authHeaders = refreshedToken ? { 'X-Refreshed-Token': refreshedToken } : {};
+      const { user, refreshedToken, viaCookie } = authResult;
+      const cookieOnlyReq = workerWantsCookieOnly(request);
+      const authHeaders = {};
+      if (refreshedToken) {
+        if (!cookieOnlyReq) authHeaders['X-Refreshed-Token'] = refreshedToken;
+        if (viaCookie || cookieOnlyReq) authHeaders['Set-Cookie'] = workerSessionCookieValue(request, refreshedToken);
+      }
 
       if ((user.premiumBlocked || user.premium_blocked) && !user.isAdminSession) {
         return jsonResponse(buildBlockedPayload(user), 403, origin, env, authHeaders);
@@ -12357,16 +12515,23 @@ export default {
             : { sub: updated.id, email: updated.email, tv };
           rotatedToken = await signJwt(claims, env.JWT_SECRET);
         }
-        const outHeaders = rotatedToken ? { ...authHeaders, 'X-Refreshed-Token': rotatedToken } : authHeaders;
-        return jsonResponse({
-          ...(rotatedToken ? { token: rotatedToken } : {}),
+        const outHeaders = rotatedToken && !cookieOnlyReq
+          ? { ...authHeaders, 'X-Refreshed-Token': rotatedToken }
+          : { ...authHeaders };
+        if (rotatedToken) delete outHeaders['Set-Cookie'];
+        const patchResp = jsonResponse({
+          ...(rotatedToken && !cookieOnlyReq ? { token: rotatedToken } : {}),
           user: sanitizeUserForClient(updated, env, user.isAdminSession)
         }, 200, origin, env, outHeaders);
+        return rotatedToken ? withSetCookies(patchResp, workerSessionCookieValue(request, rotatedToken)) : patchResp;
       }
 
       if (path === '/api/account' && request.method === 'DELETE') {
         await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
-        return jsonResponse({ ok: true }, 200, origin, env);
+        return withSetCookies(
+          jsonResponse({ ok: true }, 200, origin, env),
+          buildClearSessionCookieHeaders({ secure: workerIsHttps(request) })
+        );
       }
 
       if (path === '/api/account/ai-provider' && request.method === 'GET') {

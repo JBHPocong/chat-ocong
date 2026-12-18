@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "build:cm": "esbuild scripts/codemirror-entry.mjs --bundle --minify --format=iife --outfile=chat-ocong/frontend/assets/vendor/codemirror.bundle.js"
+    "build:cm": "esbuild scripts/codemirror-entry.mjs --bundle --minify --format=iife --outfile=chat-ocong/frontend/assets/vendor/codemirror.bundle.js",
+    "sync:hybrid-ui": "node scripts/generate-ui-manifest.mjs --sync-apk"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

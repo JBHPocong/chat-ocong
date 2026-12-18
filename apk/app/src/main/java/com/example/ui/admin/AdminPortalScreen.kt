@@ -6,9 +6,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -16,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -23,6 +29,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -40,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.network.AdminPaymentRowDto
@@ -50,6 +58,17 @@ import com.example.ui.theme.OcongPlaceholderText
 import java.text.NumberFormat
 import java.util.Locale
 import kotlinx.coroutines.delay
+
+private val ADMIN_SORT_OPTIONS =
+  listOf(
+    "newest" to "Terbaru",
+    "oldest" to "Terlama",
+    "conversations" to "Obrolan",
+    "email" to "Email",
+  )
+
+private fun adminSortLabel(key: String): String =
+  ADMIN_SORT_OPTIONS.firstOrNull { it.first == key }?.second ?: key
 
 @Composable
 fun AdminPortalScreen(
@@ -64,13 +83,23 @@ fun AdminPortalScreen(
   onRejectAppeal: (Long) -> Unit,
   onApprovePayment: (String) -> Unit,
   onRejectPayment: (String) -> Unit,
+  onClearMessages: () -> Unit = {},
 ) {
   val ocongColors = LocalOcongColors.current
   val db = state.database
+  var sortMenuOpen by remember { mutableStateOf(false) }
+  var searchDraft by remember(state.searchQuery) { mutableStateOf(state.searchQuery) }
 
-  LaunchedEffect(Unit) {
+  LaunchedEffect(currentAdminUserId) {
     if (db == null && !state.isLoading) {
       onLoadDatabase(state.searchQuery, state.filter, state.sort, 1)
+    }
+  }
+
+  LaunchedEffect(searchDraft, state.activeTab) {
+    if (state.activeTab == "users" && searchDraft != state.searchQuery) {
+      delay(350L)
+      onLoadDatabase(searchDraft, state.filter, state.sort, 1)
     }
   }
 
@@ -104,13 +133,19 @@ fun AdminPortalScreen(
           )
         }
       }
+      Spacer(modifier = Modifier.width(8.dp))
       OutlinedButton(
-        onClick = { onLoadDatabase(state.searchQuery, state.filter, state.sort, state.page) },
+        onClick = { onLoadDatabase(searchDraft, state.filter, state.sort, state.page) },
+        enabled = !state.isLoading && !state.isMutating,
         modifier = Modifier.heightIn(min = 48.dp).testTag("admin_refresh_btn"),
       ) {
-        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+        if (state.isLoading) {
+          CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+        } else {
+          Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+        }
         Spacer(modifier = Modifier.width(6.dp))
-        Text("Muat Ulang")
+        Text(if (state.isLoading) "Memuat..." else "Muat Ulang", maxLines = 1)
       }
     }
 
@@ -119,8 +154,22 @@ fun AdminPortalScreen(
         shape = RoundedCornerShape(10.dp),
         color = ocongColors.emeraldBg,
         border = BorderStroke(1.dp, ocongColors.emerald),
+        modifier = Modifier.fillMaxWidth().testTag("admin_status_banner"),
       ) {
-        Text(msg, style = MaterialTheme.typography.bodySmall, color = ocongColors.textPrimary, modifier = Modifier.fillMaxWidth().padding(12.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            msg,
+            style = MaterialTheme.typography.bodySmall,
+            color = ocongColors.textPrimary,
+            modifier = Modifier.weight(1f).padding(vertical = 6.dp),
+          )
+          IconButton(onClick = onClearMessages, modifier = Modifier.size(36.dp)) {
+            Icon(Icons.Filled.Close, contentDescription = "Tutup pesan", tint = ocongColors.textSecondary, modifier = Modifier.size(16.dp))
+          }
+        }
       }
     }
 
@@ -129,8 +178,22 @@ fun AdminPortalScreen(
         shape = RoundedCornerShape(10.dp),
         color = ocongColors.dangerBg,
         border = BorderStroke(1.dp, ocongColors.danger),
+        modifier = Modifier.fillMaxWidth().testTag("admin_error_banner"),
       ) {
-        Text(err, style = MaterialTheme.typography.bodySmall, color = ocongColors.textPrimary, modifier = Modifier.fillMaxWidth().padding(12.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            err,
+            style = MaterialTheme.typography.bodySmall,
+            color = ocongColors.textPrimary,
+            modifier = Modifier.weight(1f).padding(vertical = 6.dp),
+          )
+          IconButton(onClick = onClearMessages, modifier = Modifier.size(36.dp)) {
+            Icon(Icons.Filled.Close, contentDescription = "Tutup pesan", tint = ocongColors.textSecondary, modifier = Modifier.size(16.dp))
+          }
+        }
       }
     }
 
@@ -142,61 +205,61 @@ fun AdminPortalScreen(
       val stats = db.stats
       if (isFourColStats) {
         Row(
-          modifier = Modifier.fillMaxWidth().testTag("admin_four_col_stats"),
+          modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min).testTag("admin_four_col_stats"),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           AdminStatTile(
             label = "Total Users",
             value = stats.totalUsers.toString(),
             sub = "${stats.proUsers} Pro · ${stats.blockedUsers} Blokir",
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).fillMaxHeight(),
           )
           AdminStatTile(
             label = "Pending DANA",
             value = stats.pendingPayments.toString(),
             sub = "${stats.pendingAppeals} Banding",
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).fillMaxHeight(),
           )
           AdminStatTile(
             label = "Pendapatan",
             value = formatAdminIdr(stats.totalRevenueIdr),
             sub = "${stats.paidPayments} lunas",
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).fillMaxHeight(),
           )
           AdminStatTile(
             label = "Obrolan & Pesan",
             value = stats.totalConversations.toString(),
             sub = "${stats.totalMessages} pesan",
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).fillMaxHeight(),
           )
         }
       } else {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           AdminStatTile(
             label = "Total Users",
             value = stats.totalUsers.toString(),
             sub = "${stats.proUsers} Pro · ${stats.blockedUsers} Blokir",
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).fillMaxHeight(),
           )
           AdminStatTile(
             label = "Pending DANA",
             value = stats.pendingPayments.toString(),
             sub = "${stats.pendingAppeals} Banding",
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).fillMaxHeight(),
           )
         }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           AdminStatTile(
             label = "Pendapatan",
             value = formatAdminIdr(stats.totalRevenueIdr),
             sub = "${stats.paidPayments} lunas",
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).fillMaxHeight(),
           )
           AdminStatTile(
             label = "Obrolan & Pesan",
             value = stats.totalConversations.toString(),
             sub = "${stats.totalMessages} pesan",
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).fillMaxHeight(),
           )
         }
       }
@@ -234,6 +297,7 @@ fun AdminPortalScreen(
                     AdminPaymentCard(
                       payment = pay,
                       currentAdminUserId = currentAdminUserId,
+                      isBusy = state.isMutating,
                       onApprove = { onApprovePayment(pay.invoice_code) },
                       onReject = { onRejectPayment(pay.invoice_code) },
                       onToggleBlock = {
@@ -258,6 +322,7 @@ fun AdminPortalScreen(
               AdminPaymentCard(
                 payment = pay,
                 currentAdminUserId = currentAdminUserId,
+                isBusy = state.isMutating,
                 onApprove = { onApprovePayment(pay.invoice_code) },
                 onReject = { onRejectPayment(pay.invoice_code) },
                 onToggleBlock = {
@@ -273,14 +338,6 @@ fun AdminPortalScreen(
         }
       } else {
         // Search & Sort row
-        var sortMenuOpen by remember { mutableStateOf(false) }
-        var searchDraft by remember(state.searchQuery) { mutableStateOf(state.searchQuery) }
-        LaunchedEffect(searchDraft) {
-          if (searchDraft != state.searchQuery) {
-            delay(350L)
-            onLoadDatabase(searchDraft, state.filter, state.sort, 1)
-          }
-        }
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -298,17 +355,17 @@ fun AdminPortalScreen(
           Box {
             OutlinedButton(
               onClick = { sortMenuOpen = true },
-              modifier = Modifier.heightIn(min = 48.dp),
+              modifier = Modifier.heightIn(min = 48.dp).testTag("admin_sort_btn"),
             ) {
-              Text(state.sort)
+              Text(adminSortLabel(state.sort), maxLines = 1)
             }
             DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
-              listOf("newest", "oldest", "conversations", "email").forEach { s ->
+              ADMIN_SORT_OPTIONS.forEach { (key, label) ->
                 DropdownMenuItem(
-                  text = { Text(s) },
+                  text = { Text(label) },
                   onClick = {
                     sortMenuOpen = false
-                    onLoadDatabase(state.searchQuery, state.filter, s, 1)
+                    onLoadDatabase(searchDraft, state.filter, key, 1)
                   },
                 )
               }
@@ -335,7 +392,7 @@ fun AdminPortalScreen(
           filters.forEach { (key, title) ->
             val selected = state.filter == key
             Surface(
-              onClick = { onLoadDatabase(state.searchQuery, key, state.sort, 1) },
+              onClick = { onLoadDatabase(searchDraft, key, state.sort, 1) },
               shape = RoundedCornerShape(999.dp),
               color = if (selected) ocongColors.accent.copy(alpha = 0.16f) else ocongColors.bgInput,
               border = BorderStroke(1.dp, if (selected) ocongColors.accent else ocongColors.borderSubtle),
@@ -367,6 +424,7 @@ fun AdminPortalScreen(
                     AdminUserCard(
                       userRow = u,
                       currentAdminUserId = currentAdminUserId,
+                      isBusy = state.isMutating,
                       onTogglePlan = { nextPlan -> onUpdateUserPlan(u.id, nextPlan) },
                       onBlockOrUnblock = {
                         if (u.premium_blocked == 1) {
@@ -391,6 +449,7 @@ fun AdminPortalScreen(
               AdminUserCard(
                 userRow = u,
                 currentAdminUserId = currentAdminUserId,
+                isBusy = state.isMutating,
                 onTogglePlan = { nextPlan -> onUpdateUserPlan(u.id, nextPlan) },
                 onBlockOrUnblock = {
                   if (u.premium_blocked == 1) {
@@ -412,8 +471,8 @@ fun AdminPortalScreen(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             OutlinedButton(
-              onClick = { onLoadDatabase(state.searchQuery, state.filter, state.sort, db.pagination.page - 1) },
-              enabled = db.pagination.page > 1,
+              onClick = { onLoadDatabase(searchDraft, state.filter, state.sort, db.pagination.page - 1) },
+              enabled = db.pagination.page > 1 && !state.isLoading && !state.isMutating,
               modifier = Modifier.heightIn(min = 48.dp),
             ) {
               Text("Sebelumnya")
@@ -424,8 +483,8 @@ fun AdminPortalScreen(
               color = ocongColors.textSecondary,
             )
             OutlinedButton(
-              onClick = { onLoadDatabase(state.searchQuery, state.filter, state.sort, db.pagination.page + 1) },
-              enabled = db.pagination.page < db.pagination.totalPages,
+              onClick = { onLoadDatabase(searchDraft, state.filter, state.sort, db.pagination.page + 1) },
+              enabled = db.pagination.page < db.pagination.totalPages && !state.isLoading && !state.isMutating,
               modifier = Modifier.heightIn(min = 48.dp),
             ) {
               Text("Berikutnya")
@@ -440,18 +499,33 @@ fun AdminPortalScreen(
   state.blockDialogUserId?.let { targetUserId ->
     var reasonDraft by remember(targetUserId) { mutableStateOf("") }
     OcongAdaptiveDialog(
-      onDismissRequest = onDismissBlockDialog,
+      onDismissRequest = { if (!state.isMutating) onDismissBlockDialog() },
       title = "Blokir User?",
       actions = {
-        TextButton(onClick = onDismissBlockDialog, modifier = Modifier.heightIn(min = 48.dp)) {
+        TextButton(
+          onClick = onDismissBlockDialog,
+          enabled = !state.isMutating,
+          modifier = Modifier.heightIn(min = 48.dp),
+        ) {
           Text("Batal")
         }
         Button(
           onClick = { onConfirmBlockUser(targetUserId, true, reasonDraft) },
+          enabled = !state.isMutating,
           colors = ButtonDefaults.buttonColors(containerColor = ocongColors.danger),
           modifier = Modifier.heightIn(min = 48.dp).testTag("admin_block_confirm_btn"),
         ) {
-          Text("Blokir User")
+          if (state.isMutating) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(16.dp),
+              strokeWidth = 2.dp,
+              color = MaterialTheme.colorScheme.onPrimary,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Memproses...")
+          } else {
+            Text("Blokir User")
+          }
         }
       },
     ) {
@@ -461,6 +535,21 @@ fun AdminPortalScreen(
           style = MaterialTheme.typography.bodySmall,
           color = ocongColors.textSecondary,
         )
+        state.blockDialogError?.let { dialogErr ->
+          Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = ocongColors.dangerBg,
+            border = BorderStroke(1.dp, ocongColors.danger),
+            modifier = Modifier.fillMaxWidth().testTag("admin_block_error_banner"),
+          ) {
+            Text(
+              text = dialogErr,
+              style = MaterialTheme.typography.bodySmall,
+              color = ocongColors.textPrimary,
+              modifier = Modifier.padding(10.dp),
+            )
+          }
+        }
         OutlinedTextField(
           value = reasonDraft,
           onValueChange = { reasonDraft = it },
@@ -471,6 +560,7 @@ fun AdminPortalScreen(
               maxLines = 2,
             )
           },
+          enabled = !state.isMutating,
           modifier = Modifier.fillMaxWidth().testTag("admin_block_reason_input"),
         )
       }
@@ -522,15 +612,19 @@ private fun AdminTabChip(
         style = MaterialTheme.typography.labelMedium,
         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
         color = if (selected) ocongColors.textPrimary else ocongColors.textSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
     }
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AdminPaymentCard(
   payment: AdminPaymentRowDto,
   currentAdminUserId: Long?,
+  isBusy: Boolean,
   onApprove: () -> Unit,
   onReject: () -> Unit,
   onToggleBlock: () -> Unit,
@@ -550,7 +644,15 @@ private fun AdminPaymentCard(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text(payment.invoice_code, fontWeight = FontWeight.Bold, color = ocongColors.textPrimary)
+        Text(
+          text = payment.invoice_code,
+          fontWeight = FontWeight.Bold,
+          color = ocongColors.textPrimary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
         Text(formatAdminIdr(payment.amount_idr), fontWeight = FontWeight.SemiBold, color = ocongColors.proGold)
       }
       Text(
@@ -565,14 +667,23 @@ private fun AdminPaymentCard(
           color = ocongColors.emerald,
         )
       }
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
         if (payment.status != "paid") {
-          Button(onClick = onApprove, modifier = Modifier.heightIn(min = 48.dp)) {
+          Button(
+            onClick = onApprove,
+            enabled = !isBusy,
+            modifier = Modifier.heightIn(min = 48.dp),
+          ) {
             Text("ACC / Lunas")
           }
           if (payment.status == "pending") {
             OutlinedButton(
               onClick = onReject,
+              enabled = !isBusy,
               colors = ButtonDefaults.outlinedButtonColors(contentColor = ocongColors.danger),
               modifier = Modifier.heightIn(min = 48.dp),
             ) {
@@ -583,6 +694,7 @@ private fun AdminPaymentCard(
         if (payment.user_id > 0L && payment.user_id != currentAdminUserId) {
           OutlinedButton(
             onClick = onToggleBlock,
+            enabled = !isBusy,
             colors =
               ButtonDefaults.outlinedButtonColors(
                 contentColor = if (payment.user_premium_blocked == 1) ocongColors.textPrimary else ocongColors.danger,
@@ -597,10 +709,12 @@ private fun AdminPaymentCard(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AdminUserCard(
   userRow: AdminUserRowDto,
   currentAdminUserId: Long?,
+  isBusy: Boolean,
   onTogglePlan: (String) -> Unit,
   onBlockOrUnblock: () -> Unit,
   onRejectAppeal: () -> Unit,
@@ -608,6 +722,7 @@ private fun AdminUserCard(
   val ocongColors = LocalOcongColors.current
   val isPro = userRow.plan.equals("pro", ignoreCase = true)
   val isBlocked = userRow.premium_blocked == 1
+  val blockReasonLabel = userRow.premium_blocked_reason?.takeIf { it.isNotBlank() } ?: "tanpa alasan"
   Surface(
     shape = RoundedCornerShape(12.dp),
     color = ocongColors.bgElevated,
@@ -622,7 +737,15 @@ private fun AdminUserCard(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text(userRow.email, fontWeight = FontWeight.Bold, color = ocongColors.textPrimary, modifier = Modifier.weight(1f))
+        Text(
+          text = userRow.email,
+          fontWeight = FontWeight.Bold,
+          color = ocongColors.textPrimary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
         Surface(
           shape = RoundedCornerShape(999.dp),
           color = if (isPro) ocongColors.warningBg else ocongColors.bgInput,
@@ -637,7 +760,7 @@ private fun AdminUserCard(
       }
       Text(
         text = "ID #${userRow.id} · ${userRow.username ?: "-"} · Obrolan: ${userRow.conversation_count}" +
-          if (isBlocked) " · DIBLOKIR (${userRow.premium_blocked_reason.orEmpty()})" else "",
+          if (isBlocked) " · DIBLOKIR ($blockReasonLabel)" else "",
         style = MaterialTheme.typography.bodySmall,
         color = if (isBlocked) ocongColors.danger else ocongColors.textSecondary,
       )
@@ -655,9 +778,14 @@ private fun AdminUserCard(
           )
         }
       }
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
         OutlinedButton(
           onClick = { onTogglePlan(if (isPro) "free" else "pro") },
+          enabled = !isBusy,
           modifier = Modifier.heightIn(min = 48.dp),
         ) {
           Text(if (isPro) "Ke Free" else "Ke Pro")
@@ -665,6 +793,7 @@ private fun AdminUserCard(
         if (userRow.id != currentAdminUserId) {
           OutlinedButton(
             onClick = onBlockOrUnblock,
+            enabled = !isBusy,
             colors =
               ButtonDefaults.outlinedButtonColors(
                 contentColor = if (isBlocked) ocongColors.emerald else ocongColors.danger,
@@ -682,6 +811,7 @@ private fun AdminUserCard(
           if (isBlocked && userRow.appeal_status == "pending") {
             OutlinedButton(
               onClick = onRejectAppeal,
+              enabled = !isBusy,
               colors = ButtonDefaults.outlinedButtonColors(contentColor = ocongColors.danger),
               modifier = Modifier.heightIn(min = 48.dp),
             ) {

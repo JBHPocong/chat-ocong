@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,6 +76,8 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -160,7 +163,10 @@ fun StageOneShellScreen(
 ) {
   val context = LocalContext.current
   val shellScope = rememberCoroutineScope()
+  val accountScrollState = rememberScrollState()
   var requestedSection by remember { mutableStateOf<ShellSection?>(null) }
+  var accountFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+  var adminPortalTopPx by remember { mutableStateOf<Int?>(null) }
 
   StageOneShellContent(
     uiState = uiState,
@@ -276,14 +282,22 @@ fun StageOneShellScreen(
         onClearAllHistory = chatViewModel::clearAllConversations,
         onOpenAdminPortal =
           if (uiState.currentUser?.isAdmin == true || uiState.currentUser?.isAdminSession == true) {
-            { adminViewModel.loadDatabase() }
+            {
+              adminViewModel.loadDatabase()
+              shellScope.launch {
+                accountScrollState.animateScrollTo(adminPortalTopPx ?: accountScrollState.maxValue)
+              }
+            }
           } else {
             null
           },
         onDeleteAccount = {
           authViewModel.deleteAccount(
             onDeleted = { chatViewModel.clearCacheBeforeAccountDelete() },
-            onError = { msg -> chatViewModel.showToast(msg) },
+            onError = { msg ->
+              accountFeedback = true to msg
+              chatViewModel.showToast(msg)
+            },
           )
         },
         onLogout = onLogout,
@@ -321,22 +335,32 @@ fun StageOneShellScreen(
         onUpdateNow = onUpdateNow,
         onCancelUpdateDownload = onCancelUpdateDownload,
         onOpenUpdateReleaseNotes = onOpenUpdateReleaseNotes,
+        externalFeedback = accountFeedback,
+        onClearExternalFeedback = { accountFeedback = null },
       )
 
       if (uiState.currentUser?.isAdmin == true || uiState.currentUser?.isAdminSession == true) {
-        AdminPortalScreen(
-          state = adminUiState,
-          currentAdminUserId = uiState.currentUser?.id,
-          onLoadDatabase = adminViewModel::loadDatabase,
-          onSelectTab = adminViewModel::selectTab,
-          onUpdateUserPlan = adminViewModel::updateUserPlan,
-          onOpenBlockDialog = adminViewModel::openBlockDialog,
-          onDismissBlockDialog = adminViewModel::dismissBlockDialog,
-          onConfirmBlockUser = adminViewModel::setUserBlocked,
-          onRejectAppeal = adminViewModel::rejectAppeal,
-          onApprovePayment = adminViewModel::approvePayment,
-          onRejectPayment = adminViewModel::rejectPayment,
-        )
+        Box(
+          modifier =
+            Modifier.fillMaxWidth().onGloballyPositioned { coords ->
+              adminPortalTopPx = coords.positionInParent().y.toInt().coerceAtLeast(0)
+            },
+        ) {
+          AdminPortalScreen(
+            state = adminUiState,
+            currentAdminUserId = uiState.currentUser?.id,
+            onLoadDatabase = adminViewModel::loadDatabase,
+            onSelectTab = adminViewModel::selectTab,
+            onUpdateUserPlan = adminViewModel::updateUserPlan,
+            onOpenBlockDialog = adminViewModel::openBlockDialog,
+            onDismissBlockDialog = adminViewModel::dismissBlockDialog,
+            onConfirmBlockUser = adminViewModel::setUserBlocked,
+            onRejectAppeal = adminViewModel::rejectAppeal,
+            onApprovePayment = adminViewModel::approvePayment,
+            onRejectPayment = adminViewModel::rejectPayment,
+            onClearMessages = adminViewModel::clearMessages,
+          )
+        }
       }
     },
     onToggleTheme = onToggleTheme,
@@ -347,6 +371,7 @@ fun StageOneShellScreen(
     onOpenUpdateReleaseNotes = onOpenUpdateReleaseNotes,
     onDismissOptionalUpdateBanner = onDismissOptionalUpdateBanner,
     onAccountSectionOpened = onAccountSectionOpened,
+    accountScrollState = accountScrollState,
   )
 
   if (billingUiState.isVisible) {
@@ -433,6 +458,7 @@ fun StageOneShellContent(
   onOpenUpdateReleaseNotes: () -> Unit = {},
   onDismissOptionalUpdateBanner: () -> Unit = {},
   onAccountSectionOpened: () -> Unit = {},
+  accountScrollState: ScrollState = rememberScrollState(),
 ) {
   val ocongColors = LocalOcongColors.current
   val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -827,7 +853,7 @@ fun StageOneShellContent(
                         Modifier
                           .weight(1f)
                           .fillMaxHeight()
-                          .verticalScroll(rememberScrollState()),
+                          .verticalScroll(accountScrollState),
                       verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                       accountExtraSlot?.invoke()
@@ -838,7 +864,7 @@ fun StageOneShellContent(
                     modifier =
                       Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(accountScrollState)
                         .padding(if (accountSpec.isShortHeight) 14.dp else 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp),

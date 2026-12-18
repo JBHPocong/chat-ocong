@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
@@ -46,6 +47,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,8 +64,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.byok.ByokCatalog
-import com.example.core.byok.ByokUrlValidationResult
-import com.example.core.byok.ByokUrlValidator
 import com.example.core.language.AiLanguageCatalog
 import com.example.core.update.AppUpdateUiState
 import com.example.ui.adaptive.OcongAdaptiveDialog
@@ -115,17 +115,30 @@ fun SettingsAccountScreen(
   onUpdateNow: () -> Unit = {},
   onCancelUpdateDownload: () -> Unit = {},
   onOpenUpdateReleaseNotes: () -> Unit = {},
+  externalFeedback: Pair<Boolean, String>? = null,
+  onClearExternalFeedback: () -> Unit = {},
 ) {
   val ocongColors = LocalOcongColors.current
   val user = authState.currentUser
   var selectedTab by rememberSaveable { mutableStateOf(SettingsTab.AKUN) }
   var feedbackText by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
-  var usernameDraft by remember(user?.username) { mutableStateOf(user?.username.orEmpty()) }
-  var currentPwDraft by remember { mutableStateOf("") }
-  var newPwDraft by remember { mutableStateOf("") }
-  var confirmClearHistory by remember { mutableStateOf(false) }
-  var confirmDeleteAccount by remember { mutableStateOf(false) }
+  LaunchedEffect(externalFeedback) {
+    if (externalFeedback != null) {
+      feedbackText = externalFeedback
+      onClearExternalFeedback()
+    }
+  }
+
+  var usernameDraft by remember(user?.id, user?.username) { mutableStateOf(user?.username.orEmpty()) }
+  var currentPwDraft by remember(user?.id) { mutableStateOf("") }
+  var newPwDraft by remember(user?.id) { mutableStateOf("") }
+  var isSavingUsername by remember(user?.id) { mutableStateOf(false) }
+  var isSavingPassword by remember(user?.id) { mutableStateOf(false) }
+  var showCurrentPw by remember(user?.id) { mutableStateOf(false) }
+  var showNewPw by remember(user?.id) { mutableStateOf(false) }
+  var confirmClearHistory by rememberSaveable { mutableStateOf(false) }
+  var confirmDeleteAccount by rememberSaveable { mutableStateOf(false) }
 
   BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
     val isWide = maxWidth >= 560.dp
@@ -139,7 +152,11 @@ fun SettingsAccountScreen(
       SettingsTab.entries.forEach { tab ->
         val selected = selectedTab == tab
         Surface(
-          onClick = { selectedTab = tab },
+          onClick = {
+            selectedTab = tab
+            feedbackText = null
+            onClearExternalFeedback()
+          },
           shape = RoundedCornerShape(10.dp),
           color = if (selected) ocongColors.bgElevated else ocongColors.bgSidebar,
           border = BorderStroke(1.dp, if (selected) ocongColors.accent else ocongColors.borderSubtle),
@@ -165,13 +182,31 @@ fun SettingsAccountScreen(
         shape = RoundedCornerShape(10.dp),
         color = if (isErr) ocongColors.dangerBg else ocongColors.emeraldBg,
         border = BorderStroke(1.dp, if (isErr) ocongColors.danger else ocongColors.emerald),
+        modifier = Modifier.fillMaxWidth().testTag("settings_feedback_banner"),
       ) {
-        Text(
-          text = msg,
-          style = MaterialTheme.typography.bodySmall,
-          color = ocongColors.textPrimary,
-          modifier = Modifier.fillMaxWidth().padding(12.dp),
-        )
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Text(
+            text = msg,
+            style = MaterialTheme.typography.bodySmall,
+            color = ocongColors.textPrimary,
+            modifier = Modifier.weight(1f).padding(vertical = 6.dp),
+          )
+          IconButton(
+            onClick = { feedbackText = null },
+            modifier = Modifier.size(36.dp).testTag("settings_feedback_dismiss_btn"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Close,
+              contentDescription = "Tutup pesan",
+              tint = ocongColors.textSecondary,
+              modifier = Modifier.size(16.dp),
+            )
+          }
+        }
       }
     }
 
@@ -324,11 +359,16 @@ fun SettingsAccountScreen(
                   label = { Text("Username") },
                   placeholder = { OcongPlaceholderText(stringResource(R.string.placeholder_settings_username)) },
                   singleLine = true,
+                  enabled = !isSavingUsername,
                   modifier = Modifier.fillMaxWidth().testTag("settings_username_input"),
                 )
                 Button(
                   onClick = {
+                    if (isSavingUsername) return@Button
+                    isSavingUsername = true
+                    feedbackText = null
                     onUpdateUsername(usernameDraft) { res ->
+                      isSavingUsername = false
                       feedbackText =
                         res.fold(
                           onSuccess = { false to it },
@@ -336,9 +376,20 @@ fun SettingsAccountScreen(
                         )
                     }
                   },
+                  enabled = !isSavingUsername && authState.isOnline,
                   modifier = Modifier.heightIn(min = 48.dp).testTag("settings_save_username_btn"),
                 ) {
-                  Text("Simpan Username")
+                  if (isSavingUsername) {
+                    CircularProgressIndicator(
+                      modifier = Modifier.size(16.dp),
+                      strokeWidth = 2.dp,
+                      color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Menyimpan...")
+                  } else {
+                    Text("Simpan Username")
+                  }
                 }
               }
             }
@@ -373,8 +424,18 @@ fun SettingsAccountScreen(
                     onValueChange = { currentPwDraft = it },
                     label = { Text("Password Saat Ini") },
                     placeholder = { OcongPlaceholderText(stringResource(R.string.placeholder_settings_current_password)) },
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation =
+                      if (showCurrentPw) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                      IconButton(onClick = { showCurrentPw = !showCurrentPw }) {
+                        Icon(
+                          imageVector = if (showCurrentPw) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                          contentDescription = "Tampilkan/Sembunyikan Password Saat Ini",
+                        )
+                      }
+                    },
                     singleLine = true,
+                    enabled = !isSavingPassword,
                     modifier = Modifier.fillMaxWidth().testTag("settings_current_pw_input"),
                   )
                 }
@@ -383,13 +444,27 @@ fun SettingsAccountScreen(
                   onValueChange = { newPwDraft = it },
                   label = { Text("Password Baru (min. 8 karakter, huruf + angka)") },
                   placeholder = { OcongPlaceholderText(stringResource(R.string.placeholder_settings_new_password)) },
-                  visualTransformation = PasswordVisualTransformation(),
+                  visualTransformation =
+                    if (showNewPw) VisualTransformation.None else PasswordVisualTransformation(),
+                  trailingIcon = {
+                    IconButton(onClick = { showNewPw = !showNewPw }) {
+                      Icon(
+                        imageVector = if (showNewPw) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                        contentDescription = "Tampilkan/Sembunyikan Password Baru",
+                      )
+                    }
+                  },
                   singleLine = true,
+                  enabled = !isSavingPassword,
                   modifier = Modifier.fillMaxWidth().testTag("settings_new_pw_input"),
                 )
                 Button(
                   onClick = {
+                    if (isSavingPassword) return@Button
+                    isSavingPassword = true
+                    feedbackText = null
                     onUpdatePassword(currentPwDraft, newPwDraft) { res ->
+                      isSavingPassword = false
                       res.fold(
                         onSuccess = {
                           currentPwDraft = ""
@@ -400,9 +475,20 @@ fun SettingsAccountScreen(
                       )
                     }
                   },
+                  enabled = !isSavingPassword && authState.isOnline,
                   modifier = Modifier.heightIn(min = 48.dp).testTag("settings_save_pw_btn"),
                 ) {
-                  Text("Simpan Password")
+                  if (isSavingPassword) {
+                    CircularProgressIndicator(
+                      modifier = Modifier.size(16.dp),
+                      strokeWidth = 2.dp,
+                      color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Menyimpan...")
+                  } else {
+                    Text("Simpan Password")
+                  }
                 }
               }
             }
@@ -867,8 +953,21 @@ private fun ByokSettingsCard(
     mutableStateOf(authState.byokModelId.ifBlank { selectedProvider.defaultModel })
   }
   var customEndpointDraft by remember(selectedProvider.id, authState.byokCustomEndpoint) {
-    mutableStateOf(authState.byokCustomEndpoint)
+    mutableStateOf(if (selectedProvider.requiresCustomEndpoint) authState.byokCustomEndpoint else "")
   }
+  var pendingClearApiKey by remember(selectedProvider.id) { mutableStateOf(false) }
+  LaunchedEffect(authState.byokConfigSavedVersion) {
+    if (pendingClearApiKey && authState.byokConfigSavedVersion > 0) {
+      apiKeyDraft = ""
+      pendingClearApiKey = false
+    }
+  }
+  LaunchedEffect(authState.byokStatusIsError, authState.byokStatusMessage) {
+    if (authState.byokStatusIsError && pendingClearApiKey) {
+      pendingClearApiKey = false
+    }
+  }
+  val effectiveEndpoint = if (selectedProvider.requiresCustomEndpoint) customEndpointDraft else ""
   val maskedKey = authState.byokMaskedKeys[selectedProvider.id]
   val hasStoredKey = selectedProvider.id in authState.byokConfiguredProviders
 
@@ -895,7 +994,7 @@ private fun ByokSettingsCard(
           Icon(Icons.Filled.Key, contentDescription = null, tint = ocongColors.accent)
           Column {
             Text(
-              text = "Custom AI / API Key (BYOK — 13 Provider)",
+              text = "Custom AI / API Key (BYOK — ${ByokCatalog.PROVIDERS.size} Provider)",
               style = MaterialTheme.typography.titleSmall,
               fontWeight = FontWeight.SemiBold,
               color = ocongColors.textPrimary,
@@ -1076,7 +1175,7 @@ private fun ByokSettingsCard(
       ) {
         OutlinedButton(
           onClick = {
-            onFetchByokModels(selectedProvider.id, apiKeyDraft, customEndpointDraft)
+            onFetchByokModels(selectedProvider.id, apiKeyDraft, effectiveEndpoint)
           },
           enabled = !authState.isFetchingByokModels && !authState.isTestingByok,
           modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_byok_fetch_models_btn"),
@@ -1087,12 +1186,12 @@ private fun ByokSettingsCard(
             Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
           }
           Spacer(modifier = Modifier.width(6.dp))
-          Text("Ambil Model")
+          Text("Ambil Model", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
 
         OutlinedButton(
           onClick = {
-            onTestByokConnection(selectedProvider.id, apiKeyDraft, modelDraft, customEndpointDraft)
+            onTestByokConnection(selectedProvider.id, apiKeyDraft, modelDraft, effectiveEndpoint)
           },
           enabled = !authState.isTestingByok && !authState.isFetchingByokModels,
           modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_byok_test_btn"),
@@ -1103,7 +1202,7 @@ private fun ByokSettingsCard(
             Icon(Icons.Filled.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
           }
           Spacer(modifier = Modifier.width(6.dp))
-          Text("Uji Koneksi")
+          Text("Uji Koneksi", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
 
@@ -1111,21 +1210,16 @@ private fun ByokSettingsCard(
         onClick = {
           val willEnable =
             authState.byokEnabled || apiKeyDraft.isNotBlank() || hasStoredKey
-          val cleanEndpoint = customEndpointDraft.trim()
-          val endpointInvalid =
-            (selectedProvider.requiresCustomEndpoint || cleanEndpoint.isNotEmpty()) &&
-              ByokUrlValidator.validateCustomEndpoint(cleanEndpoint) is ByokUrlValidationResult.Invalid
+          pendingClearApiKey = apiKeyDraft.isNotBlank()
           onSaveByokConfig(
             selectedProvider.id,
             apiKeyDraft,
             modelDraft,
-            customEndpointDraft,
+            effectiveEndpoint,
             willEnable,
           )
-          if (!endpointInvalid && (apiKeyDraft.isNotBlank() || !willEnable || hasStoredKey)) {
-            apiKeyDraft = ""
-          }
         },
+        enabled = !authState.isFetchingByokModels && !authState.isTestingByok,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("settings_byok_save_btn"),
       ) {
         Text("Simpan Konfigurasi & API Key")

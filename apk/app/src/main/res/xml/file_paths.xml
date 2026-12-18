@@ -3,5 +3,6 @@
     <cache-path name="camera_captures" path="captures/" />
     <cache-path name="chat_exports" path="exports/" />
     <cache-path name="apk_updates" path="updates/" />
+    <cache-path name="hybrid_downloads" path="downloads/" />
     <files-path name="local_projects" path="local_projects/" />
 </paths>

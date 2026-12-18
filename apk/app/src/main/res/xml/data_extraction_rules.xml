@@ -6,10 +6,14 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="chat_ocong_byok_vault.xml" />
+        <exclude domain="sharedpref" path="chat_ocong_hybrid_vault.xml" />
         <exclude domain="file" path="datastore/" />
+        <exclude domain="file" path="web_ui/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="chat_ocong_byok_vault.xml" />
+        <exclude domain="sharedpref" path="chat_ocong_hybrid_vault.xml" />
         <exclude domain="file" path="datastore/" />
+        <exclude domain="file" path="web_ui/" />
     </device-transfer>
 </data-extraction-rules>

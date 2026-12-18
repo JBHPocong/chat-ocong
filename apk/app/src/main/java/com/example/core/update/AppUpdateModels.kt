@@ -22,18 +22,18 @@ data class GitHubReleaseAssetDto(
   val name: String = "",
   val browser_download_url: String = "",
   val size: Long = 0L,
-  val content_type: String = "",
+  val content_type: String? = null,
 )
 
 @JsonClass(generateAdapter = true)
 data class GitHubReleaseDto(
-  val tag_name: String = "",
-  val name: String = "",
-  val body: String = "",
-  val published_at: String = "",
+  val tag_name: String? = null,
+  val name: String? = null,
+  val body: String? = null,
+  val published_at: String? = null,
   val draft: Boolean = false,
   val prerelease: Boolean = false,
-  val assets: List<GitHubReleaseAssetDto> = emptyList(),
+  val assets: List<GitHubReleaseAssetDto>? = null,
 )
 
 data class UpdateAvailability(

@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 1,
+  "origin": "https://chat-ocongai.netlify.app",
+  "entry": "index.html",
+  "uiVersion": "2026.12.18-hybrid.1",
+  "apiVersion": "2.0.0",
+  "featureCompatVersion": 2,
+  "minNativeVersionCode": 10100,
+  "minNativeVersionName": "1.1",
+  "generatedAt": "2026-12-18T09:25:45.866Z",
+  "fileCount": 20,
+  "totalBytes": 2702683,
+  "files": [
+    {
+      "path": "assets/icons/ocong-avatar.svg",
+      "sha256": "682c4fee854734957752eca3827d9362acfea33c0bf51e3b6e3335e83967b117",
+      "size": 622,
+      "contentType": "image/svg+xml"
+    },
+    {
+      "path": "assets/images/ocong-logo.png",
+      "sha256": "74064e2f61f4f51a6ca88652d03a9e49c11a87c1f2049bf47dc093f36ff45a27",
+      "size": 338142,
+      "contentType": "image/png"
+    },
+    {
+      "path": "assets/images/ocong-logo.svg",
+      "sha256": "37bf241890d46a88d64f586a3ba23b1089b37c27fb6d1e0f6ceaccfe00665a9f",
+      "size": 533,
+      "contentType": "image/svg+xml"
+    },
+    {
+      "path": "assets/vendor/codemirror.bundle.js",
+      "sha256": "ea74a1410ec831f86490835c98aff795d5cf1fea8cb1b85af730846db9db4862",
+      "size": 873853,
+      "contentType": "application/javascript; charset=utf-8"
+    },
+    {
+      "path": "assets/vendor/fflate.umd.js",
+      "sha256": "462ef8041fc970e3615a20a9dd2b2e3047a073b2da729ef4f02b634bba8b7b83",
+      "size": 33044,
+      "contentType": "application/javascript; charset=utf-8"
+    },
+    {
+      "path": "assets/vendor/highlight.min.js",
+      "sha256": "d012cd514d24b357957b9edecbbf136b7affae46fee3cdd09e168b5586c3cba5",
+      "size": 163637,
+      "contentType": "application/javascript; charset=utf-8"
+    },
+    {
+      "path": "assets/vendor/hljs-dark.css",
+      "sha256": "9f208d022102b1d0c7aebfecd8e42ca7997d5de636649d2b31ea63093d809019",
+      "size": 1315,
+      "contentType": "text/css; charset=utf-8"
+    },
+    {
+      "path": "assets/vendor/hljs-light.css",
+      "sha256": "4164771f545d87f697360d9b1fa176ce8759a9acf83f1c47212aa1c2d2e0d619",
+      "size": 2174,
+      "contentType": "text/css; charset=utf-8"
+    },
+    {
+      "path": "assets/vendor/marked.umd.js",
+      "sha256": "bb95d4c15f1289f78486eaacebf3bb18688475ed58a040ef762ed49337090542",
+      "size": 52941,
+      "contentType": "application/javascript; charset=utf-8"
+    },
+    {
+      "path": "assets/vendor/purify.min.js",
+      "sha256": "a13be6d8a4a810f42894a3112b219d642e403146100afee22d923a0ae9476d64",
+      "size": 31296,
+      "contentType": "application/javascript; charset=utf-8"
+    },
+    {
+      "path": "config.js",
+      "sha256": "7b71b4c73976929f58a9696d42d138c2044cad0894747c6ad4e92018f0daedcc",
+      "size": 2160,
+      "contentType": "application/javascript; charset=utf-8"
+    },
+    {
+      "path": "googleb80ac45625bea3ca.html",
+      "sha256": "9f06d89940fbe4aba0ed9d81cb4461777e7524f845404e3286b23ab2aa70e39d",
+      "size": 53,
+      "contentType": "text/html; charset=utf-8"
+    },
+    {
+      "path": "index.html",
+      "sha256": "ce88782c6e1075ea8da9632d901e8d8a7791fdb50bf7919af25869abca830cde",
+      "size": 158275,
+      "contentType": "text/html; charset=utf-8"
+    },
+    {
+      "path": "native-bridge.js",
+      "sha256": "5c10b36a54f0604fbddcf99437992c816d3416b7d0bbc9e2e76af599a3b80a8b",
+      "size": 33163,
+      "contentType": "application/javascript; charset=utf-8"
+    },
+    {
+      "path": "placeholders-i18n.js",
+      "sha256": "12296c88cc18b6514ff2b5377ebb5eeb18cc244e822f42470a93589989a2681b",
+      "size": 66408,
+      "contentType": "application/javascript; charset=utf-8"
+    },
+    {
+      "path": "plugin-mcp.js",
+      "sha256": "6cdccaed7d980c36a20b8468516d2b82164de6889f69a8468b55643ceef763ab",
+      "size": 66677,
+      "contentType": "application/javascript; charset=utf-8"
+    },
+    {
+      "path": "script.js",
+      "sha256": "47cb7fe6f6a126069ef3ee9973353d4b4b4c823fe22327a1fba9c1f0829cdfd3",
+      "size": 373818,
+      "contentType": "application/javascript; charset=utf-8"
+    },
+    {
+      "path": "sitemap.xml",
+      "sha256": "7188212b7d3b6c19405ec32a9ff3c93e8cb34783ddd1f7743d72d11eea7b83f7",
+      "size": 176,
+      "contentType": "application/octet-stream"
+    },
+    {
+      "path": "style.css",
+      "sha256": "a4d7cea9283a1c8c09afa563f80dd8d084875dc0849b4dcbce5f85bf5a6743cc",
+      "size": 172413,
+      "contentType": "text/css; charset=utf-8"
+    },
+    {
+      "path": "workspace.js",
+      "sha256": "fd0496361ec13ba7b89114581c0b7bacfbc2630d6d33f2528dc6a722929461fe",
+      "size": 331983,
+      "contentType": "application/javascript; charset=utf-8"
+    }
+  ]
+}
