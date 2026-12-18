@@ -191,3 +191,22 @@ test('3. JS modal stack, Escape coordination, font-size sync, and floating menu 
   assert.match(WORKSPACE_JS, /isNonEditorInput/);
   assert.match(WORKSPACE_JS, /window\.OcongWorkspace\s*=[\s\S]*closeAllFloatingMenus/);
 });
+
+test('4. Workspace sidebar nav does not trigger empty Fitur modal and unknown features are ignored', () => {
+  const wsBtnMatch = INDEX_HTML.match(/<button[^>]*id="nav-workspace-btn"[^>]*>/);
+  assert.ok(wsBtnMatch, '#nav-workspace-btn must exist');
+  assert.doesNotMatch(wsBtnMatch[0], /\bdata-feature\s*=/);
+
+  assert.match(SCRIPT_JS, /querySelectorAll\('\.nav-item\[data-feature\]'\)/);
+  assert.match(SCRIPT_JS, /btn\.id === 'nav-workspace-btn'\s*\|\|\s*btn\.dataset\.feature === 'workspace'/);
+
+  const fnStart = SCRIPT_JS.indexOf('async function openFeatureView(feature)');
+  assert.ok(fnStart !== -1);
+  const fnEnd = SCRIPT_JS.indexOf("openModal('feature-modal');", fnStart);
+  assert.ok(fnEnd !== -1);
+  const fnBody = SCRIPT_JS.slice(fnStart, fnEnd + 40);
+  assert.match(fnBody, /if\s*\(feature === 'workspace'\)\s*\{\s*enterWorkspaceView\(/);
+  assert.match(fnBody, /!\['gambar',\s*'terjadwal',\s*'pustaka',\s*'plugin',\s*'jelajahi'\]\.includes\(feature\)/);
+  assert.match(fnBody, /if\s*\(!el\.featureModalBody\.hasChildNodes\(\)\)\s*return;/);
+});
+

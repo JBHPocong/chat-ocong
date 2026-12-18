@@ -6063,6 +6063,18 @@
   // -------------------------------------------------------------------------
 
   async function openFeatureView(feature) {
+    if (feature === 'workspace') {
+      enterWorkspaceView(state.activeWorkspaceProjectId);
+      return;
+    }
+    if (feature === 'offer') {
+      closeMobileSidebar();
+      openPremiumModal();
+      return;
+    }
+    if (!['gambar', 'terjadwal', 'pustaka', 'plugin', 'jelajahi'].includes(feature)) {
+      return;
+    }
     closeMobileSidebar();
     el.featureModalBody.innerHTML = '';
 
@@ -6293,11 +6305,11 @@
         grid.appendChild(card);
       });
       el.featureModalBody.appendChild(grid);
-    } else if (feature === 'offer') {
-      openPremiumModal();
+    } else {
       return;
     }
 
+    if (!el.featureModalBody.hasChildNodes()) return;
     openModal('feature-modal');
   }
 
@@ -8308,7 +8320,8 @@
       loadConversations(false);
     });
 
-    document.querySelectorAll('.nav-item').forEach((btn) => {
+    document.querySelectorAll('.nav-item[data-feature]').forEach((btn) => {
+      if (btn.id === 'nav-workspace-btn' || btn.dataset.feature === 'workspace') return;
       btn.addEventListener('click', () => openFeatureView(btn.dataset.feature));
     });
 
