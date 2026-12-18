@@ -89,10 +89,12 @@ class AgentSseClient(
             call.execute().use { response ->
               if (!response.isSuccessful) {
                 val rawErr = runCatching { response.body?.string().orEmpty() }.getOrDefault("")
+                val rawMsg = runCatching { JSONObject(rawErr).optString("error") }.getOrNull()
                 val msg =
-                  runCatching { JSONObject(rawErr).optString("error") }.getOrDefault("").ifBlank {
-                    "Agent run gagal (HTTP ${response.code})."
-                  }
+                  OcongErrorSanitizer.sanitizeUserVisibleError(
+                    rawMsg,
+                    "Agent run gagal (HTTP ${response.code}).",
+                  )
                 trySend(AgentSseEvent.Error(msg))
                 close()
                 return@use
@@ -109,12 +111,12 @@ class AgentSseClient(
               var currentEvent = ""
               val dataBuffer = StringBuilder()
 
-              fun flushEvent() {
+              suspend fun flushEvent() {
                 if (dataBuffer.isNotEmpty()) {
                   val rawData = dataBuffer.toString().trim()
                   dataBuffer.setLength(0)
                   if (rawData.isNotEmpty() && rawData != "[DONE]") {
-                    parseAgentSseEvent(currentEvent, rawData)?.let { trySend(it) }
+                    parseAgentSseEvent(currentEvent, rawData)?.let { send(it) }
                   }
                 }
                 currentEvent = ""

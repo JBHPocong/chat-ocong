@@ -79,6 +79,7 @@ import com.example.core.media.MediaAttachmentHelper
 import com.example.core.network.NetworkClient
 import com.example.core.network.NetworkMonitor
 import com.example.core.update.ApkInstaller
+import com.example.core.update.AppUpdateStatus
 import com.example.data.local.SessionDataStore
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.LocalProjectRepository
@@ -119,7 +120,11 @@ fun HybridWebViewScreen(
   val scope = rememberCoroutineScope()
   val isOnline by networkMonitor.isOnline.collectAsStateWithLifecycle()
 
+  val appUpdateState by appUpdateViewModel.uiState.collectAsStateWithLifecycle()
+
   var isUiReady by remember { mutableStateOf(false) }
+  var isSplashDismissed by remember { mutableStateOf(false) }
+  var isVersionPrepared by remember { mutableStateOf(false) }
   var isPageFinished by remember { mutableStateOf(false) }
   var renderCrashMessage by remember { mutableStateOf<String?>(null) }
   var webViewGeneration by remember { mutableStateOf(0) }
@@ -363,6 +368,7 @@ fun HybridWebViewScreen(
 
         override fun onUiReady(uiVersion: String) {
           isUiReady = true
+          isSplashDismissed = true
           bootWatchdogJobRef.getAndSet(null)?.cancel()
           scope.launch(Dispatchers.IO) { remoteUiUpdateManager.confirmActiveVersionBooted() }
         }
@@ -374,6 +380,7 @@ fun HybridWebViewScreen(
             currentUiSourceRef.set(UiSource.CACHED_REMOTE)
           }
           isUiReady = false
+          isSplashDismissed = false
           webViewHolder.get()?.let { wv ->
             bridgeHostHolder.get()?.rotateNonce()
             wv.loadUrl("${HybridConfig.OFFICIAL_WEB_ORIGIN}/")
@@ -397,11 +404,10 @@ fun HybridWebViewScreen(
         }
 
         override fun onInstallApkUpdate() {
-          val available = appUpdateViewModel.uiState.value.availableUpdate
-          if (available != null) {
+          val current = appUpdateViewModel.uiState.value
+          if (current.availableUpdate != null) {
             appUpdateViewModel.startUpdateOrInstall(ApkInstaller.canRequestPackageInstalls(context))
-          } else {
-            appUpdateViewModel.checkForUpdatesManual()
+          } else if (current.status == AppUpdateStatus.UP_TO_DATE || current.status == AppUpdateStatus.ERROR) {
             runCatching {
               context.startActivity(
                 Intent(Intent.ACTION_VIEW, Uri.parse(HybridConfig.OFFICIAL_APK_RELEASE_URL)).apply {
@@ -409,6 +415,8 @@ fun HybridWebViewScreen(
                 },
               )
             }
+          } else if (current.status != AppUpdateStatus.CHECKING) {
+            appUpdateViewModel.checkForUpdatesManual()
           }
         }
 
@@ -441,17 +449,42 @@ fun HybridWebViewScreen(
 
   LaunchedEffect(Unit) {
     HybridNotificationHelper.ensureChannels(context)
-    withContext(Dispatchers.IO) { remoteUiUpdateManager.prepareVersionForLaunch() }
+    try {
+      withContext(Dispatchers.IO) { remoteUiUpdateManager.prepareVersionForLaunch() }
+    } finally {
+      isVersionPrepared = true
+    }
     if (isOnline) {
       delay(1500L)
       runRemoteUiUpdateCheck()
     }
   }
 
-  // Ensure splash overlay never hangs indefinitely on slow networks.
+  // Ensure splash overlay never hangs indefinitely on slow networks without disarming the boot watchdog.
   LaunchedEffect(webViewGeneration) {
     delay(4500L)
-    if (!isUiReady) isUiReady = true
+    if (!isSplashDismissed) isSplashDismissed = true
+  }
+
+  LaunchedEffect(
+    appUpdateState.status,
+    appUpdateState.availableUpdate?.metadata?.versionCode,
+    appUpdateState.isError,
+    appUpdateState.statusMessage,
+  ) {
+    if (appUpdateState.status == AppUpdateStatus.IDLE && appUpdateState.statusMessage.isNullOrBlank()) {
+      return@LaunchedEffect
+    }
+    val payload =
+      JSONObject()
+        .put("status", appUpdateState.status.name.lowercase())
+        .put("hasUpdate", appUpdateState.availableUpdate != null)
+        .put("isRequired", appUpdateState.availableUpdate?.isRequired == true)
+        .put("latestVersionName", appUpdateState.availableUpdate?.metadata?.versionName.orEmpty())
+        .put("latestVersionCode", appUpdateState.availableUpdate?.metadata?.versionCode ?: 0)
+        .put("isError", appUpdateState.isError)
+        .put("message", appUpdateState.statusMessage.orEmpty())
+    bridgeHost.emitEvent("apk:update-status", payload)
   }
 
   LaunchedEffect(isOnline) {
@@ -546,7 +579,7 @@ fun HybridWebViewScreen(
         .navigationBarsPadding()
         .imePadding(),
   ) {
-    if (renderCrashMessage == null) {
+    if (renderCrashMessage == null && isVersionPrepared) {
       AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
@@ -807,6 +840,10 @@ fun HybridWebViewScreen(
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     webViewHolder.set(null)
                     bridgeHost.detachWebView()
+                    runCatching {
+                      (view?.parent as? ViewGroup)?.removeView(view)
+                      view?.destroy()
+                    }
                     renderCrashMessage = "Renderer tampilan berhenti tak terduga. Ketuk Muat Ulang untuk memulihkan."
                     return true
                   }
@@ -849,6 +886,7 @@ fun HybridWebViewScreen(
               preferLocalBundleRef.set(!networkMonitor.refresh())
               renderCrashMessage = null
               isUiReady = false
+              isSplashDismissed = false
               webViewGeneration++
             },
           ) {
@@ -861,7 +899,7 @@ fun HybridWebViewScreen(
       }
     }
 
-    if (!isUiReady && renderCrashMessage == null) {
+    if (!isSplashDismissed && !isUiReady && renderCrashMessage == null) {
       Box(
         modifier = Modifier.fillMaxSize().background(containerBg),
         contentAlignment = Alignment.Center,

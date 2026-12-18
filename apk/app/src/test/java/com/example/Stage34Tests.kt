@@ -1,10 +1,12 @@
 package com.example
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -34,9 +36,11 @@ import com.example.ui.billing.BillingQrisUiState
 import com.example.ui.billing.PremiumQrisDialog
 import com.example.ui.settings.SettingsAccountScreen
 import com.example.ui.theme.ChatOcongTheme
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -340,10 +344,16 @@ class Stage34Tests {
     var testedEndpoint: String? = null
     var savedEndpoint: String? = null
     var clearedExternal = false
+    var outerScrollState: ScrollState? = null
+    var testScope: CoroutineScope? = null
 
     composeRule.setContent {
+      val scrollState = rememberScrollState()
+      val scope = rememberCoroutineScope()
+      outerScrollState = scrollState
+      testScope = scope
       ChatOcongTheme(darkTheme = true) {
-        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Column(modifier = Modifier.fillMaxSize().verticalScroll(scrollState)) {
           SettingsAccountScreen(
             authState =
               AuthUiState(
@@ -383,7 +393,15 @@ class Stage34Tests {
     assertEquals("", testedEndpoint)
     assertEquals("", savedEndpoint)
 
-    composeRule.onNodeWithTag("settings_tab_tampilan").performScrollTo().performClick()
+    composeRule.runOnIdle {
+      val state = checkNotNull(outerScrollState)
+      val scope = checkNotNull(testScope)
+      scope.launch { state.scrollTo(0) }
+    }
+    composeRule.waitUntil(3_000L) { outerScrollState?.value == 0 }
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("settings_tab_tampilan").performScrollTo().assertIsDisplayed().performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("settings_feedback_banner").assertDoesNotExist()
   }

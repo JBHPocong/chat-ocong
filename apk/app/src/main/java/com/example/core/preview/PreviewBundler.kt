@@ -183,7 +183,7 @@ object PreviewBundler {
           val resolved = resolveProjectAsset(entryPath, href, files)
           if (resolved != null) {
             val safeCss = resolved.content.replace("</style>", "<\\/style>", ignoreCase = true)
-            "<style data-ocong-src=\"${resolved.path}\">\n$safeCss\n</style>"
+            "<style data-ocong-src=\"${escapeAttr(resolved.path)}\">\n$safeCss\n</style>"
           } else {
             match.value
           }
@@ -203,7 +203,7 @@ object PreviewBundler {
           if (resolved != null) {
             val hasDefer = Regex("""\bdefer\b""", RegexOption.IGNORE_CASE).containsMatchIn(rawAttrs)
             val safeJs = resolved.content.replace("</script>", "<\\/script>", ignoreCase = true)
-            val tag = "<script data-ocong-src=\"${resolved.path}\">\n$safeJs\n</script>"
+            val tag = "<script data-ocong-src=\"${escapeAttr(resolved.path)}\">\n$safeJs\n</script>"
             if (hasDefer) {
               deferredScripts += tag
               ""
@@ -219,11 +219,9 @@ object PreviewBundler {
     if (deferredScripts.isNotEmpty()) {
       val block = "\n${deferredScripts.joinToString("\n")}\n"
       html =
-        if (Regex("</body\\s*>", RegexOption.IGNORE_CASE).containsMatchIn(html)) {
-          html.replaceFirst(Regex("</body\\s*>", RegexOption.IGNORE_CASE), "$block</body>")
-        } else {
-          "$html$block"
-        }
+        replaceFirstMatch(html, Regex("</body\\s*>", RegexOption.IGNORE_CASE)) { m ->
+          "$block${m.value}"
+        } ?: "$html$block"
     }
 
     // 3. Inline local project text/SVG/data-URI images <img src="...">
@@ -454,8 +452,15 @@ object PreviewBundler {
         .replace("\\", "\\\\")
         .replace("\"", "\\\"")
         .replace("\n", "\\n")
-        .replace("\r", "\\r") +
+        .replace("\r", "\\r")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029") +
       "\""
+
+  private fun escapeAttr(text: String): String =
+    escapeHtml(text).replace("\"", "&quot;").replace("'", "&#39;")
 
   private fun escapeHtml(text: String): String =
     text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

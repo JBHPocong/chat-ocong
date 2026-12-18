@@ -297,6 +297,7 @@ fun StageOneShellScreen(
             onError = { msg ->
               accountFeedback = true to msg
               chatViewModel.showToast(msg)
+              shellScope.launch { accountScrollState.animateScrollTo(0) }
             },
           )
         },

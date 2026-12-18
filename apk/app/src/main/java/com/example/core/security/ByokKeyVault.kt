@@ -22,12 +22,21 @@ class ByokKeyVault(
   // Never writes plaintext API keys to disk.
   private val ephemeralFallback = ConcurrentHashMap<String, String>()
 
-  private fun isKeystoreAvailable(): Boolean =
-    runCatching {
-      KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-      true
-    }.getOrDefault(false)
+  @Volatile
+  private var keystoreAvailableCached: Boolean? = null
 
+  private fun isKeystoreAvailable(): Boolean {
+    keystoreAvailableCached?.let { return it }
+    val ok =
+      runCatching {
+        KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        true
+      }.getOrDefault(false)
+    keystoreAvailableCached = ok
+    return ok
+  }
+
+  @Synchronized
   private fun getOrCreateKey(): SecretKey {
     val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
     val existing = (ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
@@ -58,16 +67,21 @@ class ByokKeyVault(
       ephemeralFallback[cleanId] = trimmed
       return
     }
-    val cipher = Cipher.getInstance(TRANSFORMATION)
-    cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-    val iv = cipher.iv
-    val encrypted = cipher.doFinal(trimmed.toByteArray(Charsets.UTF_8))
-    val combined = ByteArray(1 + iv.size + encrypted.size)
-    combined[0] = iv.size.toByte()
-    System.arraycopy(iv, 0, combined, 1, iv.size)
-    System.arraycopy(encrypted, 0, combined, 1 + iv.size, encrypted.size)
-    val encoded = Base64.encodeToString(combined, Base64.NO_WRAP)
-    prefs.edit().putString(keyPrefName(cleanId), encoded).apply()
+    runCatching {
+      val cipher = Cipher.getInstance(TRANSFORMATION)
+      cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+      val iv = cipher.iv
+      val encrypted = cipher.doFinal(trimmed.toByteArray(Charsets.UTF_8))
+      val combined = ByteArray(1 + iv.size + encrypted.size)
+      combined[0] = iv.size.toByte()
+      System.arraycopy(iv, 0, combined, 1, iv.size)
+      System.arraycopy(encrypted, 0, combined, 1 + iv.size, encrypted.size)
+      val encoded = Base64.encodeToString(combined, Base64.NO_WRAP)
+      prefs.edit().putString(keyPrefName(cleanId), encoded).apply()
+      ephemeralFallback.remove(cleanId)
+    }.onFailure {
+      ephemeralFallback[cleanId] = trimmed
+    }
   }
 
   fun getApiKey(providerId: String): String? {
@@ -75,18 +89,18 @@ class ByokKeyVault(
     if (!isKeystoreAvailable()) {
       return ephemeralFallback[cleanId]
     }
-    val encoded = prefs.getString(keyPrefName(cleanId), null) ?: return null
+    val encoded = prefs.getString(keyPrefName(cleanId), null) ?: return ephemeralFallback[cleanId]
     return runCatching {
       val combined = Base64.decode(encoded, Base64.NO_WRAP)
-      if (combined.size < 14) return null
+      if (combined.size < 14) return ephemeralFallback[cleanId]
       val ivLen = combined[0].toInt() and 0xFF
-      if (ivLen <= 0 || combined.size <= 1 + ivLen) return null
+      if (ivLen <= 0 || combined.size <= 1 + ivLen) return ephemeralFallback[cleanId]
       val iv = combined.copyOfRange(1, 1 + ivLen)
       val ciphertext = combined.copyOfRange(1 + ivLen, combined.size)
       val cipher = Cipher.getInstance(TRANSFORMATION)
       cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
       String(cipher.doFinal(ciphertext), Charsets.UTF_8).takeIf { it.isNotBlank() }
-    }.getOrNull()
+    }.getOrNull() ?: ephemeralFallback[cleanId]
   }
 
   fun hasApiKey(providerId: String): Boolean = !getApiKey(providerId).isNullOrBlank()

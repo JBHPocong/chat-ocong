@@ -213,6 +213,7 @@ class LocalProjectFileStore(private val context: Context) {
   suspend fun deleteProjectDirectory(projectId: String) =
     withContext(Dispatchers.IO) {
       val safeId = projectId.replace(Regex("[^a-zA-Z0-9_-]"), "")
+      if (safeId.isBlank()) return@withContext
       val dir = File(rootDir, safeId)
       if (dir.exists()) {
         dir.deleteRecursively()

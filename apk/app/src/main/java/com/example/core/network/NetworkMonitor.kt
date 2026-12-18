@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +35,8 @@ open class NetworkMonitor(context: Context) {
       }
     }
 
+  private val isCallbackRegistered = AtomicBoolean(false)
+
   init {
     val request =
       NetworkRequest.Builder()
@@ -41,8 +44,17 @@ open class NetworkMonitor(context: Context) {
         .build()
     try {
       connectivityManager.registerNetworkCallback(request, networkCallback)
+      isCallbackRegistered.set(true)
     } catch (_: SecurityException) {
       _isOnline.value = false
+    } catch (_: RuntimeException) {
+      _isOnline.value = checkCurrentConnectivity()
+    }
+  }
+
+  open fun unregister() {
+    if (isCallbackRegistered.compareAndSet(true, false)) {
+      runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
     }
   }
 

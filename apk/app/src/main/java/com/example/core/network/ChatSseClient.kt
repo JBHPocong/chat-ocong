@@ -188,7 +188,7 @@ class ChatSseClient(
               val event = SseLineParser.parseDataLine(line, moshi)
               if (event != null) {
                 receivedAnyEvent = true
-                trySend(event)
+                send(event)
               }
             }
             close()

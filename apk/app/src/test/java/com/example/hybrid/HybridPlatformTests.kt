@@ -2,6 +2,9 @@ package com.example.hybrid
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import com.example.core.network.NetworkClient
+import com.example.core.preview.PreviewBundler
+import com.example.core.workspace.WorkspaceFileEntry
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -10,6 +13,7 @@ import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONArray
@@ -363,5 +367,83 @@ class HybridPlatformTests {
 
     vault.clearNativeAuthToken()
     assertNull(vault.getNativeAuthToken())
+  }
+
+  @Test
+  fun authInterceptor_enforcesSameApiOrigin_preservesAcceptHeader_andSkipsPublicRoutes() {
+    val recorded = mutableListOf<Triple<String, String?, String?>>()
+    val client =
+      NetworkClient(
+        baseUrl = "https://api.example.invalid/",
+        extraInterceptor =
+          Interceptor { chain ->
+            val req = chain.request()
+            recorded.add(Triple(req.url.toString(), req.header("Authorization"), req.header("Accept")))
+            val builder =
+              Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(if (req.url.host == "chat-ocongai.netlify.app") 401 else 200)
+                .message("OK")
+                .body("{}".toResponseBody("application/json".toMediaType()))
+            if (req.url.host == "chat-ocongai.netlify.app") {
+              builder.header("X-Refreshed-Token", "hijacked-token")
+            }
+            builder.build()
+          },
+      )
+    client.tokenHolder.token = "secret-jwt"
+
+    client.okHttpClient.newCall(Request.Builder().url("https://chat-ocongai.netlify.app/ui-manifest.json").build()).execute().close()
+    assertNull(recorded[0].second)
+    assertEquals("secret-jwt", client.tokenHolder.token)
+
+    client.okHttpClient.newCall(Request.Builder().url("https://api.example.invalid/api/blocked-status?email=a@b.c").build()).execute().close()
+    assertNull(recorded[1].second)
+
+    client.okHttpClient.newCall(
+      Request.Builder()
+        .url("https://api.example.invalid/api/chat/stream")
+        .header("Accept", "text/event-stream")
+        .build(),
+    ).execute().close()
+    assertEquals("Bearer secret-jwt", recorded[2].second)
+    assertEquals("text/event-stream", recorded[2].third)
+
+    client.okHttpClient.newCall(Request.Builder().url("https://api.example.invalid/api/me").build()).execute().close()
+    assertEquals("Bearer secret-jwt", recorded[3].second)
+    assertEquals("application/json", recorded[3].third)
+  }
+
+  @Test
+  fun previewBundler_escapesScriptSrcAttribute_andHandlesDeferredDollarAndBackslash() {
+    val deferredJs = "const price = \"\$1 \\\\ \$0\"; console.log(price);"
+    val bundled =
+      PreviewBundler.bundleStaticHtml(
+        entryPath = "index.html",
+        files =
+          listOf(
+            WorkspaceFileEntry(
+              "index.html",
+              "<!doctype html><html><body><script src=\"app.js\" defer></script></body></html>",
+              "html",
+            ),
+            WorkspaceFileEntry("app.js", deferredJs, "javascript"),
+          ),
+      )
+    assertTrue(bundled.contains("\$1"))
+    assertTrue(bundled.contains("console.log(price)"))
+
+    val escaped =
+      PreviewBundler.bundleStaticHtml(
+        entryPath = "index.html",
+        files =
+          listOf(
+            WorkspaceFileEntry("index.html", "<html><body><script src=\"a&<b.js\"></script></body></html>", "html"),
+            WorkspaceFileEntry("a&<b.js", "window.ok = 1;", "javascript"),
+          ),
+      )
+    assertTrue(escaped.contains("data-ocong-src=\"a&amp;&lt;b.js\""))
+    assertFalse(escaped.contains("data-ocong-src=\"a&<b.js\""))
   }
 }

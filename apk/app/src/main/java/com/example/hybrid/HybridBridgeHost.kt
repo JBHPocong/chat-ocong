@@ -203,7 +203,7 @@ class HybridBridgeHost(
         .put("uiSource", uiDelegate.getUiSource().wireValue)
         .put("isDarkTheme", isDarkTheme)
     val script =
-      "if (typeof window.__OCONG_NATIVE_HANDSHAKE__ === 'function') { window.__OCONG_NATIVE_HANDSHAKE__(${payload}); }"
+      "if (typeof window.__OCONG_NATIVE_HANDSHAKE__ === 'function') { window.__OCONG_NATIVE_HANDSHAKE__(${encodeJsonForJs(payload)}); }"
     mainHandler.post {
       if (TrustedOriginGuard.isTrustedWebUrl(webView.url, BuildConfig.DEBUG)) {
         webView.evaluateJavascript(script, null)
@@ -232,21 +232,38 @@ class HybridBridgeHost(
     dispatchEnvelope(envelope)
   }
 
-  private fun sendError(id: String, message: String, code: String = "NATIVE_ERROR") {
+  private fun sendError(
+    id: String,
+    message: String,
+    code: String = "NATIVE_ERROR",
+    includeNonce: Boolean = true,
+  ) {
     val envelope =
       JSONObject()
         .put("type", "response")
-        .put("nonce", sessionNonce)
         .put("id", id)
         .put("ok", false)
         .put("code", code)
         .put("error", message.take(300))
+    if (includeNonce) {
+      envelope.put("nonce", sessionNonce)
+    }
     dispatchEnvelope(envelope)
+  }
+
+  private fun encodeJsonForJs(obj: JSONObject): String =
+    obj.toString()
+      .replace("\u2028", "\\u2028")
+      .replace("\u2029", "\\u2029")
+
+  private suspend fun isOwnedProject(projectId: String): Boolean {
+    if (projectId.isBlank()) return false
+    return localProjectRepository.observeProjectsByOwner(activeUserId).first().any { it.id == projectId }
   }
 
   private fun dispatchEnvelope(envelope: JSONObject) {
     val wv = webViewRef ?: return
-    val js = "if (typeof window.__ocongReceiveNativeMessage === 'function') { window.__ocongReceiveNativeMessage(${envelope}); }"
+    val js = "if (typeof window.__ocongReceiveNativeMessage === 'function') { window.__ocongReceiveNativeMessage(${encodeJsonForJs(envelope)}); }"
     mainHandler.post {
       if (TrustedOriginGuard.isTrustedWebUrl(wv.url, BuildConfig.DEBUG)) {
         wv.evaluateJavascript(js, null)
@@ -260,6 +277,9 @@ class HybridBridgeHost(
     mainHandler.post {
       val wv = webViewRef ?: return@post
       val currentUrl = wv.url
+      if (rawMessage != null && rawMessage.length > HybridConfig.MAX_BRIDGE_PAYLOAD_BYTES) {
+        return@post
+      }
       val validated =
         HybridBridgeValidator.parseAndValidate(
           rawMessage = rawMessage,
@@ -267,9 +287,19 @@ class HybridBridgeHost(
           currentMainFrameUrl = currentUrl,
           allowDebugLocalhost = BuildConfig.DEBUG,
         ).getOrElse { err ->
-          val maybeId = runCatching { JSONObject(rawMessage.orEmpty()).optString("id", "") }.getOrDefault("")
+          val maybeId =
+            if (rawMessage != null && rawMessage.length <= 65_536) {
+              runCatching { JSONObject(rawMessage).optString("id", "") }.getOrDefault("")
+            } else {
+              ""
+            }
           if (maybeId.isNotBlank() && TrustedOriginGuard.isTrustedWebUrl(currentUrl, BuildConfig.DEBUG)) {
-            sendError(maybeId, err.message ?: "Permintaan bridge ditolak.", "SECURITY_REJECTED")
+            sendError(
+              id = maybeId,
+              message = err.message ?: "Permintaan bridge ditolak.",
+              code = "SECURITY_REJECTED",
+              includeNonce = false,
+            )
           }
           return@post
         }
@@ -339,7 +369,7 @@ class HybridBridgeHost(
 
       "localWorkspace.listProjects" -> {
         scope.launch(Dispatchers.IO) {
-          val projects = localProjectRepository.observeProjects().first()
+          val projects = localProjectRepository.observeProjectsByOwner(activeUserId).first()
           val arr = JSONArray()
           for (p in projects) {
             arr.put(
@@ -381,6 +411,10 @@ class HybridBridgeHost(
           return
         }
         scope.launch(Dispatchers.IO) {
+          if (!isOwnedProject(projectId)) {
+            sendError(id, "Project lokal tidak ditemukan atau akses ditolak.", "FORBIDDEN")
+            return@launch
+          }
           localProjectRepository.deleteProject(projectId)
             .onSuccess { sendSuccess(id) }
             .onFailure { sendError(id, it.message ?: "Gagal menghapus project lokal.") }
@@ -390,6 +424,10 @@ class HybridBridgeHost(
       "localWorkspace.listFiles" -> {
         val projectId = params.optString("projectId", "").trim()
         scope.launch(Dispatchers.IO) {
+          if (!isOwnedProject(projectId)) {
+            sendError(id, "Project lokal tidak ditemukan atau akses ditolak.", "FORBIDDEN")
+            return@launch
+          }
           val files = localProjectRepository.observeFiles(projectId).first()
           val arr = JSONArray()
           for (f in files) {
@@ -414,6 +452,10 @@ class HybridBridgeHost(
           return
         }
         scope.launch(Dispatchers.IO) {
+          if (!isOwnedProject(projectId)) {
+            sendError(id, "Project lokal tidak ditemukan atau akses ditolak.", "FORBIDDEN")
+            return@launch
+          }
           runCatching { localProjectRepository.readFileContent(projectId, relPath) }
             .onSuccess { content -> sendSuccess(id, JSONObject().put("path", relPath).put("content", content)) }
             .onFailure { sendError(id, it.message ?: "Gagal membaca file lokal.") }
@@ -429,6 +471,10 @@ class HybridBridgeHost(
           return
         }
         scope.launch(Dispatchers.IO) {
+          if (!isOwnedProject(projectId)) {
+            sendError(id, "Project lokal tidak ditemukan atau akses ditolak.", "FORBIDDEN")
+            return@launch
+          }
           localProjectRepository.createFile(projectId, relPath, content)
             .onSuccess { f -> sendSuccess(id, JSONObject().put("id", f.id).put("path", f.relativePath)) }
             .onFailure { sendError(id, it.message ?: "Gagal membuat file lokal.") }
@@ -444,6 +490,10 @@ class HybridBridgeHost(
           return
         }
         scope.launch(Dispatchers.IO) {
+          if (!isOwnedProject(projectId)) {
+            sendError(id, "Project lokal tidak ditemukan atau akses ditolak.", "FORBIDDEN")
+            return@launch
+          }
           val files = localProjectRepository.observeFiles(projectId).first()
           val match = files.firstOrNull { it.relativePath == relPath }
           if (match != null) {
@@ -466,6 +516,10 @@ class HybridBridgeHost(
           return
         }
         scope.launch(Dispatchers.IO) {
+          if (!isOwnedProject(projectId)) {
+            sendError(id, "Project lokal tidak ditemukan atau akses ditolak.", "FORBIDDEN")
+            return@launch
+          }
           val files = localProjectRepository.observeFiles(projectId).first()
           val match = files.firstOrNull { it.relativePath == relPath }
           if (match == null) {
@@ -481,6 +535,10 @@ class HybridBridgeHost(
       "localWorkspace.exportZip" -> {
         val projectId = params.optString("projectId", "").trim()
         scope.launch(Dispatchers.IO) {
+          if (!isOwnedProject(projectId)) {
+            sendError(id, "Project lokal tidak ditemukan atau akses ditolak.", "FORBIDDEN")
+            return@launch
+          }
           localProjectRepository.exportProjectZip(projectId)
             .onSuccess { uri ->
               val fileJson = HybridUriReader.readAsBridgeFileJson(context, uri)
@@ -520,8 +578,12 @@ class HybridBridgeHost(
           return
         }
         scope.launch(Dispatchers.IO) {
-          val projects = localProjectRepository.observeProjects().first()
-          val project = projects.firstOrNull { it.id == projectId } ?: projects.firstOrNull()
+          val projects = localProjectRepository.observeProjectsByOwner(activeUserId).first()
+          if (projectId.isNotEmpty() && projects.none { it.id == projectId }) {
+            sendError(id, "Project lokal tidak ditemukan atau akses ditolak.", "FORBIDDEN")
+            return@launch
+          }
+          val project = if (projectId.isNotEmpty()) projects.firstOrNull { it.id == projectId } else projects.firstOrNull()
           val files =
             if (project != null) localProjectRepository.observeFiles(project.id).first().map { it.relativePath }
             else emptyList()
@@ -676,10 +738,12 @@ class HybridBridgeHost(
 
       "auth.getStatus" -> {
         val cachedUserObj = secureVault.getCachedUserJson()?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val hasSession =
+          secureVault.getNativeAuthToken() != null || HybridCookieSync.readSessionTokenInternal() != null
         sendSuccess(
           id,
           JSONObject()
-            .put("hasNativeSession", secureVault.getNativeAuthToken() != null)
+            .put("hasNativeSession", hasSession)
             .put("user", cachedUserObj ?: JSONObject.NULL),
         )
       }
@@ -698,6 +762,12 @@ class HybridBridgeHost(
                 .put("isAdminSession", userObj.optBoolean("isAdmin", false))
             activeUserId = safe.optLong("id", 0L)
             secureVault.saveCachedUserJson(safe.toString())
+            if (secureVault.getNativeAuthToken() == null) {
+              HybridCookieSync.readSessionTokenInternal()?.let { cookieToken ->
+                secureVault.saveNativeAuthToken(cookieToken)
+                networkClient.tokenHolder.token = cookieToken
+              }
+            }
           } else {
             activeUserId = 0L
             secureVault.clearCachedUserJson()

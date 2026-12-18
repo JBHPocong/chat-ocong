@@ -34,6 +34,8 @@ class ByokClientService(
       .connectTimeout(15, TimeUnit.SECONDS)
       .readTimeout(25, TimeUnit.SECONDS)
       .writeTimeout(15, TimeUnit.SECONDS)
+      .followRedirects(false)
+      .followSslRedirects(false)
       .build()
 
   suspend fun fetchModels(
@@ -196,7 +198,10 @@ class ByokClientService(
     val jsonMedia = "application/json; charset=utf-8".toMediaType()
     return when (provider.authStyle) {
       ByokAuthStyle.GOOGLE_GEMINI -> {
-        val safeModel = modelId.removePrefix("models/")
+        val safeModel = modelId.removePrefix("models/").trim()
+        require(safeModel.isNotEmpty() && safeModel.matches(Regex("^[A-Za-z0-9._:-]+$"))) {
+          "Nama model Gemini tidak valid."
+        }
         val payload =
           JSONObject().put(
             "contents",

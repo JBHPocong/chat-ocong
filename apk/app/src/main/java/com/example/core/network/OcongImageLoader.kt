@@ -35,11 +35,15 @@ object OcongImageLoader {
     authEventBus: AuthEventBus,
     baseUrl: String = ApiConfig.BASE_URL,
   ): Interceptor {
-    val apiHost = baseUrl.toHttpUrlOrNull()?.host
+    val apiUrl = baseUrl.toHttpUrlOrNull()
     return Interceptor { chain ->
       val original = chain.request()
-      val reqHost = original.url.host
-      val isSameApiHost = !apiHost.isNullOrBlank() && reqHost.equals(apiHost, ignoreCase = true)
+      val reqUrl = original.url
+      val isSameApiHost =
+        apiUrl != null &&
+          reqUrl.scheme.equals(apiUrl.scheme, ignoreCase = true) &&
+          reqUrl.host.equals(apiUrl.host, ignoreCase = true) &&
+          reqUrl.port == apiUrl.port
       val token = tokenHolder.token
 
       val reqBuilder = original.newBuilder()
@@ -78,6 +82,7 @@ object OcongImageLoader {
       .connectTimeout(20, TimeUnit.SECONDS)
       .readTimeout(45, TimeUnit.SECONDS)
       .writeTimeout(30, TimeUnit.SECONDS)
+      .followSslRedirects(false)
       .addInterceptor(buildSameOriginAuthInterceptor(tokenHolder, authEventBus, baseUrl))
       .apply {
         if (extraInterceptor != null) {

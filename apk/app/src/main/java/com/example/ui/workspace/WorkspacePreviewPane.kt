@@ -1,10 +1,14 @@
 package com.example.ui.workspace
 
 import android.annotation.SuppressLint
-import android.net.Uri
+import android.os.Build
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -74,12 +78,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
-import com.example.core.network.ApiConfig
 import com.example.core.preview.PreviewBundler
 import com.example.core.workspace.WorkspaceFileEntry
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalOcongColors
 import com.example.ui.theme.OcongPlaceholderText
+
+private const val SANDBOX_PREVIEW_BASE_URL = "https://preview.chat-ocong.invalid/"
 
 private class OcongConsoleBridge(
   private val onLogMessage: (String, String) -> Unit,
@@ -99,6 +104,7 @@ private class OcongPhpBridge(
   }
 }
 
+@Suppress("DEPRECATION")
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun WorkspacePreviewPane(
@@ -121,6 +127,7 @@ fun WorkspacePreviewPane(
   var showDiagnostics by remember { mutableStateOf(false) }
   var entryDropdownOpen by remember { mutableStateOf(false) }
   var reloadSeed by remember { mutableIntStateOf(0) }
+  var previewCrashed by remember { mutableStateOf(false) }
   var phpMethod by remember(entryFilePath) { mutableStateOf(phpRuntime?.method ?: "GET") }
   var phpQuery by remember(entryFilePath) { mutableStateOf(phpRuntime?.query ?: "") }
   var phpPostBody by remember(entryFilePath) { mutableStateOf(phpRuntime?.postBody ?: "") }
@@ -593,94 +600,189 @@ fun WorkspacePreviewPane(
             border = BorderStroke(1.dp, ocongColors.ideBorder),
             modifier = innerContainerMod.testTag("preview_viewport_frame_${viewportMode.name.lowercase()}"),
           ) {
-            AndroidView(
-              factory = { ctx ->
-                WebView(ctx).apply {
-                  layoutParams =
-                    ViewGroup.LayoutParams(
-                      ViewGroup.LayoutParams.MATCH_PARENT,
-                      ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                  settings.javaScriptEnabled = true
-                  settings.domStorageEnabled = true
-                  settings.allowFileAccess = false
-                  settings.allowContentAccess = false
-                  settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                  settings.useWideViewPort = viewportMode == PreviewViewportMode.DESKTOP
-                  settings.loadWithOverviewMode = viewportMode == PreviewViewportMode.DESKTOP
-                  val allowedHost = Uri.parse(ApiConfig.WEB_PRODUCTION_ORIGIN).host
-                  webViewClient =
-                    object : WebViewClient() {
-                      override fun shouldOverrideUrlLoading(
-                        view: WebView?,
-                        request: WebResourceRequest?,
-                      ): Boolean {
-                        val url = request?.url ?: return true
-                        val scheme = url.scheme?.lowercase().orEmpty()
-                        if (url.toString() == "about:blank") return false
-                        if ((scheme == "https" || scheme == "http") && url.host == allowedHost) {
+            if (previewCrashed) {
+              Column(
+                modifier = Modifier.fillMaxSize().background(ocongColors.ideBgPanel).padding(20.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+              ) {
+                Text(
+                  text = "Renderer Live Preview berhenti tak terduga.",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  color = ocongColors.textPrimary,
+                )
+                Spacer(modifier = Modifier.size(10.dp))
+                Button(
+                  onClick = {
+                    previewCrashed = false
+                    reloadSeed += 1
+                  },
+                  modifier = Modifier.testTag("preview_reload_after_crash_btn"),
+                ) {
+                  Text("Muat Ulang Preview")
+                }
+              }
+            } else {
+              AndroidView(
+                factory = { ctx ->
+                  WebView(ctx).apply {
+                    layoutParams =
+                      ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                      )
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.databaseEnabled = false
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                    settings.allowFileAccessFromFileURLs = false
+                    settings.allowUniversalAccessFromFileURLs = false
+                    settings.javaScriptCanOpenWindowsAutomatically = false
+                    settings.setSupportMultipleWindows(false)
+                    settings.setGeolocationEnabled(false)
+                    settings.savePassword = false
+                    settings.saveFormData = false
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    settings.useWideViewPort = viewportMode == PreviewViewportMode.DESKTOP
+                    settings.loadWithOverviewMode = viewportMode == PreviewViewportMode.DESKTOP
+                    runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(this, false) }
+                    webViewClient =
+                      object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                          view: WebView?,
+                          request: WebResourceRequest?,
+                        ): Boolean {
+                          val url = request?.url ?: return true
+                          val raw = url.toString()
+                          if (raw == "about:blank") return false
+                          val scheme = url.scheme?.lowercase().orEmpty()
+                          latestOnConsoleLog(
+                            "warn",
+                            "Navigasi ke ${scheme.ifBlank { "tautan eksternal" }} diblokir di Live Preview demi keamanan sandbox.",
+                          )
+                          return true
+                        }
+
+                        override fun onRenderProcessGone(
+                          view: WebView?,
+                          detail: RenderProcessGoneDetail?,
+                        ): Boolean {
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            runCatching {
+                              (view?.parent as? ViewGroup)?.removeView(view)
+                              view?.destroy()
+                            }
+                            previewCrashed = true
+                            latestOnConsoleLog("error", "Renderer Live Preview berhenti (crash/OOM). Muat ulang untuk melanjutkan.")
+                            return true
+                          }
                           return false
                         }
-                        latestOnConsoleLog(
-                          "warn",
-                          "Navigasi ke ${scheme.ifBlank { "tautan eksternal" }} diblokir di Live Preview demi keamanan sandbox.",
-                        )
-                        return true
                       }
-                    }
-                  webChromeClient =
-                    object : WebChromeClient() {
-                      override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                        val cm = consoleMessage ?: return false
-                        val lvl =
-                          when (cm.messageLevel()) {
-                            ConsoleMessage.MessageLevel.ERROR -> "error"
-                            ConsoleMessage.MessageLevel.WARNING -> "warn"
-                            else -> "info"
+                    webChromeClient =
+                      object : WebChromeClient() {
+                        override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                          val cm = consoleMessage ?: return false
+                          val lvl =
+                            when (cm.messageLevel()) {
+                              ConsoleMessage.MessageLevel.ERROR -> "error"
+                              ConsoleMessage.MessageLevel.WARNING -> "warn"
+                              else -> "info"
+                            }
+                          latestOnConsoleLog(lvl, cm.message())
+                          return true
+                        }
+
+                        override fun onJsAlert(
+                          view: WebView?,
+                          url: String?,
+                          message: String?,
+                          result: JsResult?,
+                        ): Boolean {
+                          result?.cancel()
+                          latestOnConsoleLog("info", "[alert] ${message.orEmpty().take(300)}")
+                          return true
+                        }
+
+                        override fun onJsConfirm(
+                          view: WebView?,
+                          url: String?,
+                          message: String?,
+                          result: JsResult?,
+                        ): Boolean {
+                          result?.cancel()
+                          latestOnConsoleLog("warn", "Dialog confirm() diblokir di sandbox Live Preview.")
+                          return true
+                        }
+
+                        override fun onJsPrompt(
+                          view: WebView?,
+                          url: String?,
+                          message: String?,
+                          defaultValue: String?,
+                          result: JsPromptResult?,
+                        ): Boolean {
+                          result?.cancel()
+                          latestOnConsoleLog("warn", "Dialog prompt() diblokir di sandbox Live Preview.")
+                          return true
+                        }
+                      }
+                    addJavascriptInterface(
+                      OcongConsoleBridge { lvl, msg -> post { latestOnConsoleLog(lvl, msg.take(2_000)) } },
+                      "OcongConsoleBridge",
+                    )
+                    addJavascriptInterface(
+                      OcongPhpBridge { method, target, query, postBody ->
+                        val normMethod = method.trim().uppercase()
+                        val cleanTarget = target.trim().take(260)
+                        val isSafeMethod = normMethod == "GET" || normMethod == "POST"
+                        val isSafeTarget =
+                          cleanTarget.isNotEmpty() &&
+                            !cleanTarget.contains('\u0000') &&
+                            !cleanTarget.contains("..") &&
+                            !cleanTarget.contains("://")
+                        if (isSafeMethod && isSafeTarget) {
+                          post {
+                            latestOnRunPhpPreview?.invoke(cleanTarget, normMethod, query.take(4_096), postBody.take(65_536))
                           }
-                        latestOnConsoleLog(lvl, cm.message())
-                        return true
-                      }
-                    }
-                  addJavascriptInterface(
-                    OcongConsoleBridge { lvl, msg -> post { latestOnConsoleLog(lvl, msg) } },
-                    "OcongConsoleBridge",
-                  )
-                  addJavascriptInterface(
-                    OcongPhpBridge { method, target, query, postBody ->
-                      post {
-                        latestOnRunPhpPreview?.invoke(target, method, query, postBody)
-                      }
-                    },
-                    "OcongPhpBridge",
-                  )
-                }
-              },
-              update = { webView ->
-                webView.settings.useWideViewPort = viewportMode == PreviewViewportMode.DESKTOP
-                webView.settings.loadWithOverviewMode = viewportMode == PreviewViewportMode.DESKTOP
-                val currentTag = webView.tag as? String
-                val execCount = phpRuntime?.executionCount ?: 0
-                val key = "$effectivePhpEntry#$reloadSeed#$execCount#${viewportMode.name}#${htmlToRender.length}#${htmlToRender.hashCode()}"
-                if (currentTag != key) {
-                  webView.tag = key
-                  webView.loadDataWithBaseURL(
-                    ApiConfig.WEB_PRODUCTION_ORIGIN,
-                    htmlToRender,
-                    "text/html",
-                    "utf-8",
-                    null,
-                  )
-                }
-              },
-              onRelease = { webView ->
-                webView.stopLoading()
-                webView.removeJavascriptInterface("OcongConsoleBridge")
-                webView.removeJavascriptInterface("OcongPhpBridge")
-                webView.destroy()
-              },
-              modifier = Modifier.fillMaxSize().testTag("workspace_preview_webview"),
-            )
+                        } else {
+                          post {
+                            latestOnConsoleLog("warn", "Permintaan PHP preview tidak valid ditolak oleh sandbox.")
+                          }
+                        }
+                      },
+                      "OcongPhpBridge",
+                    )
+                  }
+                },
+                update = { webView ->
+                  webView.settings.useWideViewPort = viewportMode == PreviewViewportMode.DESKTOP
+                  webView.settings.loadWithOverviewMode = viewportMode == PreviewViewportMode.DESKTOP
+                  val currentTag = webView.tag as? String
+                  val execCount = phpRuntime?.executionCount ?: 0
+                  val key = "$effectivePhpEntry#$reloadSeed#$execCount#${viewportMode.name}#${htmlToRender.length}#${htmlToRender.hashCode()}"
+                  if (currentTag != key) {
+                    webView.tag = key
+                    webView.loadDataWithBaseURL(
+                      SANDBOX_PREVIEW_BASE_URL,
+                      htmlToRender,
+                      "text/html",
+                      "utf-8",
+                      null,
+                    )
+                  }
+                },
+                onRelease = { webView ->
+                  webView.stopLoading()
+                  webView.removeJavascriptInterface("OcongConsoleBridge")
+                  webView.removeJavascriptInterface("OcongPhpBridge")
+                  webView.destroy()
+                },
+                modifier = Modifier.fillMaxSize().testTag("workspace_preview_webview"),
+              )
+            }
           }
         }
       }

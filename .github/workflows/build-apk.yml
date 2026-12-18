@@ -72,6 +72,9 @@ jobs:
             echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
           fi
 
+      - name: Test Release Version Script
+        run: python3 scripts/test-resolve-release-version.py
+
       - name: Resolve Release Version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -38,6 +38,7 @@ import com.example.core.language.AiLanguageCatalog
 import com.example.core.security.ByokKeyVault
 import com.example.data.local.SessionDataStore
 import com.example.data.local.StoredSessionSnapshot
+import com.example.hybrid.HybridSecureVault
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -101,6 +102,9 @@ class AuthRepository(
   private val networkMonitor: NetworkMonitor,
   private val byokKeyVault: ByokKeyVault? = null,
   private val byokClientService: ByokClientService = ByokClientService(),
+  private val secureVault: HybridSecureVault? = null,
+  private val onSyncSessionCookie: ((String) -> Unit)? = null,
+  private val onClearSessionCookies: (() -> Unit)? = null,
 ) {
   private val api = networkClient.api
   private val tokenHolder = networkClient.tokenHolder
@@ -113,34 +117,60 @@ class AuthRepository(
   val authEvents = authEventBus.events
   val isOnlineFlow = networkMonitor.isOnline
 
+  private fun resolveActiveToken(snapshot: StoredSessionSnapshot): String? =
+    tokenHolder.token?.takeIf { it.isNotBlank() }
+      ?: secureVault?.getNativeAuthToken()
+      ?: snapshot.token?.takeIf { it.isNotBlank() }
+
+  private fun clearLocalByokKeys() {
+    inMemoryByokKeys.clear()
+    byokKeyVault?.clearAllKeys(ByokCatalog.allIds())
+  }
+
   init {
     scope.launch {
       authEventBus.events.collect { event ->
         when (event) {
           is AuthSessionEvent.TokenRefreshed -> {
             tokenMutex.withLock {
-              sessionDataStore.updateTokenOnly(event.newToken)
+              if (secureVault != null) {
+                secureVault.saveNativeAuthToken(event.newToken)
+                sessionDataStore.updateTokenOnly("")
+              } else {
+                sessionDataStore.updateTokenOnly(event.newToken)
+              }
               tokenHolder.token = event.newToken
             }
+            onSyncSessionCookie?.invoke(event.newToken)
           }
           is AuthSessionEvent.SessionExpired -> {
+            var cleared = false
             tokenMutex.withLock {
-              val activeToken = tokenHolder.token
+              val activeToken = tokenHolder.token ?: secureVault?.getNativeAuthToken()
               if (event.failedToken == null || activeToken == null || activeToken == event.failedToken) {
                 tokenHolder.token = null
+                secureVault?.clearNativeAuthToken()
+                secureVault?.clearCachedUserJson()
                 sessionDataStore.clearSession()
+                cleared = true
                 Log.w(TAG, "AuthEventBus SessionExpired applied; cleared TokenStoreHolder & SessionDataStore")
               } else {
                 Log.d(TAG, "Ignored stale SessionExpired event for superseded token")
               }
+            }
+            if (cleared) {
+              onClearSessionCookies?.invoke()
             }
           }
           is AuthSessionEvent.AccountBlocked -> {
             tokenMutex.withLock {
               val cachedEmail = sessionDataStore.getSnapshot().cachedUser?.email
               tokenHolder.token = null
+              secureVault?.clearNativeAuthToken()
+              secureVault?.clearCachedUserJson()
               sessionDataStore.saveBlockedLockout(event.email ?: cachedEmail, event.reason)
             }
+            onClearSessionCookies?.invoke()
           }
         }
       }
@@ -149,30 +179,53 @@ class AuthRepository(
 
   private suspend fun persistAuthenticatedSession(token: String, user: UserDto) {
     tokenMutex.withLock {
-      sessionDataStore.saveSession(token, user)
+      if (secureVault != null) {
+        secureVault.saveNativeAuthToken(token)
+        sessionDataStore.saveSession("", user)
+      } else {
+        sessionDataStore.saveSession(token, user)
+      }
       tokenHolder.token = token
     }
+    onSyncSessionCookie?.invoke(token)
   }
 
   private suspend fun clearAuthenticatedSession() {
     tokenMutex.withLock {
       tokenHolder.token = null
+      secureVault?.clearNativeAuthToken()
+      secureVault?.clearCachedUserJson()
       sessionDataStore.clearSession()
     }
+    onClearSessionCookies?.invoke()
   }
 
   private suspend fun lockBlockedSession(email: String?, reason: String) {
     tokenMutex.withLock {
       tokenHolder.token = null
+      secureVault?.clearNativeAuthToken()
+      secureVault?.clearCachedUserJson()
       sessionDataStore.saveBlockedLockout(email, reason)
     }
+    onClearSessionCookies?.invoke()
   }
 
   suspend fun restoreTokenIntoMemory(): StoredSessionSnapshot =
     tokenMutex.withLock {
       val snapshot = sessionDataStore.getSnapshot()
-      tokenHolder.token = snapshot.token
-      snapshot
+      val resolved =
+        if (secureVault != null) {
+          val legacyToken = snapshot.token?.takeIf { it.isNotBlank() }
+          if (legacyToken != null) {
+            secureVault.saveNativeAuthToken(legacyToken)
+            sessionDataStore.updateTokenOnly("")
+          }
+          secureVault.getNativeAuthToken() ?: legacyToken
+        } else {
+          snapshot.token?.takeIf { it.isNotBlank() }
+        }
+      tokenHolder.token = resolved
+      if (resolved != snapshot.token) snapshot.copy(token = resolved) else snapshot
     }
 
   suspend fun validateSession(): AuthCallResult<UserDto> {
@@ -191,8 +244,7 @@ class AuthRepository(
     return try {
       val me = api.getMe()
       if (me.user.premiumBlocked && !me.user.isAdminSession) {
-        tokenHolder.token = null
-        sessionDataStore.saveBlockedLockout(me.user.email, me.user.premiumBlockedReason)
+        lockBlockedSession(me.user.email, me.user.premiumBlockedReason)
         return AuthCallResult.Blocked(
           email = me.user.email,
           reason = me.user.premiumBlockedReason,
@@ -339,7 +391,8 @@ class AuthRepository(
       }
 
       persistAuthenticatedSession(chatOcongJwt, user)
-      val persistedTokenMatches = sessionDataStore.getSnapshot().token == chatOcongJwt && tokenHolder.token == chatOcongJwt
+      val storedToken = secureVault?.getNativeAuthToken() ?: sessionDataStore.getSnapshot().token
+      val persistedTokenMatches = storedToken == chatOcongJwt && tokenHolder.token == chatOcongJwt
       Log.d(
         TAG,
         "Stage 4 [TokenStorage]: Saved Chat Ocong JWT to SessionDataStore & TokenStoreHolder (verifiedMatch=$persistedTokenMatches, jwtLength=${chatOcongJwt.length}, userId=${user.id})",
@@ -631,7 +684,11 @@ class AuthRepository(
   suspend fun updateTheme(theme: String): AuthCallResult<SettingsResponse?> {
     sessionDataStore.saveTheme(theme)
     val snapshot = sessionDataStore.getSnapshot()
-    if (snapshot.token.isNullOrBlank() || !networkMonitor.refresh()) {
+    val activeToken = resolveActiveToken(snapshot)
+    if (!activeToken.isNullOrBlank() && tokenHolder.token.isNullOrBlank()) {
+      tokenHolder.token = activeToken
+    }
+    if (activeToken.isNullOrBlank() || !networkMonitor.refresh()) {
       return AuthCallResult.Success(null)
     }
     return try {
@@ -663,7 +720,11 @@ class AuthRepository(
   suspend fun updatePreferences(preferences: UserPreferencesDto): AuthCallResult<SettingsResponse?> {
     val snapshot = sessionDataStore.getSnapshot()
     sessionDataStore.saveSettings(snapshot.themeMode, preferences)
-    if (snapshot.token.isNullOrBlank() || !networkMonitor.refresh()) {
+    val activeToken = resolveActiveToken(snapshot)
+    if (!activeToken.isNullOrBlank() && tokenHolder.token.isNullOrBlank()) {
+      tokenHolder.token = activeToken
+    }
+    if (activeToken.isNullOrBlank() || !networkMonitor.refresh()) {
       return AuthCallResult.Success(null)
     }
     return try {
@@ -835,7 +896,11 @@ class AuthRepository(
 
   suspend fun refreshProfile(): AuthCallResult<UserDto> {
     val snapshot = sessionDataStore.getSnapshot()
-    if (snapshot.token.isNullOrBlank()) return AuthCallResult.Failure("Belum login.")
+    val activeToken = resolveActiveToken(snapshot)
+    if (!activeToken.isNullOrBlank() && tokenHolder.token.isNullOrBlank()) {
+      tokenHolder.token = activeToken
+    }
+    if (activeToken.isNullOrBlank()) return AuthCallResult.Failure("Belum login.")
     if (!networkMonitor.refresh()) {
       return snapshot.cachedUser?.let { AuthCallResult.Success(it) }
         ?: AuthCallResult.Failure("Sedang offline.", isOffline = true)
@@ -857,6 +922,7 @@ class AuthRepository(
     return try {
       api.deleteAccount()
       clearAuthenticatedSession()
+      clearLocalByokKeys()
       AuthCallResult.Success(Unit)
     } catch (t: Throwable) {
       mapException(t)
@@ -864,7 +930,11 @@ class AuthRepository(
   }
 
   suspend fun logout() {
-    if (!tokenHolder.token.isNullOrBlank() && networkMonitor.refresh()) {
+    val activeToken = tokenHolder.token?.takeIf { it.isNotBlank() } ?: secureVault?.getNativeAuthToken()
+    if (!activeToken.isNullOrBlank() && tokenHolder.token.isNullOrBlank()) {
+      tokenHolder.token = activeToken
+    }
+    if (!activeToken.isNullOrBlank() && networkMonitor.refresh()) {
       try {
         api.logout()
       } catch (t: Throwable) {
@@ -872,6 +942,7 @@ class AuthRepository(
       }
     }
     clearAuthenticatedSession()
+    clearLocalByokKeys()
   }
 
   private suspend fun syncSettingsBestEffort() {

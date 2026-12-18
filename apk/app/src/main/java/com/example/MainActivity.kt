@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -15,7 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -65,6 +66,7 @@ import com.example.data.repository.ChatRepository
 import com.example.data.repository.CloudWorkspaceRepository
 import com.example.data.repository.LocalProjectRepository
 import com.example.hybrid.HybridConfig
+import com.example.hybrid.HybridCookieSync
 import com.example.hybrid.HybridIntentParser
 import com.example.hybrid.HybridSecureVault
 import com.example.hybrid.HybridWebViewScreen
@@ -92,6 +94,8 @@ import com.example.ui.workspace.CloudWorkspaceUiState
 import com.example.ui.workspace.CloudWorkspaceViewModel
 import com.example.ui.workspace.LocalWorkspaceUiState
 import com.example.ui.workspace.LocalWorkspaceViewModel
+import java.util.concurrent.TimeUnit
+import okhttp3.OkHttpClient
 
 object Routes {
   const val HYBRID = "hybrid"
@@ -101,33 +105,36 @@ object Routes {
   const val SHELL = "shell"
 }
 
-class MainActivity : ComponentActivity() {
-  private val networkClient by lazy { NetworkClient() }
-  private val networkMonitor by lazy { NetworkMonitor(applicationContext) }
-  private val sessionDataStore by lazy { SessionDataStore(applicationContext, networkClient.moshi) }
-  private val byokKeyVault by lazy { ByokKeyVault(applicationContext) }
-  private val byokClientService by lazy { ByokClientService() }
-  private val authRepository by lazy {
+private class OcongAppContainer(appContext: Context) {
+  val networkClient by lazy { NetworkClient() }
+  val networkMonitor by lazy { NetworkMonitor(appContext) }
+  val sessionDataStore by lazy { SessionDataStore(appContext, networkClient.moshi) }
+  val byokKeyVault by lazy { ByokKeyVault(appContext) }
+  val byokClientService by lazy { ByokClientService() }
+  val hybridSecureVault by lazy { HybridSecureVault(appContext) }
+  val authRepository by lazy {
     AuthRepository(
       networkClient = networkClient,
       sessionDataStore = sessionDataStore,
       networkMonitor = networkMonitor,
       byokKeyVault = byokKeyVault,
       byokClientService = byokClientService,
+      secureVault = hybridSecureVault,
+      onSyncSessionCookie = { HybridCookieSync.setSessionCookie(it) },
+      onClearSessionCookies = { HybridCookieSync.clearSessionCookies() },
     )
   }
-
-  private val chatDatabase by lazy { ChatOcongDatabase.getInstance(applicationContext) }
-  private val chatRepository by lazy {
+  val chatDatabase by lazy { ChatOcongDatabase.getInstance(appContext) }
+  val chatRepository by lazy {
     ChatRepository(
       networkClient = networkClient,
       chatDao = chatDatabase.chatDao(),
       networkMonitor = networkMonitor,
-      attachmentCacheDir = MediaAttachmentHelper.attachmentCacheDir(applicationContext),
+      attachmentCacheDir = MediaAttachmentHelper.attachmentCacheDir(appContext),
     )
   }
-  private val localFileStore by lazy { LocalProjectFileStore(applicationContext) }
-  private val localProjectRepository by lazy {
+  val localFileStore by lazy { LocalProjectFileStore(appContext) }
+  val localProjectRepository by lazy {
     LocalProjectRepository(
       dao = chatDatabase.localProjectDao(),
       fileStore = localFileStore,
@@ -135,24 +142,56 @@ class MainActivity : ComponentActivity() {
       networkMonitor = networkMonitor,
     )
   }
-  private val cloudWorkspaceRepository by lazy { CloudWorkspaceRepository(networkClient = networkClient) }
-  private val billingRepository by lazy { BillingRepository(networkClient = networkClient) }
-  private val adminRepository by lazy { AdminRepository(networkClient = networkClient) }
-  private val appUpdateRepository by lazy {
+  val cloudWorkspaceRepository by lazy { CloudWorkspaceRepository(networkClient = networkClient) }
+  val billingRepository by lazy { BillingRepository(networkClient = networkClient) }
+  val adminRepository by lazy { AdminRepository(networkClient = networkClient) }
+  val appUpdateRepository by lazy {
     AppUpdateRepository(
-      context = applicationContext,
+      context = appContext,
       sessionDataStore = sessionDataStore,
       networkMonitor = networkMonitor,
       moshi = networkClient.moshi,
     )
   }
-  private val hybridSecureVault by lazy { HybridSecureVault(applicationContext) }
-  private val remoteUiUpdateManager by lazy {
+  private val remoteUiHttpClient by lazy {
+    OkHttpClient.Builder()
+      .connectTimeout(20, TimeUnit.SECONDS)
+      .readTimeout(45, TimeUnit.SECONDS)
+      .followSslRedirects(false)
+      .build()
+  }
+  val remoteUiUpdateManager by lazy {
     RemoteUiUpdateManager(
-      context = applicationContext,
-      okHttpClient = networkClient.okHttpClient,
+      context = appContext,
+      okHttpClient = remoteUiHttpClient,
     )
   }
+
+  companion object {
+    @Volatile private var instance: OcongAppContainer? = null
+
+    fun getInstance(context: Context): OcongAppContainer =
+      instance
+        ?: synchronized(this) {
+          instance ?: OcongAppContainer(context.applicationContext).also { instance = it }
+        }
+  }
+}
+
+class MainActivity : ComponentActivity() {
+  private val container by lazy { OcongAppContainer.getInstance(applicationContext) }
+  private val networkClient get() = container.networkClient
+  private val networkMonitor get() = container.networkMonitor
+  private val sessionDataStore get() = container.sessionDataStore
+  private val authRepository get() = container.authRepository
+  private val chatRepository get() = container.chatRepository
+  private val localProjectRepository get() = container.localProjectRepository
+  private val cloudWorkspaceRepository get() = container.cloudWorkspaceRepository
+  private val billingRepository get() = container.billingRepository
+  private val adminRepository get() = container.adminRepository
+  private val appUpdateRepository get() = container.appUpdateRepository
+  private val hybridSecureVault get() = container.hybridSecureVault
+  private val remoteUiUpdateManager get() = container.remoteUiUpdateManager
 
   private var pendingGitHubOAuthCallbackError: String? = null
   private var pendingGitHubOAuthForceRefresh: Boolean = false
@@ -197,9 +236,15 @@ class MainActivity : ComponentActivity() {
     captureIncomingIntent(intent)
   }
 
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    outState.putBoolean(KEY_USE_LEGACY_NATIVE_UI, useLegacyNativeUi)
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     installSplashScreen()
     super.onCreate(savedInstanceState)
+    useLegacyNativeUi = savedInstanceState?.getBoolean(KEY_USE_LEGACY_NATIVE_UI, false) == true
     captureIncomingIntent(intent)
     Coil.setImageLoader {
       OcongImageLoader.createImageLoader(
@@ -351,15 +396,31 @@ class MainActivity : ComponentActivity() {
             pendingEvents = pendingHybridEvents,
             onConsumePendingEvents = { pendingHybridEvents = emptyList() },
             onOpenNativeFallback = { openLocal ->
-              hybridSecureVault.getNativeAuthToken()?.let { token ->
+              val vaultToken = hybridSecureVault.getNativeAuthToken()
+              val token = vaultToken ?: HybridCookieSync.readSessionTokenInternal()
+              if (!token.isNullOrBlank()) {
+                if (vaultToken.isNullOrBlank()) {
+                  hybridSecureVault.saveNativeAuthToken(token)
+                }
                 networkClient.tokenHolder.token = token
               }
-              if (openLocal) {
+              if (openLocal && token.isNullOrBlank()) {
                 authViewModel.enterOfflineLocalMode()
+              } else {
+                authViewModel.syncSessionFromStorage()
               }
               useLegacyNativeUi = true
             },
           )
+          if (appUpdateUiState.isReleaseNotesVisible) {
+            ReleaseNotesDialog(
+              state = appUpdateUiState,
+              onDismiss = appUpdateViewModel::closeReleaseNotes,
+              onUpdateNow = {
+                appUpdateViewModel.startUpdateOrInstall(ApkInstaller.canRequestPackageInstalls(context))
+              },
+            )
+          }
           if (appUpdateUiState.availableUpdate?.isRequired == true && !appUpdateUiState.isMandatoryPromptDismissedTemporarily) {
             MandatoryUpdateDialog(
               state = appUpdateUiState,
@@ -393,7 +454,7 @@ class MainActivity : ComponentActivity() {
             )
             FilledTonalButton(
               onClick = { useLegacyNativeUi = false },
-              modifier = Modifier.align(Alignment.BottomEnd).statusBarsPadding().padding(end = 16.dp, bottom = 76.dp),
+              modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 76.dp),
             ) {
               Text("Mode Hybrid")
             }
@@ -401,6 +462,10 @@ class MainActivity : ComponentActivity() {
         }
       }
     }
+  }
+
+  companion object {
+    private const val KEY_USE_LEGACY_NATIVE_UI = "use_legacy_native_ui"
   }
 }
 

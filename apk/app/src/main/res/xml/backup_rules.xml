@@ -10,4 +10,9 @@
     <exclude domain="sharedpref" path="chat_ocong_hybrid_vault.xml" />
     <exclude domain="file" path="datastore/" />
     <exclude domain="file" path="web_ui/" />
+    <exclude domain="database" path="chat_ocong_cache.db" />
+    <exclude domain="database" path="chat_ocong_cache.db-wal" />
+    <exclude domain="database" path="chat_ocong_cache.db-shm" />
+    <exclude domain="file" path="local_projects/" />
+    <exclude domain="file" path="local_project_meta/" />
 </full-backup-content>

@@ -487,7 +487,7 @@
       emitEvent('github:oauth-callback', {
         status: parsed.searchParams.get('status') || '',
         login: parsed.searchParams.get('login') || '',
-        error: parsed.searchParams.get('error') || ''
+        error: parsed.searchParams.get('error') || parsed.searchParams.get('message') || ''
       });
       return;
     }

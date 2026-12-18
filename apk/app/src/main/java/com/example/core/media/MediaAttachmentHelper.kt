@@ -463,10 +463,12 @@ object MediaAttachmentHelper {
   private fun extractZipTextSummary(zipName: String, bytes: ByteArray): String {
     val files = mutableListOf<Pair<String, String>>()
     var cumulativeBytes = 0
+    var inspectedEntries = 0
     val maxSummaryExtractionBytes = 2 * 1024 * 1024
     ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
       var entry = zis.nextEntry
-      while (entry != null && files.size < 40 && cumulativeBytes < maxSummaryExtractionBytes) {
+      while (entry != null && files.size < 40 && cumulativeBytes < maxSummaryExtractionBytes && inspectedEntries < 2_000) {
+        inspectedEntries += 1
         if (!entry.isDirectory && !entry.name.contains("..")) {
           val ext = entry.name.substringAfterLast('.', "").lowercase()
           if (ext in SUPPORTED_TEXT_EXTS && ext != "zip") {

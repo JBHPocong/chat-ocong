@@ -44,6 +44,7 @@ class HybridSecureVault(
     return ok
   }
 
+  @Synchronized
   private fun getOrCreateKey(): SecretKey {
     val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
     val existing = (keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
@@ -68,34 +69,39 @@ class HybridSecureVault(
       ephemeralFallback[prefKey] = plaintext
       return
     }
-    val cipher = Cipher.getInstance(TRANSFORMATION)
-    cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-    val iv = cipher.iv
-    val encrypted = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
-    val combined = ByteArray(1 + iv.size + encrypted.size)
-    combined[0] = iv.size.toByte()
-    System.arraycopy(iv, 0, combined, 1, iv.size)
-    System.arraycopy(encrypted, 0, combined, 1 + iv.size, encrypted.size)
-    val encoded = Base64.encodeToString(combined, Base64.NO_WRAP)
-    prefs.edit().putString(prefKey, encoded).apply()
+    runCatching {
+      val cipher = Cipher.getInstance(TRANSFORMATION)
+      cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+      val iv = cipher.iv
+      val encrypted = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+      val combined = ByteArray(1 + iv.size + encrypted.size)
+      combined[0] = iv.size.toByte()
+      System.arraycopy(iv, 0, combined, 1, iv.size)
+      System.arraycopy(encrypted, 0, combined, 1 + iv.size, encrypted.size)
+      val encoded = Base64.encodeToString(combined, Base64.NO_WRAP)
+      prefs.edit().putString(prefKey, encoded).apply()
+      ephemeralFallback.remove(prefKey)
+    }.onFailure {
+      ephemeralFallback[prefKey] = plaintext
+    }
   }
 
   private fun getDecrypted(prefKey: String): String? {
     if (!isKeystoreAvailable()) {
       return ephemeralFallback[prefKey]
     }
-    val encoded = prefs.getString(prefKey, null) ?: return null
+    val encoded = prefs.getString(prefKey, null) ?: return ephemeralFallback[prefKey]
     return runCatching {
       val combined = Base64.decode(encoded, Base64.NO_WRAP)
-      if (combined.size < 14) return null
+      if (combined.size < 14) return ephemeralFallback[prefKey]
       val ivLen = combined[0].toInt() and 0xFF
-      if (ivLen <= 0 || combined.size <= 1 + ivLen) return null
+      if (ivLen <= 0 || combined.size <= 1 + ivLen) return ephemeralFallback[prefKey]
       val iv = combined.copyOfRange(1, 1 + ivLen)
       val ciphertext = combined.copyOfRange(1 + ivLen, combined.size)
       val cipher = Cipher.getInstance(TRANSFORMATION)
       cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
       String(cipher.doFinal(ciphertext), Charsets.UTF_8)
-    }.getOrNull()
+    }.getOrNull() ?: ephemeralFallback[prefKey]
   }
 
   private fun removeKey(prefKey: String) {

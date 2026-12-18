@@ -419,9 +419,11 @@ object CodebaseIntelEngine {
     val extracted = mutableListOf<WorkspaceFileEntry>()
     val skipped = mutableListOf<String>()
     var cumulativeBytes = 0L
+    var inspectedEntries = 0
     ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
       var entry = zis.nextEntry
-      while (entry != null) {
+      while (entry != null && inspectedEntries < 2_000) {
+        inspectedEntries += 1
         if (!entry.isDirectory) {
           val rawName = entry.name.trimStart('/')
           val normalized = normalizeProjectPath(rawName)

@@ -52,7 +52,8 @@ class NetworkClient(
       .connectTimeout(25, TimeUnit.SECONDS)
       .readTimeout(90, TimeUnit.SECONDS)
       .writeTimeout(90, TimeUnit.SECONDS)
-      .addInterceptor(AuthInterceptor(tokenHolder, authEventBus, moshi))
+      .followSslRedirects(false)
+      .addInterceptor(AuthInterceptor(tokenHolder, authEventBus, moshi, baseUrl))
       .apply {
         if (extraInterceptor != null) {
           addInterceptor(extraInterceptor)

@@ -56,7 +56,7 @@ object HybridCookieSync {
     val clean = token.trim()
     if (clean.isEmpty()) return
     val encoded = URLEncoder.encode(clean, Charsets.UTF_8.name())
-    val targets = listOf(apiOrigin, webOrigin).map { it.trimEnd('/') }.distinct()
+    val targets = listOf(apiOrigin.trimEnd('/')).filter { it.isNotEmpty() }
     runCatching {
       val cm = CookieManager.getInstance()
       for (target in targets) {

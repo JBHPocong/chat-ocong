@@ -114,6 +114,10 @@ open class AppUpdateRepository(
     message: String,
   ) : IOException(message)
 
+  private class ReleaseFormatException(
+    message: String,
+  ) : Exception(message)
+
   private val metadataAdapter by lazy { moshi.adapter(AppUpdateMetadata::class.java) }
   private val releaseAdapter by lazy { moshi.adapter(GitHubReleaseDto::class.java) }
   private val releaseListAdapter by lazy {
@@ -378,11 +382,11 @@ open class AppUpdateRepository(
         } else {
           val rawBody = readResponseBodySafely(resp).getOrElse { return Result.failure(it) }
           if (rawBody.isBlank()) {
-            Result.failure(IOException("Respon GitHub Release kosong."))
+            Result.failure(ReleaseFormatException("Respon GitHub Release kosong."))
           } else {
             val release = runCatching { releaseAdapter.fromJson(rawBody) }.getOrNull()
             when {
-              release == null -> Result.failure(IOException("Format respon GitHub Release tidak valid."))
+              release == null -> Result.failure(ReleaseFormatException("Format respon GitHub Release tidak valid."))
               release.draft -> Result.failure(HttpStatusException(404, "Tidak ada rilis stabil yang tersedia."))
               else -> Result.success(release)
             }
@@ -429,11 +433,11 @@ open class AppUpdateRepository(
 
       val rawBody = readResponseBodySafely(resp).getOrElse { return Result.failure(it) }
       if (rawBody.isBlank()) {
-        return Result.failure(IOException("Respon daftar rilis GitHub kosong."))
+        return Result.failure(ReleaseFormatException("Respon daftar rilis GitHub kosong."))
       }
       val releases =
         runCatching { releaseListAdapter.fromJson(rawBody) }.getOrNull()
-          ?: return Result.failure(IOException("Format daftar rilis GitHub tidak valid."))
+          ?: return Result.failure(ReleaseFormatException("Format daftar rilis GitHub tidak valid."))
       val published = releases.filter { !it.draft }
       if (published.isEmpty()) {
         return Result.failure(HttpStatusException(404, "Belum ada rilis APK publik yang ditemukan."))
@@ -482,8 +486,15 @@ open class AppUpdateRepository(
           val lower = asset.name.lowercase()
           !lower.contains("debug") && !lower.contains("unsigned")
         }
-        ?: apkAssets.firstOrNull()
-        ?: return Result.failure(IOException("Rilis terbaru tidak memiliki lampiran file APK."))
+        ?: return Result.failure(
+          ReleaseFormatException(
+            if (apkAssets.isNotEmpty()) {
+              "Rilis terbaru hanya berisi APK debug/unsigned yang tidak dapat dipasang sebagai pembaruan resmi."
+            } else {
+              "Rilis terbaru tidak memiliki lampiran file APK."
+            },
+          ),
+        )
 
     val shaAsset =
       assets.firstOrNull { it.name.equals("${apkAsset.name}.sha256", ignoreCase = true) }
@@ -568,11 +579,11 @@ open class AppUpdateRepository(
       }
       val body = readResponseBodySafely(response).getOrElse { return Result.failure(it) }
       if (body.isBlank()) {
-        return Result.failure(IOException("Respon metadata update kosong."))
+        return Result.failure(ReleaseFormatException("Respon metadata update kosong."))
       }
       val parsed =
         runCatching { metadataAdapter.fromJson(body) }.getOrNull()
-          ?: return Result.failure(IOException("Format JSON metadata update tidak valid."))
+          ?: return Result.failure(ReleaseFormatException("Format JSON metadata update tidak valid."))
       return Result.success(parsed)
     }
   }

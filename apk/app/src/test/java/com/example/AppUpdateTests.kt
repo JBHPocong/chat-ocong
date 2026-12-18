@@ -1241,4 +1241,85 @@ class AppUpdateTests {
     }
     composeRule.onNodeWithText("Versi terpasang: v1.3 (Build 10300)").assertIsDisplayed()
   }
+
+  @Test
+  fun repository_fallbackRelease_missingApkAsset_returnsNonNetworkFailure() = runBlocking {
+    val client =
+      buildInterceptorClient { req ->
+        when (req.url.toString()) {
+          ApiConfig.UPDATE_METADATA_URL -> jsonResponse(req, 404, """{"message":"Not Found"}""")
+          ApiConfig.GITHUB_LATEST_RELEASE_API_URL ->
+            jsonResponse(
+              req,
+              200,
+              """
+              {
+                "tag_name": "v1.4",
+                "name": "Chat Ocong AI v1.4",
+                "body": "Build 10400",
+                "published_at": "2026-12-18T10:00:00Z",
+                "draft": false,
+                "prerelease": false,
+                "assets": []
+              }
+              """.trimIndent(),
+            )
+          else -> jsonResponse(req, 404, "{}")
+        }
+      }
+
+    val outcome =
+      buildRepository(client, installedCode = 10300, installedName = "1.3")
+        .checkForUpdate(forceRefresh = true, nowMs = 9_000L)
+    assertTrue(outcome is UpdateCheckOutcome.Failure)
+    val failure = outcome as UpdateCheckOutcome.Failure
+    assertFalse(failure.isNetworkError)
+    assertTrue(failure.message.contains("tidak memiliki lampiran", ignoreCase = true))
+  }
+
+  @Test
+  fun repository_fallbackRelease_onlyDebugOrUnsignedApk_rejectedAsNonNetworkFailure() = runBlocking {
+    val client =
+      buildInterceptorClient { req ->
+        when (req.url.toString()) {
+          ApiConfig.UPDATE_METADATA_URL -> jsonResponse(req, 404, """{"message":"Not Found"}""")
+          ApiConfig.GITHUB_LATEST_RELEASE_API_URL ->
+            jsonResponse(
+              req,
+              200,
+              """
+              {
+                "tag_name": "v1.4",
+                "name": "Chat Ocong AI v1.4",
+                "body": "Build 10400",
+                "published_at": "2026-12-18T10:00:00Z",
+                "draft": false,
+                "prerelease": false,
+                "assets": [
+                  {
+                    "name": "app-debug.apk",
+                    "browser_download_url": "https://github.com/JBHPocong/chat-ocong/releases/download/v1.4/app-debug.apk",
+                    "size": 100
+                  },
+                  {
+                    "name": "chat-ocong-v1.4-unsigned.apk",
+                    "browser_download_url": "https://github.com/JBHPocong/chat-ocong/releases/download/v1.4/chat-ocong-v1.4-unsigned.apk",
+                    "size": 120
+                  }
+                ]
+              }
+              """.trimIndent(),
+            )
+          else -> jsonResponse(req, 404, "{}")
+        }
+      }
+
+    val outcome =
+      buildRepository(client, installedCode = 10300, installedName = "1.3")
+        .checkForUpdate(forceRefresh = true, nowMs = 10_000L)
+    assertTrue(outcome is UpdateCheckOutcome.Failure)
+    val failure = outcome as UpdateCheckOutcome.Failure
+    assertFalse(failure.isNetworkError)
+    assertTrue(failure.message.contains("debug/unsigned", ignoreCase = true))
+  }
 }

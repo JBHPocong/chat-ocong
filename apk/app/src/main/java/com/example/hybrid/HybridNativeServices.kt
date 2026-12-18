@@ -173,11 +173,16 @@ object HybridDownloadHelper {
           }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
         if (uri != null) {
-          resolver.openOutputStream(uri)?.use { it.write(bytes) }
-            ?: error("Gagal membuka stream tujuan unduhan.")
-          values.clear()
-          values.put(MediaStore.Downloads.IS_PENDING, 0)
-          resolver.update(uri, values, null, null)
+          try {
+            resolver.openOutputStream(uri)?.use { it.write(bytes) }
+              ?: error("Gagal membuka stream tujuan unduhan.")
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+          } catch (t: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
+          }
           return@runCatching SavedDownload(
             filename = filename,
             size = bytes.size,

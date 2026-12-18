@@ -5,6 +5,7 @@ import android.net.Uri
 import android.webkit.WebResourceResponse
 import com.example.BuildConfig
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
@@ -298,7 +299,7 @@ class RemoteUiUpdateManager(
       }
       updateMutex.withLock {
         val manifestBytes =
-          downloadBytes(officialManifestUrl)
+          downloadBytes(officialManifestUrl, maxBytes = 2L * 1024L * 1024L)
             ?: return@withLock UiUpdateCheckResult.Failed("Gagal mengunduh manifest UI dari server resmi.")
         val manifest =
           RemoteUiManifestVerifier.parseAndValidate(
@@ -340,7 +341,7 @@ class RemoteUiUpdateManager(
               return@withLock UiUpdateCheckResult.Failed("URL file tidak tepercaya: ${entry.path}")
             }
             val data =
-              downloadBytes(fileUrl)
+              downloadBytes(fileUrl, maxBytes = entry.size.coerceAtMost(HybridConfig.MAX_MANIFEST_TOTAL_BYTES))
                 ?: return@withLock UiUpdateCheckResult.Failed("Gagal mengunduh aset UI: ${entry.path}")
             if (data.size.toLong() != entry.size) {
               return@withLock UiUpdateCheckResult.Failed("Ukuran aset tidak cocok untuk ${entry.path}")
@@ -391,7 +392,11 @@ class RemoteUiUpdateManager(
     }.getOrDefault(false)
   }
 
-  private fun downloadBytes(url: String): ByteArray? {
+  private fun downloadBytes(
+    url: String,
+    maxBytes: Long = HybridConfig.MAX_MANIFEST_TOTAL_BYTES,
+  ): ByteArray? {
+    val cap = maxBytes.coerceIn(1L, HybridConfig.MAX_MANIFEST_TOTAL_BYTES)
     return runCatching {
       val req =
         Request.Builder()
@@ -401,10 +406,24 @@ class RemoteUiUpdateManager(
           .build()
       okHttpClient.newCall(req).execute().use { resp ->
         if (!resp.isSuccessful) return null
+        if (!TrustedOriginGuard.isTrustedWebUrl(resp.request.url.toString())) return null
         val body = resp.body ?: return null
-        val bytes = body.bytes()
-        if (bytes.size.toLong() > HybridConfig.MAX_MANIFEST_TOTAL_BYTES) return null
-        bytes
+        val declaredLen = body.contentLength()
+        if (declaredLen > cap) return null
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0L
+        body.byteStream().use { input ->
+          while (true) {
+            val read = input.read(buf)
+            if (read < 0) break
+            if (read == 0) continue
+            total += read.toLong()
+            if (total > cap) return null
+            out.write(buf, 0, read)
+          }
+        }
+        out.toByteArray()
       }
     }.getOrNull()
   }

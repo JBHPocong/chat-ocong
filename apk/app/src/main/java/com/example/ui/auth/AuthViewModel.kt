@@ -126,6 +126,10 @@ class AuthViewModel(
     }
   }
 
+  fun syncSessionFromStorage() {
+    bootstrapSession()
+  }
+
   private fun bootstrapSession() {
     viewModelScope.launch {
       val snapshot = repository.restoreTokenIntoMemory()

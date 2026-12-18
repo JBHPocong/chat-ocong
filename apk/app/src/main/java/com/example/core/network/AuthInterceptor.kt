@@ -2,6 +2,7 @@ package com.example.core.network
 
 import android.util.Log
 import com.squareup.moshi.Moshi
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Response
 
@@ -13,29 +14,47 @@ class AuthInterceptor(
   private val tokenHolder: TokenStoreHolder,
   private val authEventBus: AuthEventBus,
   private val moshi: Moshi,
+  apiBaseUrl: String = ApiConfig.BASE_URL,
 ) : Interceptor {
 
+  private val expectedApiUrl = apiBaseUrl.toHttpUrlOrNull()
   private val errorAdapter by lazy { moshi.adapter(ApiErrorResponse::class.java) }
 
   override fun intercept(chain: Interceptor.Chain): Response {
     val originalRequest = chain.request()
-    val path = originalRequest.url.encodedPath
+    val requestUrl = originalRequest.url
+    val isSameApiOrigin =
+      expectedApiUrl != null &&
+        requestUrl.scheme.equals(expectedApiUrl.scheme, ignoreCase = true) &&
+        requestUrl.host.equals(expectedApiUrl.host, ignoreCase = true) &&
+        requestUrl.port == expectedApiUrl.port
+    if (!isSameApiOrigin) {
+      return chain.proceed(originalRequest)
+    }
+
+    val path = requestUrl.encodedPath
     val currentToken = tokenHolder.token
 
     val isPublicAuthRoute =
       path == "/api/login" ||
         path == "/api/register" ||
         path == "/api/register/send-otp" ||
+        path == "/api/admin/auth-status" ||
         path == "/api/admin/login" ||
         path == "/api/admin/setup" ||
         path == "/api/auth/google/url" ||
         path == "/api/auth/google/native" ||
         path == "/api/auth/google/link" ||
         path == "/api/auth/password/send-otp" ||
-        path == "/api/auth/password/reset"
+        path == "/api/auth/password/reset" ||
+        path == "/api/blocked-status" ||
+        path == "/api/appeal"
 
     val attachBearer = !isPublicAuthRoute && !currentToken.isNullOrBlank()
-    val requestBuilder = originalRequest.newBuilder().header("Accept", "application/json")
+    val requestBuilder = originalRequest.newBuilder()
+    if (originalRequest.header("Accept") == null) {
+      requestBuilder.header("Accept", "application/json")
+    }
     // Note: Do NOT attach an Origin header; Worker isOriginAllowed() explicitly allows empty Origin for native apps.
     if (attachBearer) {
       requestBuilder.header("Authorization", "Bearer $currentToken")
@@ -84,7 +103,7 @@ class AuthInterceptor(
       if (parsed?.blocked == true) {
         authEventBus.emit(
           AuthSessionEvent.AccountBlocked(
-            email = null,
+            email = parsed.email?.takeIf { it.isNotBlank() },
             reason = parsed.blockedReason.orEmpty(),
             message = parsed.error ?: "Akun diblokir oleh Admin.",
           ),

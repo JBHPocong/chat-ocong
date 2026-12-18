@@ -22,6 +22,7 @@ import com.example.ui.workspace.LocalWorkspaceUiState
 import com.example.ui.workspace.LocalWorkspaceViewModel
 import com.example.ui.workspace.ZipConflictStrategy
 import com.example.ui.workspace.resolveZipImportEntries
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -114,6 +115,54 @@ class LocalProjectSafAndMigrationTests {
       val files = roomDb.localProjectDao().listFiles("lp_legacy")
       assertEquals(1, files.size)
       assertEquals("index.html", files.first().relativePath)
+    } finally {
+      roomDb.close()
+      ctx.deleteDatabase(dbName)
+    }
+  }
+
+  @Test
+  fun migration1To3_createsLocalProjectTablesAndPreservesCachedChat() = runTest {
+    val ctx = ApplicationProvider.getApplicationContext<Context>()
+    val dbName = "test_migration_1_to_3_${System.nanoTime()}.db"
+    ctx.deleteDatabase(dbName)
+
+    val v1Helper =
+      object : SQLiteOpenHelper(ctx, dbName, null, 1) {
+        override fun onCreate(db: SQLiteDatabase) {
+          db.execSQL(
+            "CREATE TABLE IF NOT EXISTS cached_conversations (id TEXT NOT NULL PRIMARY KEY, ownerUserId INTEGER NOT NULL, title TEXT NOT NULL, archived INTEGER NOT NULL, pinned INTEGER NOT NULL, projectName TEXT NOT NULL, projectId TEXT NOT NULL, shareToken TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, lastSyncedAt INTEGER NOT NULL)",
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_cached_conversations_ownerUserId_updatedAt ON cached_conversations (ownerUserId, updatedAt)",
+          )
+          db.execSQL(
+            "CREATE TABLE IF NOT EXISTS cached_messages (id TEXT NOT NULL PRIMARY KEY, ownerUserId INTEGER NOT NULL, conversationId TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, toolUsed TEXT NOT NULL, originalCode TEXT NOT NULL, fixedCode TEXT NOT NULL, sourcesJson TEXT NOT NULL, queriesJson TEXT NOT NULL, attachmentsMetaJson TEXT NOT NULL, userRating TEXT, warning TEXT NOT NULL, sortOrder INTEGER NOT NULL, createdAt TEXT NOT NULL)",
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_cached_messages_ownerUserId_conversationId_sortOrder ON cached_messages (ownerUserId, conversationId, sortOrder)",
+          )
+          db.execSQL(
+            "INSERT INTO cached_conversations (id, ownerUserId, title, archived, pinned, projectName, projectId, shareToken, createdAt, updatedAt, lastSyncedAt) VALUES ('conv_v1', 7, 'Obrolan Lama', 0, 0, '', '', NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1000)",
+          )
+        }
+
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+      }
+    v1Helper.writableDatabase.close()
+    v1Helper.close()
+
+    val roomDb =
+      Room.databaseBuilder(ctx, ChatOcongDatabase::class.java, dbName)
+        .addMigrations(ChatOcongDatabase.MIGRATION_1_2, ChatOcongDatabase.MIGRATION_2_3)
+        .allowMainThreadQueries()
+        .build()
+    try {
+      val convs = roomDb.chatDao().observeConversations(7L, 0).first()
+      assertEquals(1, convs.size)
+      assertEquals("conv_v1", convs.first().id)
+      assertEquals("Obrolan Lama", convs.first().title)
+      assertTrue(roomDb.localProjectDao().listProjects().isEmpty())
     } finally {
       roomDb.close()
       ctx.deleteDatabase(dbName)
