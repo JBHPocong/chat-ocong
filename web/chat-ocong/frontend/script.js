@@ -6430,7 +6430,7 @@
       });
       el.featureModalBody.appendChild(grid);
     } else if (feature === 'jelajahi') {
-      el.featureModalTitle.textContent = 'Jelajahi Template Debugging';
+      el.featureModalTitle.textContent = 'MCP & Template Debugging';
       el.featureModalSubtitle.textContent = 'Ingat: Ocong AI bukan generator dari nol—kirim kode asli lu!';
       const templates = [
         {
@@ -9545,6 +9545,8 @@
         return true;
       }
       if (el.workspaceShell && !el.workspaceShell.classList.contains('hidden')) {
+        if (window.OcongWorkspace?.exitPreviewFullscreenIfActive?.()) return true;
+        if (window.OcongWorkspace?.exitFocusModeIfActive?.()) return true;
         leaveWorkspaceView();
         return true;
       }

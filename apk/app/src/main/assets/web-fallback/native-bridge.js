@@ -18,6 +18,7 @@
     'voice:result',
     'voice:error',
     'app:back-pressed',
+    'app:exit-preview-fullscreen',
     'app:deep-link',
     'app:resume',
     'share:incoming',
@@ -244,7 +245,7 @@
       if (!ALLOWED_INBOUND_EVENTS.has(eventName)) return;
       const data = rawPayload.data && typeof rawPayload.data === 'object' ? rawPayload.data : {};
       handleInternalHostEvent(eventName, data);
-      if (uiReadyNotified || eventName === 'app:back-pressed' || eventName.startsWith('voice:') || eventName === 'network:changed') {
+      if (uiReadyNotified || eventName === 'app:back-pressed' || eventName === 'app:exit-preview-fullscreen' || eventName.startsWith('voice:') || eventName === 'network:changed') {
         emitEvent(eventName, data);
       } else {
         queuedEvents.push({ eventName, data });
@@ -567,6 +568,14 @@
       }
       return;
     }
+    if (eventName === 'app:exit-preview-fullscreen') {
+      try {
+        global.OcongWorkspace?.exitPreviewFullscreen?.();
+      } catch {
+        // Ignore exit handler failure
+      }
+      return;
+    }
     if (eventName === 'network:changed') {
       lastOfflineState = data.online === false;
       renderBanners();
@@ -664,13 +673,26 @@
 
     localWorkspace: {
       listProjects: () => invoke('localWorkspace.listProjects', {}, 15000),
-      createProject: (name, template = 'blank') => invoke('localWorkspace.createProject', { name, template }, 15000),
+      createProject: (name, template = 'web') => invoke('localWorkspace.createProject', { name, template }, 15000),
+      renameProject: (projectId, name) => invoke('localWorkspace.renameProject', { projectId, name }, 15000),
+      setEntryFile: (projectId, entryFile) => invoke('localWorkspace.setEntryFile', { projectId, entryFile }, 15000),
       deleteProject: (projectId) => invoke('localWorkspace.deleteProject', { projectId }, 15000),
       listFiles: (projectId) => invoke('localWorkspace.listFiles', { projectId }, 15000),
       readFile: (projectId, path) => invoke('localWorkspace.readFile', { projectId, path }, 15000),
       saveFile: (projectId, path, content) => invoke('localWorkspace.saveFile', { projectId, path, content }, 20000),
       createFile: (projectId, path, content = '') => invoke('localWorkspace.createFile', { projectId, path, content }, 15000),
+      renameFile: (projectId, oldPath, newPath) => invoke('localWorkspace.renameFile', { projectId, oldPath, newPath }, 15000),
+      duplicateFile: (projectId, path, newPath) => invoke('localWorkspace.duplicateFile', { projectId, path, newPath }, 15000),
       deleteFile: (projectId, path) => invoke('localWorkspace.deleteFile', { projectId, path }, 15000),
+      renameFolder: (projectId, oldFolder, newFolder) => invoke('localWorkspace.renameFolder', { projectId, oldFolder, newFolder }, 20000),
+      deleteFolder: (projectId, folderPath) => invoke('localWorkspace.deleteFolder', { projectId, folderPath }, 20000),
+      openSafFolder: (options = {}) => invoke('localWorkspace.openSafFolder', {
+        name: options.name ? String(options.name) : '',
+        linkLiveSaf: options.linkLiveSaf !== false
+      }, 180000),
+      relinkSafFolder: (projectId) => invoke('localWorkspace.relinkSafFolder', { projectId }, 180000),
+      syncFromSaf: (projectId) => invoke('localWorkspace.syncFromSaf', { projectId }, 120000),
+      exportToSafFolder: (projectId) => invoke('localWorkspace.exportToSafFolder', { projectId }, 180000),
       exportZip: (projectId) => invoke('localWorkspace.exportZip', { projectId }, 60000),
       openNative: () => invoke('localWorkspace.openNative', {}, 5000)
     },
@@ -793,6 +815,10 @@
       setTheme: (theme) => {
         if (!hasNativeHostTransport() || !handshakeReady) return Promise.resolve();
         return invoke('app.setTheme', { theme: theme === 'light' ? 'light' : 'dark' }, 3000).catch(() => {});
+      },
+      setPreviewFullscreen: (active) => {
+        if (!hasNativeHostTransport() || !handshakeReady) return Promise.resolve();
+        return invoke('app.setPreviewFullscreen', { active: Boolean(active) }, 3000).catch(() => {});
       },
       openNativeFallback: () => invoke('app.openNativeFallback', {}, 5000)
     }

@@ -111,6 +111,7 @@ fun LocalWorkspaceScreen(
 
   var layoutMode by rememberSaveable { mutableStateOf(WorkspaceLayoutMode.SPLIT_VIEW) }
   var modeBeforeFocus by rememberSaveable { mutableStateOf(WorkspaceLayoutMode.SPLIT_VIEW) }
+  var modeBeforePreviewFullscreen by rememberSaveable { mutableStateOf(WorkspaceLayoutMode.SPLIT_VIEW) }
   var rightTab by rememberSaveable { mutableStateOf(WorkspaceRightTab.PREVIEW) }
   var portraitOverlayExplorerOpen by rememberSaveable { mutableStateOf(false) }
   var requestedExplorerTab by remember { mutableStateOf<WorkspaceExplorerTab?>(null) }
@@ -125,6 +126,9 @@ fun LocalWorkspaceScreen(
       state.activeProject != null
 
   val setLayoutMode: (WorkspaceLayoutMode) -> Unit = { target ->
+    if (target == WorkspaceLayoutMode.PREVIEW_ONLY && layoutMode != WorkspaceLayoutMode.PREVIEW_ONLY) {
+      modeBeforePreviewFullscreen = layoutMode
+    }
     if (target == WorkspaceLayoutMode.FOCUS_MODE) {
       if (layoutMode != WorkspaceLayoutMode.FOCUS_MODE) {
         modeBeforeFocus = layoutMode
@@ -137,6 +141,13 @@ fun LocalWorkspaceScreen(
       if (onFullscreenChange != null) onFullscreenChange(false)
       else fullscreenBridge?.onFullscreenChange?.invoke(false)
     }
+  }
+
+  val exitPreviewFullscreen: () -> Unit = {
+    val restore =
+      if (modeBeforePreviewFullscreen == WorkspaceLayoutMode.PREVIEW_ONLY) WorkspaceLayoutMode.SPLIT_VIEW
+      else modeBeforePreviewFullscreen
+    setLayoutMode(restore)
   }
 
   val setFullscreen: (Boolean) -> Unit = { next ->
@@ -406,9 +417,8 @@ fun LocalWorkspaceScreen(
         !effectiveFullscreen && useLandscapeFullscreen && showLandscapeRightPanel -> {
           showLandscapeRightPanel = false
         }
-        layoutMode == WorkspaceLayoutMode.PREVIEW_ONLY || layoutMode == WorkspaceLayoutMode.EDITOR_ONLY -> {
-          setLayoutMode(WorkspaceLayoutMode.SPLIT_VIEW)
-        }
+        layoutMode == WorkspaceLayoutMode.PREVIEW_ONLY -> exitPreviewFullscreen()
+        layoutMode == WorkspaceLayoutMode.EDITOR_ONLY -> setLayoutMode(WorkspaceLayoutMode.SPLIT_VIEW)
       }
     }
 
@@ -537,7 +547,7 @@ fun LocalWorkspaceScreen(
         isFullscreenPreview = layoutMode == WorkspaceLayoutMode.PREVIEW_ONLY,
         onToggleFullscreenPreview = {
           if (layoutMode == WorkspaceLayoutMode.PREVIEW_ONLY) {
-            setLayoutMode(WorkspaceLayoutMode.SPLIT_VIEW)
+            exitPreviewFullscreen()
           } else {
             setLayoutMode(WorkspaceLayoutMode.PREVIEW_ONLY)
           }

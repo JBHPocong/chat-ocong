@@ -159,7 +159,7 @@ fun WorkspaceTerminalPane(
           modifier = Modifier.size(16.dp),
         )
         Text(
-          text = "Terminal (${consoleLogs.size})",
+          text = "Terminal Workspace (Helper · ${consoleLogs.size})",
           style = MaterialTheme.typography.labelMedium,
           fontWeight = FontWeight.Bold,
           color = ocongColors.textPrimary,
@@ -170,7 +170,7 @@ fun WorkspaceTerminalPane(
         OutlinedButton(
           onClick = onRunPreview,
           contentPadding = PaddingValues(horizontal = 10.dp),
-          modifier = Modifier.heightIn(min = 38.dp).testTag("terminal_run_preview_button"),
+          modifier = Modifier.heightIn(min = 44.dp).testTag("terminal_run_preview_button"),
         ) {
           Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp))
           Spacer(modifier = Modifier.width(4.dp))
@@ -178,13 +178,13 @@ fun WorkspaceTerminalPane(
         }
         IconButton(
           onClick = onClearLogs,
-          modifier = Modifier.size(40.dp).testTag("terminal_clear_button"),
+          modifier = Modifier.size(44.dp).testTag("terminal_clear_button"),
         ) {
           Icon(Icons.Filled.DeleteSweep, contentDescription = "Bersihkan terminal", tint = ocongColors.textSecondary, modifier = Modifier.size(18.dp))
         }
         IconButton(
           onClick = onClose,
-          modifier = Modifier.size(40.dp).testTag("terminal_close_button"),
+          modifier = Modifier.size(44.dp).testTag("terminal_close_button"),
         ) {
           Icon(Icons.Filled.Close, contentDescription = "Tutup terminal", tint = ocongColors.textPrimary, modifier = Modifier.size(18.dp))
         }
@@ -215,7 +215,7 @@ fun WorkspaceTerminalPane(
         if (consoleLogs.isEmpty()) {
           item {
             Text(
-              text = "Siap ($projectName · entry: $entryFilePath). Ketik `help`, `files`, `run`, atau `clear`.",
+              text = "Siap ($projectName · entry: $entryFilePath). Helper lokal Android — bukan shell laptop. Ketik `help`, `files`, `run`, atau `clear`.",
               fontFamily = JetBrainsMonoFamily,
               style = MaterialTheme.typography.labelSmall,
               color = ocongColors.textMuted,
@@ -286,7 +286,7 @@ fun executeWorkspaceTerminalCommand(
     lower == "help" || lower == "?" -> {
       onLogMessage(
         "info",
-        "Perintah workspace: help | files | pwd | run | entry <path> | clear\nCatatan: Eksekusi Bash/Python CLI tidak tersedia di backend Cloudflare Worker.",
+        "Perintah helper lokal Android: help | files | pwd | run | entry <path> | clear\nCatatan: Ini bukan shell OS laptop. Untuk Bash/PowerShell/Zsh asli, gunakan mode Local Companion pada desktop Web.",
       )
     }
     lower == "pwd" -> {

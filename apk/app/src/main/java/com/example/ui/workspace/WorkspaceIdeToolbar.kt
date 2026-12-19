@@ -92,7 +92,7 @@ fun WorkspaceIdeToolbar(
       BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val isPhonePortrait = maxWidth < 600.dp
         val isCompactWidth = maxWidth < 880.dp
-        val chipMinHeight = if (isPhonePortrait) 40.dp else 40.dp
+        val chipMinHeight = if (isPhonePortrait) 44.dp else 40.dp
 
         Row(
           modifier =
@@ -137,7 +137,7 @@ fun WorkspaceIdeToolbar(
           if (onOpenCommandPalette != null && hasSelectedProject) {
             IconButton(
               onClick = onOpenCommandPalette,
-              modifier = Modifier.size(40.dp).testTag("workspace_command_palette_button"),
+              modifier = Modifier.size(if (isPhonePortrait) 44.dp else 40.dp).testTag("workspace_command_palette_button"),
             ) {
               Icon(
                 imageVector = Icons.Filled.Terminal,

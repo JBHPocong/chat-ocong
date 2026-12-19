@@ -1,0 +1,18 @@
+{
+  "name": "chat-ocong-local-companion",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Authenticated loopback-only OS-native shell bridge for Chat Ocong Workspace (Linux, Windows, macOS)",
+  "main": "server.mjs",
+  "bin": {
+    "ocong-companion": "./server.mjs"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "start:consent": "node server.mjs --consent"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

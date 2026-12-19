@@ -13,6 +13,13 @@
     projectsList: [],
     mcpServers: [],
     mcpCapabilities: null,
+    oauthCallbackUrl: '',
+    activeServerDetailId: '',
+    activeServerDetailTab: 'tools',
+    detailToolSearch: '',
+    registryItems: [],
+    oauthPopup: null,
+    oauthPollTimer: null,
     selectedPluginDetail: null,
     slashCommands: [],
     activeToolTest: null, // { serverId, serverName, tool }
@@ -907,8 +914,138 @@
   }
 
   // -------------------------------------------------------------------------
-  // MCP Ecosystem Console
+  // Universal MCP Manager Console
   // -------------------------------------------------------------------------
+
+  const MCP_STATUS_META = {
+    connected_tools_available: { label: 'Terhubung · Tools Siap', cls: 'is-ok' },
+    connected_no_tools: { label: 'Terhubung · 0 Tool', cls: 'is-info' },
+    connected: { label: 'Terhubung', cls: 'is-ok' },
+    disconnected: { label: 'Terputus', cls: 'is-muted' },
+    connection_failed: { label: 'Koneksi Gagal', cls: 'is-err' },
+    auth_required: { label: 'Perlu Autentikasi', cls: 'is-warn' },
+    unauthorized: { label: 'Tidak Sah (401)', cls: 'is-err' },
+    forbidden: { label: 'Ditolak (403)', cls: 'is-err' },
+    discovery_failed: { label: 'Discovery Gagal', cls: 'is-warn' },
+    unsupported: { label: 'Tidak Didukung', cls: 'is-err' },
+    error: { label: 'Error', cls: 'is-err' }
+  };
+
+  const MCP_TRANSPORT_LABELS = {
+    streamable_http: 'Streamable HTTP',
+    sse: 'SSE',
+    stdio_gateway: 'stdio Gateway',
+    stdio: 'stdio'
+  };
+
+  const MCP_AUTH_LABELS = {
+    none: 'No Auth',
+    bearer: 'Bearer',
+    api_key: 'API Key',
+    custom_headers: 'Custom Headers',
+    oauth2: 'OAuth 2.0',
+    custom: 'Custom Auth'
+  };
+
+  function getMcpStatusMeta(status) {
+    const key = String(status || 'disconnected').toLowerCase();
+    return MCP_STATUS_META[key] || { label: key || 'Terputus', cls: 'is-muted' };
+  }
+
+  function isMcpConnected(srv) {
+    if (!srv) return false;
+    if (typeof srv.connected === 'boolean') return srv.connected;
+    const s = String(srv.status || '').toLowerCase();
+    return s === 'connected' || s === 'connected_tools_available' || s === 'connected_no_tools';
+  }
+
+  function formatMcpTimestamp(raw) {
+    if (!raw) return '—';
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return String(raw);
+    try {
+      return d.toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+    } catch {
+      return d.toISOString();
+    }
+  }
+
+  function isLocalLoopbackHostname(hostname) {
+    const h = String(hostname || '').toLowerCase();
+    return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1';
+  }
+
+  function getDefaultOAuthCallbackUrl() {
+    if (eco.oauthCallbackUrl) return eco.oauthCallbackUrl;
+    try {
+      const apiBase = bridge()?.apiUrl?.('/api/mcp/oauth/callback') || '/api/mcp/oauth/callback';
+      return new URL(apiBase, window.location.origin).toString();
+    } catch {
+      return `${window.location.origin}/api/mcp/oauth/callback`;
+    }
+  }
+
+  function syncSelectUi(id, value) {
+    const sel = $(id);
+    if (!sel) return;
+    if (value !== undefined && value !== null) sel.value = String(value);
+    sel._ocongSyncUi?.();
+  }
+
+  async function mcpApiRequest(path, { method = 'GET', body = undefined, headers = {}, credentials = 'include' } = {}) {
+    const b = bridge();
+    const url = b?.apiUrl ? b.apiUrl(path) : path;
+    const token = String(b?.getToken?.() || '').trim();
+    const reqHeaders = { ...headers };
+    if (body !== undefined && !reqHeaders['Content-Type']) {
+      reqHeaders['Content-Type'] = 'application/json';
+    }
+    const baseOpts = {
+      method,
+      headers: reqHeaders,
+      ...(body !== undefined ? { body: typeof body === 'string' ? body : JSON.stringify(body) } : {})
+    };
+    const fetchOpts = window.OcongHybrid?.buildAuthFetchOptions
+      ? window.OcongHybrid.buildAuthFetchOptions(baseOpts, token)
+      : {
+          ...baseOpts,
+          headers: token ? { ...reqHeaders, Authorization: `Bearer ${token}` } : reqHeaders
+        };
+    fetchOpts.credentials = credentials;
+
+    const res = await fetch(url, fetchOpts);
+    const data = await res.json().catch(() => ({}));
+    return {
+      res,
+      status: res.status,
+      httpOk: res.ok,
+      ok: res.ok && data?.ok !== false,
+      data
+    };
+  }
+
+  function upsertLocalMcpServer(server) {
+    if (!server || !server.id) return;
+    const idx = eco.mcpServers.findIndex((s) => s.id === server.id);
+    if (idx >= 0) eco.mcpServers[idx] = server;
+    else eco.mcpServers.unshift(server);
+  }
+
+  function findMcpServer(serverId) {
+    return eco.mcpServers.find((s) => s.id === serverId) || null;
+  }
+
+  function refreshActiveDetailIfOpen() {
+    const modal = $('mcp-server-detail-modal');
+    if (!modal || modal.classList.contains('hidden') || !eco.activeServerDetailId) return;
+    const srv = findMcpServer(eco.activeServerDetailId);
+    if (!srv) {
+      bridge()?.closeModal?.('mcp-server-detail-modal');
+      eco.activeServerDetailId = '';
+      return;
+    }
+    renderMcpServerDetail(srv);
+  }
 
   async function loadMcpServersIfActive() {
     if (eco.activeView === 'mcp') {
@@ -925,8 +1062,13 @@
       const data = await bridge().apiFetch('/api/mcp/servers');
       eco.mcpCapabilities = data?.capabilities || null;
       eco.mcpServers = Array.isArray(data?.servers) ? data.servers : [];
+      if (typeof data?.oauthCallbackUrl === 'string' && data.oauthCallbackUrl.trim()) {
+        eco.oauthCallbackUrl = data.oauthCallbackUrl.trim();
+      }
       renderMcpCapabilityBanner();
+      renderMcpSummaryBar();
       renderMcpServersList();
+      refreshActiveDetailIfOpen();
     } catch (err) {
       if (listEl) {
         listEl.innerHTML = `<div class="eco-empty">${escapeHtml(err.message || 'Gagal memuat server MCP.')}</div>`;
@@ -939,12 +1081,138 @@
     if (!banner || !eco.mcpCapabilities) return;
     const cap = eco.mcpCapabilities;
     banner.className = `eco-banner ${cap.stdioSupported ? 'is-info' : 'is-warn'}`;
+    const runtimeLabel = cap.runtime === 'node-linux'
+      ? 'Node.js Linux (Full Transport)'
+      : 'Cloudflare Worker / Serverless';
+    const transports = Array.isArray(cap.supportedTransports)
+      ? cap.supportedTransports.map((t) => MCP_TRANSPORT_LABELS[t] || t).join(', ')
+      : 'Streamable HTTP, SSE, stdio Gateway';
+    const protocols = Array.isArray(cap.supportedProtocolVersions)
+      ? cap.supportedProtocolVersions.join(', ')
+      : '';
     banner.innerHTML = `
       <div>
-        <strong>Runtime: ${escapeHtml(cap.runtime === 'node-linux' ? 'Node.js Linux (Full Transport)' : 'Cloudflare Worker / Serverless')}</strong>
+        <strong>Runtime: ${escapeHtml(runtimeLabel)}</strong>
         <p>${escapeHtml(cap.stdioNotice || '')}</p>
+        <p class="eco-banner-meta">Transport aktif: ${escapeHtml(transports)}${protocols ? ` · Protokol MCP: ${escapeHtml(protocols)}` : ''}</p>
       </div>
     `;
+  }
+
+  function renderMcpSummaryBar() {
+    const el = $('eco-mcp-summary');
+    if (!el) return;
+    if (!eco.mcpServers.length) {
+      el.classList.add('hidden');
+      el.textContent = '';
+      return;
+    }
+    const total = eco.mcpServers.length;
+    const connected = eco.mcpServers.filter((s) => isMcpConnected(s)).length;
+    const enabled = eco.mcpServers.filter((s) => s.enabled).length;
+    const toolsCount = eco.mcpServers.reduce((acc, s) => acc + (Array.isArray(s.discoveredTools) ? s.discoveredTools.length : 0), 0);
+    const resCount = eco.mcpServers.reduce((acc, s) => acc + (Array.isArray(s.discoveredResources) ? s.discoveredResources.length : 0), 0);
+    const promptCount = eco.mcpServers.reduce((acc, s) => acc + (Array.isArray(s.discoveredPrompts) ? s.discoveredPrompts.length : 0), 0);
+    el.classList.remove('hidden');
+    el.innerHTML = `
+      <span class="eco-mcp-stat"><strong>${total}</strong> Server</span>
+      <span class="eco-mcp-stat"><strong>${connected}</strong> Terhubung</span>
+      <span class="eco-mcp-stat"><strong>${enabled}</strong> Aktif</span>
+      <span class="eco-mcp-stat"><strong>${toolsCount}</strong> Tools</span>
+      <span class="eco-mcp-stat"><strong>${resCount}</strong> Resources</span>
+      <span class="eco-mcp-stat"><strong>${promptCount}</strong> Prompts</span>
+    `;
+  }
+
+  function shouldShowOAuthConnectButton(srv) {
+    if (!srv || srv.authType !== 'oauth2') return false;
+    const auth = srv.auth || {};
+    if (auth.grantType === 'client_credentials') return false;
+    const st = String(srv.status || '').toLowerCase();
+    return auth.state === 'not_authorized' || auth.state === 'expired' || st === 'auth_required' || st === 'unauthorized';
+  }
+
+  function buildToolRowElement(srv, tool, { showSchemaToggle = false } = {}) {
+    const tRow = document.createElement('div');
+    tRow.className = 'eco-tool-row';
+
+    const tInfo = document.createElement('div');
+    tInfo.className = 'eco-tool-info';
+    const tName = document.createElement('div');
+    tName.className = 'eco-tool-name eco-mono';
+    tName.textContent = tool.name || '';
+    const tDesc = document.createElement('div');
+    tDesc.className = 'eco-tool-desc';
+    tDesc.textContent = tool.description || 'Tool eksternal MCP';
+    tInfo.append(tName, tDesc);
+
+    if (showSchemaToggle && tool.inputSchema && typeof tool.inputSchema === 'object') {
+      const details = document.createElement('details');
+      details.className = 'eco-tool-schema-details';
+      const summary = document.createElement('summary');
+      summary.textContent = 'Lihat inputSchema JSON';
+      const pre = document.createElement('pre');
+      pre.className = 'eco-schema-pre';
+      pre.textContent = JSON.stringify(tool.inputSchema, null, 2);
+      details.append(summary, pre);
+      tInfo.appendChild(details);
+    }
+
+    const tCtrl = document.createElement('div');
+    tCtrl.className = 'eco-tool-controls';
+
+    const permSel = document.createElement('select');
+    permSel.className = 'eco-tool-perm-select';
+    permSel.setAttribute('aria-label', `Kebijakan izin untuk tool ${tool.name}`);
+    const defPerm = String(srv.defaultPermission || 'ask').toLowerCase();
+    const defLabel = defPerm === 'allow' ? 'Allow' : (defPerm === 'deny' ? 'Deny' : 'Ask');
+    [
+      { val: 'inherit', label: `Ikuti Default (${defLabel})` },
+      { val: 'ask', label: 'Minta Izin (Ask)' },
+      { val: 'allow', label: 'Izinkan Otomatis (Allow)' },
+      { val: 'deny', label: 'Blokir (Deny)' }
+    ].forEach((optDef) => {
+      const o = document.createElement('option');
+      o.value = optDef.val;
+      o.textContent = optDef.label;
+      permSel.appendChild(o);
+    });
+    const currentOverride = srv.toolPermissions && Object.prototype.hasOwnProperty.call(srv.toolPermissions, tool.name)
+      ? srv.toolPermissions[tool.name]
+      : '';
+    permSel.value = currentOverride || 'inherit';
+    permSel.addEventListener('change', async (e) => {
+      e.stopPropagation();
+      const prevVal = currentOverride || 'inherit';
+      const nextVal = permSel.value;
+      const r = await mcpApiRequest(`/api/mcp/servers/${encodeURIComponent(srv.id)}`, {
+        method: 'PATCH',
+        body: { toolPermissions: { [tool.name]: nextVal } }
+      });
+      if (!r.ok) {
+        permSel.value = prevVal;
+        bridge().showToast(r.data?.error || 'Gagal memperbarui izin tool.', 'error');
+        return;
+      }
+      if (r.data?.server) upsertLocalMcpServer(r.data.server);
+      bridge().showToast(`Izin tool "${tool.name}" diubah ke ${nextVal}.`, 'success');
+      renderMcpServersList();
+      refreshActiveDetailIfOpen();
+    });
+
+    const invokeBtn = document.createElement('button');
+    invokeBtn.type = 'button';
+    invokeBtn.className = 'btn-secondary small';
+    invokeBtn.textContent = 'Test Tool';
+    invokeBtn.setAttribute('aria-label', `Test Tool ${tool.name}`);
+    invokeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openToolTestModal(srv, tool);
+    });
+
+    tCtrl.append(permSel, invokeBtn);
+    tRow.append(tInfo, tCtrl);
+    return tRow;
   }
 
   function renderMcpServersList() {
@@ -953,13 +1221,13 @@
     listEl.innerHTML = '';
 
     if (!eco.mcpServers.length) {
-      listEl.innerHTML = '<div class="eco-empty">Belum ada MCP Server terhubung. Klik "+ Tambah MCP Server" atau pasang plugin kategori MCP dari Plugin & Ekstensi.</div>';
+      listEl.innerHTML = '<div class="eco-empty">Belum ada MCP Server terdaftar. Klik "+ Tambah MCP Server", "Impor Registry", atau pasang plugin kategori MCP dari Plugin &amp; Ekstensi.</div>';
       return;
     }
 
     eco.mcpServers.forEach((srv) => {
       const card = document.createElement('article');
-      card.className = 'eco-mcp-card';
+      card.className = `eco-mcp-card${srv.enabled ? '' : ' is-disabled'}`;
       card.setAttribute('data-mcp-id', srv.id);
 
       const head = document.createElement('div');
@@ -967,32 +1235,78 @@
 
       const titleGroup = document.createElement('div');
       titleGroup.className = 'eco-mcp-title-group';
+
       const nameRow = document.createElement('div');
       nameRow.className = 'eco-mcp-name-row';
       const h3 = document.createElement('h3');
-      h3.textContent = srv.name;
+      h3.textContent = srv.name || 'MCP Server';
+
+      const statusMeta = getMcpStatusMeta(srv.status);
       const statusBadge = document.createElement('span');
-      const statusNorm = String(srv.status || 'disconnected').toLowerCase();
-      statusBadge.className = `eco-status-badge ${statusNorm === 'connected' ? 'is-ok' : (statusNorm === 'error' || statusNorm === 'unsupported' ? 'is-err' : 'is-muted')}`;
-      statusBadge.textContent = statusNorm === 'connected'
-        ? 'Terhubung'
-        : (statusNorm === 'unsupported' ? 'Tidak Didukung' : (statusNorm === 'error' ? 'Error' : 'Belum Diuji'));
+      statusBadge.className = `eco-status-badge ${statusMeta.cls}`;
+      statusBadge.textContent = statusMeta.label;
       nameRow.append(h3, statusBadge);
+
+      const badgesRow = document.createElement('div');
+      badgesRow.className = 'eco-mcp-badges';
+      const transportBadge = document.createElement('span');
+      transportBadge.className = 'eco-status-badge is-muted';
+      transportBadge.textContent = MCP_TRANSPORT_LABELS[srv.transport] || srv.transport || 'HTTP';
+      const authBadge = document.createElement('span');
+      authBadge.className = `eco-status-badge ${srv.auth?.state === 'authorized' || srv.auth?.state === 'configured' ? 'is-info' : (srv.auth?.state === 'expired' || srv.auth?.state === 'not_authorized' ? 'is-warn' : 'is-muted')}`;
+      const authStateSuffix = srv.authType === 'oauth2' && srv.auth?.state === 'authorized'
+        ? ' · Terotorisasi'
+        : (srv.authType === 'oauth2' && srv.auth?.state === 'expired' ? ' · Kedaluwarsa' : '');
+      authBadge.textContent = `${MCP_AUTH_LABELS[srv.authType] || srv.authType || 'No Auth'}${authStateSuffix}`;
+      const permBadge = document.createElement('span');
+      permBadge.className = 'eco-status-badge is-muted';
+      permBadge.textContent = `Default: ${(srv.defaultPermission || 'ask').toUpperCase()}`;
+      badgesRow.append(transportBadge, authBadge, permBadge);
+      if (!srv.enabled) {
+        const offBadge = document.createElement('span');
+        offBadge.className = 'eco-status-badge is-muted';
+        offBadge.textContent = 'Nonaktif';
+        badgesRow.appendChild(offBadge);
+      }
 
       const targetLine = document.createElement('div');
       targetLine.className = 'eco-card-meta eco-mono';
-      targetLine.textContent = srv.transport === 'stdio'
-        ? `stdio · ${srv.command} ${(srv.args || []).join(' ')}`
-        : `streamable_http · ${srv.endpointUrl}`;
+      if (srv.transport === 'stdio') {
+        targetLine.textContent = `${srv.command || ''} ${(srv.args || []).join(' ')}`.trim();
+      } else if (srv.transport === 'stdio_gateway') {
+        targetLine.textContent = `${srv.endpointUrl || ''}${srv.gatewayTarget ? `  [target: ${srv.gatewayTarget}]` : ''}`;
+      } else {
+        targetLine.textContent = srv.endpointUrl || '';
+      }
+
+      const tools = Array.isArray(srv.discoveredTools) ? srv.discoveredTools : [];
+      const resources = Array.isArray(srv.discoveredResources) ? srv.discoveredResources : [];
+      const prompts = Array.isArray(srv.discoveredPrompts) ? srv.discoveredPrompts : [];
+      const errLogs = Array.isArray(srv.errorLog) ? srv.errorLog : [];
+
+      const metaLine = document.createElement('div');
+      metaLine.className = 'eco-mcp-meta-line';
+      const metaParts = [
+        `${tools.length} tool`,
+        `${resources.length} resource`,
+        `${prompts.length} prompt`
+      ];
+      if (srv.serverInfo?.name) {
+        metaParts.push(`${srv.serverInfo.name}${srv.serverInfo.version ? ` v${srv.serverInfo.version}` : ''}`);
+      }
+      if (srv.protocolVersion) metaParts.push(`MCP ${srv.protocolVersion}`);
+      if (srv.lastSyncedAt) metaParts.push(`Sync: ${formatMcpTimestamp(srv.lastSyncedAt)}`);
+      if (errLogs.length) metaParts.push(`${errLogs.length} log error`);
+      metaLine.textContent = metaParts.join(' · ');
 
       const statusMsg = document.createElement('div');
       statusMsg.className = 'eco-mcp-status-msg';
       const secretParts = [];
-      if (srv.configuredHeaders?.length) secretParts.push(`${srv.configuredHeaders.length} Header terenkripsi`);
-      if (srv.configuredEnvKeys?.length) secretParts.push(`${srv.configuredEnvKeys.length} Env Var terenkripsi`);
+      if (srv.configuredHeaders?.length) secretParts.push(`${srv.configuredHeaders.length} Header`);
+      if (srv.configuredEnvKeys?.length) secretParts.push(`${srv.configuredEnvKeys.length} Env Var`);
       statusMsg.textContent = [srv.statusMessage || '', secretParts.join(' · ')].filter(Boolean).join(' · ');
 
-      titleGroup.append(nameRow, targetLine);
+      titleGroup.append(nameRow, badgesRow, targetLine, metaLine);
       if (statusMsg.textContent) titleGroup.appendChild(statusMsg);
 
       const headActions = document.createElement('div');
@@ -1004,71 +1318,144 @@
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = Boolean(srv.enabled);
-      cb.addEventListener('change', async () => {
-        try {
-          await bridge().apiFetch(`/api/mcp/servers/${encodeURIComponent(srv.id)}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ enabled: cb.checked })
-          });
-          bridge().showToast(cb.checked ? `${srv.name} diaktifkan.` : `${srv.name} dinonaktifkan.`, 'success');
-          await loadMcpServers();
-        } catch (err) {
-          bridge().showToast(err.message || 'Gagal mengubah status MCP server.', 'error');
+      cb.addEventListener('change', async (e) => {
+        e.stopPropagation();
+        const r = await mcpApiRequest(`/api/mcp/servers/${encodeURIComponent(srv.id)}`, {
+          method: 'PATCH',
+          body: { enabled: cb.checked }
+        });
+        if (!r.ok) {
           cb.checked = !cb.checked;
+          bridge().showToast(r.data?.error || 'Gagal mengubah status MCP server.', 'error');
+          return;
+        }
+        bridge().showToast(cb.checked ? `${srv.name} diaktifkan.` : `${srv.name} dinonaktifkan.`, 'success');
+        if (r.data?.server) {
+          upsertLocalMcpServer(r.data.server);
+          renderMcpSummaryBar();
+          renderMcpServersList();
+          refreshActiveDetailIfOpen();
+        } else {
+          await loadMcpServers();
         }
       });
       const slider = document.createElement('span');
       slider.className = 'slider';
       switchLabel.append(cb, slider);
+      headActions.appendChild(switchLabel);
 
-      const testBtn = document.createElement('button');
-      testBtn.type = 'button';
-      testBtn.className = 'btn-primary small';
-      testBtn.textContent = 'Uji Koneksi';
-      testBtn.setAttribute('aria-label', `Uji Koneksi ${srv.name}`);
-      testBtn.addEventListener('click', () => testMcpServerConnection(srv.id, testBtn));
+      if (shouldShowOAuthConnectButton(srv)) {
+        const oauthBtn = document.createElement('button');
+        oauthBtn.type = 'button';
+        oauthBtn.className = 'btn-primary small';
+        oauthBtn.textContent = 'Hubungkan OAuth';
+        oauthBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          startMcpOAuthFlow(srv.id, oauthBtn);
+        });
+        headActions.appendChild(oauthBtn);
+      }
+
+      const connected = isMcpConnected(srv);
+      if (connected) {
+        const syncBtn = document.createElement('button');
+        syncBtn.type = 'button';
+        syncBtn.className = 'btn-secondary small';
+        syncBtn.textContent = 'Sync';
+        syncBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          runMcpServerAction(srv.id, 'sync', syncBtn, 'Menyinkronkan...');
+        });
+        const reconnBtn = document.createElement('button');
+        reconnBtn.type = 'button';
+        reconnBtn.className = 'btn-secondary small';
+        reconnBtn.textContent = 'Reconnect';
+        reconnBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          runMcpServerAction(srv.id, 'reconnect', reconnBtn, 'Menyambung...');
+        });
+        const discBtn = document.createElement('button');
+        discBtn.type = 'button';
+        discBtn.className = 'btn-secondary small';
+        discBtn.textContent = 'Putuskan';
+        discBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          disconnectMcpServerUi(srv.id, false, discBtn);
+        });
+        headActions.append(syncBtn, reconnBtn, discBtn);
+      } else {
+        const testBtn = document.createElement('button');
+        testBtn.type = 'button';
+        testBtn.className = 'btn-primary small';
+        testBtn.textContent = 'Hubungkan';
+        testBtn.setAttribute('aria-label', `Hubungkan atau Uji Koneksi ${srv.name}`);
+        testBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          runMcpServerAction(srv.id, 'connect', testBtn, 'Menghubungkan...');
+        });
+        headActions.appendChild(testBtn);
+      }
+
+      const detailBtn = document.createElement('button');
+      detailBtn.type = 'button';
+      detailBtn.className = 'btn-secondary small';
+      detailBtn.textContent = 'Detail';
+      detailBtn.setAttribute('aria-label', `Detail ${srv.name}`);
+      detailBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openMcpServerDetail(srv.id, 'tools');
+      });
 
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
       editBtn.className = 'btn-secondary small';
       editBtn.textContent = 'Edit';
       editBtn.setAttribute('aria-label', `Edit ${srv.name}`);
-      editBtn.addEventListener('click', () => openMcpServerModal(srv));
+      editBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openMcpServerModal(srv);
+      });
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'btn-danger small';
       delBtn.textContent = 'Hapus';
       delBtn.setAttribute('aria-label', `Hapus ${srv.name}`);
-      delBtn.addEventListener('click', () => {
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
         bridge().showConfirm(
           `Hapus MCP Server "${srv.name}"?`,
-          'Semua kredensial terenkripsi dan daftar tool untuk server ini akan dihapus.',
+          'Semua kredensial terenkripsi, token OAuth, dan daftar tool untuk server ini akan dihapus.',
           async () => {
-            try {
-              await bridge().apiFetch(`/api/mcp/servers/${encodeURIComponent(srv.id)}`, { method: 'DELETE' });
-              bridge().showToast('MCP server dihapus.', 'success');
-              await loadMcpServers();
-            } catch (err) {
-              bridge().showToast(err.message || 'Gagal menghapus MCP server.', 'error');
+            const r = await mcpApiRequest(`/api/mcp/servers/${encodeURIComponent(srv.id)}`, { method: 'DELETE' });
+            if (!r.ok) {
+              bridge().showToast(r.data?.error || 'Gagal menghapus MCP server.', 'error');
+              return;
             }
+            bridge().showToast('MCP server dihapus.', 'success');
+            if (eco.activeServerDetailId === srv.id) {
+              eco.activeServerDetailId = '';
+              bridge().closeModal('mcp-server-detail-modal');
+            }
+            await loadMcpServers();
           }
         );
       });
 
-      headActions.append(switchLabel, testBtn, editBtn, delBtn);
+      headActions.append(detailBtn, editBtn, delBtn);
       head.append(titleGroup, headActions);
       card.appendChild(head);
 
-      // Discovered tools & per-tool permission gate
-      const tools = Array.isArray(srv.discoveredTools) ? srv.discoveredTools : [];
+      // Compact inline tools preview (first 5 tools)
       const toolsWrap = document.createElement('div');
       toolsWrap.className = 'eco-tools-wrap';
 
       if (tools.length === 0) {
         const emptyTools = document.createElement('div');
         emptyTools.className = 'eco-tools-empty';
-        emptyTools.textContent = 'Belum ada tool ditemukan. Klik "Uji Koneksi" untuk sinkronisasi tools/list dari server.';
+        emptyTools.textContent = srv.status === 'connected_no_tools'
+          ? 'Terhubung, tetapi server ini melaporkan 0 tool.'
+          : 'Belum ada tool ditemukan. Klik "Hubungkan" untuk initialize dan sinkronisasi tools/list.';
         toolsWrap.appendChild(emptyTools);
       } else {
         const toolsHead = document.createElement('div');
@@ -1076,60 +1463,25 @@
         toolsHead.textContent = `Daftar Tool (${tools.length}) & Kebijakan Izin`;
         toolsWrap.appendChild(toolsHead);
 
-        tools.forEach((t) => {
-          const tRow = document.createElement('div');
-          tRow.className = 'eco-tool-row';
-
-          const tInfo = document.createElement('div');
-          tInfo.className = 'eco-tool-info';
-          const tName = document.createElement('div');
-          tName.className = 'eco-tool-name eco-mono';
-          tName.textContent = t.name;
-          const tDesc = document.createElement('div');
-          tDesc.className = 'eco-tool-desc';
-          tDesc.textContent = t.description || 'Tool eksternal MCP';
-          tInfo.append(tName, tDesc);
-
-          const tCtrl = document.createElement('div');
-          tCtrl.className = 'eco-tool-controls';
-
-          const permSel = document.createElement('select');
-          permSel.className = 'eco-tool-perm-select';
-          permSel.setAttribute('aria-label', `Kebijakan izin untuk tool ${t.name}`);
-          [
-            { val: 'ask', label: 'Minta Izin (Ask)' },
-            { val: 'allow', label: 'Izinkan Otomatis (Allow)' },
-            { val: 'deny', label: 'Blokir (Deny)' }
-          ].forEach((optDef) => {
-            const o = document.createElement('option');
-            o.value = optDef.val;
-            o.textContent = optDef.label;
-            permSel.appendChild(o);
-          });
-          permSel.value = srv.toolPermissions?.[t.name] || 'ask';
-          permSel.addEventListener('change', async () => {
-            try {
-              await bridge().apiFetch(`/api/mcp/servers/${encodeURIComponent(srv.id)}`, {
-                method: 'PATCH',
-                body: JSON.stringify({ toolPermissions: { [t.name]: permSel.value } })
-              });
-              bridge().showToast(`Izin tool "${t.name}" diubah ke ${permSel.value}.`, 'success');
-            } catch (err) {
-              bridge().showToast(err.message || 'Gagal memperbarui izin tool.', 'error');
-            }
-          });
-
-          const invokeBtn = document.createElement('button');
-          invokeBtn.type = 'button';
-          invokeBtn.className = 'btn-secondary small';
-          invokeBtn.textContent = 'Test Tool';
-          invokeBtn.setAttribute('aria-label', `Test Tool ${t.name}`);
-          invokeBtn.addEventListener('click', () => openToolTestModal(srv, t));
-
-          tCtrl.append(permSel, invokeBtn);
-          tRow.append(tInfo, tCtrl);
-          toolsWrap.appendChild(tRow);
+        const previewLimit = 5;
+        tools.slice(0, previewLimit).forEach((t) => {
+          toolsWrap.appendChild(buildToolRowElement(srv, t, { showSchemaToggle: false }));
         });
+
+        if (tools.length > previewLimit) {
+          const moreRow = document.createElement('div');
+          moreRow.className = 'eco-tools-more';
+          const moreBtn = document.createElement('button');
+          moreBtn.type = 'button';
+          moreBtn.className = 'btn-secondary small';
+          moreBtn.textContent = `Lihat semua ${tools.length} tool di Detail`;
+          moreBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openMcpServerDetail(srv.id, 'tools');
+          });
+          moreRow.appendChild(moreBtn);
+          toolsWrap.appendChild(moreRow);
+        }
       }
 
       card.appendChild(toolsWrap);
@@ -1137,27 +1489,696 @@
     });
   }
 
-  async function testMcpServerConnection(serverId, btnEl) {
+  async function runMcpServerAction(serverId, action, btnEl = null, loadingLabel = 'Memproses...') {
+    const origText = btnEl ? btnEl.textContent : '';
     if (btnEl) {
       btnEl.disabled = true;
-      btnEl.textContent = 'Menguji...';
+      btnEl.textContent = loadingLabel;
     }
     try {
-      const data = await bridge().apiFetch(`/api/mcp/servers/${encodeURIComponent(serverId)}/test`, {
+      const r = await mcpApiRequest(`/api/mcp/servers/${encodeURIComponent(serverId)}/${action}`, {
         method: 'POST',
-        body: JSON.stringify({})
+        body: {}
       });
-      bridge().showToast(`Terhubung ke MCP server (${data?.tools?.length || 0} tool ditemukan).`, 'success');
+      if (r.data?.server) upsertLocalMcpServer(r.data.server);
+      if (!r.ok) {
+        const msg = r.data?.error || r.data?.statusMessage || `Aksi MCP "${action}" gagal.`;
+        bridge().showToast(msg, 'error');
+      } else {
+        const toolCount = Array.isArray(r.data?.tools) ? r.data.tools.length : 0;
+        const resCount = Array.isArray(r.data?.resources) ? r.data.resources.length : 0;
+        const promptCount = Array.isArray(r.data?.prompts) ? r.data.prompts.length : 0;
+        bridge().showToast(
+          r.data?.statusMessage || `Berhasil (${toolCount} tool, ${resCount} resource, ${promptCount} prompt).`,
+          'success'
+        );
+      }
     } catch (err) {
-      bridge().showToast(err.message || 'Uji koneksi MCP gagal.', 'error');
+      bridge().showToast(err.message || `Aksi MCP "${action}" gagal.`, 'error');
     } finally {
       if (btnEl) {
         btnEl.disabled = false;
-        btnEl.textContent = 'Uji Koneksi';
+        btnEl.textContent = origText;
       }
       await loadMcpServers();
     }
   }
+
+  async function disconnectMcpServerUi(serverId, revokeAuth = false, btnEl = null) {
+    const origText = btnEl ? btnEl.textContent : '';
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = revokeAuth ? 'Mencabut...' : 'Memutus...';
+    }
+    try {
+      const r = await mcpApiRequest(`/api/mcp/servers/${encodeURIComponent(serverId)}/disconnect`, {
+        method: 'POST',
+        body: { revokeAuth: Boolean(revokeAuth) }
+      });
+      if (!r.ok) {
+        bridge().showToast(r.data?.error || 'Gagal memutus koneksi MCP server.', 'error');
+      } else {
+        bridge().showToast(revokeAuth ? 'Koneksi diputus dan token dicabut.' : 'Koneksi MCP server diputus.', 'success');
+      }
+    } catch (err) {
+      bridge().showToast(err.message || 'Gagal memutus koneksi MCP server.', 'error');
+    } finally {
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.textContent = origText;
+      }
+      await loadMcpServers();
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // MCP Server Detail Modal (Tools, Resources, Prompts, Logs, Config)
+  // -------------------------------------------------------------------------
+
+  async function openMcpServerDetail(serverId, initialTab = 'tools') {
+    eco.activeServerDetailId = serverId;
+    eco.activeServerDetailTab = initialTab || 'tools';
+    eco.detailToolSearch = '';
+
+    let srv = findMcpServer(serverId);
+    if (srv) {
+      renderMcpServerDetail(srv);
+      bridge().openModal('mcp-server-detail-modal');
+    }
+
+    const r = await mcpApiRequest(`/api/mcp/servers/${encodeURIComponent(serverId)}`);
+    if (r.ok && r.data?.server) {
+      srv = r.data.server;
+      upsertLocalMcpServer(srv);
+      renderMcpSummaryBar();
+      renderMcpServersList();
+      renderMcpServerDetail(srv);
+      if ($('mcp-server-detail-modal')?.classList.contains('hidden')) {
+        bridge().openModal('mcp-server-detail-modal');
+      }
+    } else if (!srv) {
+      bridge().showToast(r.data?.error || 'Detail MCP server tidak ditemukan.', 'error');
+    }
+  }
+
+  function switchMcpDetailTab(tab) {
+    eco.activeServerDetailTab = tab || 'tools';
+    const srv = findMcpServer(eco.activeServerDetailId);
+    if (srv) renderMcpServerDetail(srv);
+  }
+
+  function renderMcpServerDetail(srv) {
+    const titleEl = $('mcp-detail-title');
+    const subEl = $('mcp-detail-subtitle');
+    const bodyEl = $('mcp-detail-body');
+    const actionsEl = $('mcp-detail-actions');
+    if (!titleEl || !bodyEl || !actionsEl) return;
+
+    const statusMeta = getMcpStatusMeta(srv.status);
+    titleEl.textContent = srv.name || 'Detail MCP Server';
+    if (subEl) {
+      subEl.textContent = `${statusMeta.label} · ${MCP_TRANSPORT_LABELS[srv.transport] || srv.transport} · ${MCP_AUTH_LABELS[srv.authType] || srv.authType}`;
+    }
+
+    const tools = Array.isArray(srv.discoveredTools) ? srv.discoveredTools : [];
+    const resources = Array.isArray(srv.discoveredResources) ? srv.discoveredResources : [];
+    const prompts = Array.isArray(srv.discoveredPrompts) ? srv.discoveredPrompts : [];
+    const logs = Array.isArray(srv.errorLog) ? srv.errorLog : [];
+
+    const tabLabels = {
+      tools: `Tools (${tools.length})`,
+      resources: `Resources (${resources.length})`,
+      prompts: `Prompts (${prompts.length})`,
+      logs: `Log Error (${logs.length})`,
+      config: 'Konfigurasi'
+    };
+    document.querySelectorAll('#mcp-detail-tabs .eco-mcp-detail-tab').forEach((btn) => {
+      const t = btn.getAttribute('data-mcp-detail-tab');
+      const active = t === eco.activeServerDetailTab;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      if (tabLabels[t]) btn.textContent = tabLabels[t];
+    });
+
+    bodyEl.innerHTML = '';
+
+    if (eco.activeServerDetailTab === 'tools') {
+      const bar = document.createElement('div');
+      bar.className = 'eco-mcp-perm-bar';
+
+      const searchInput = document.createElement('input');
+      searchInput.type = 'search';
+      searchInput.className = 'search-input';
+      searchInput.placeholder = 'Cari nama atau deskripsi tool...';
+      searchInput.value = eco.detailToolSearch || '';
+      searchInput.setAttribute('aria-label', 'Cari tool MCP');
+
+      const defWrap = document.createElement('label');
+      defWrap.className = 'eco-mcp-inline-field';
+      const defSpan = document.createElement('span');
+      defSpan.textContent = 'Izin Default:';
+      const defSel = document.createElement('select');
+      defSel.className = 'eco-tool-perm-select';
+      [
+        { val: 'ask', label: 'Ask (Minta Izin)' },
+        { val: 'allow', label: 'Allow (Otomatis)' },
+        { val: 'deny', label: 'Deny (Blokir)' }
+      ].forEach((o) => {
+        const opt = document.createElement('option');
+        opt.value = o.val;
+        opt.textContent = o.label;
+        defSel.appendChild(opt);
+      });
+      defSel.value = srv.defaultPermission || 'ask';
+      defSel.addEventListener('change', async () => {
+        const r = await mcpApiRequest(`/api/mcp/servers/${encodeURIComponent(srv.id)}`, {
+          method: 'PATCH',
+          body: { defaultPermission: defSel.value }
+        });
+        if (!r.ok) {
+          defSel.value = srv.defaultPermission || 'ask';
+          bridge().showToast(r.data?.error || 'Gagal memperbarui izin default.', 'error');
+          return;
+        }
+        if (r.data?.server) upsertLocalMcpServer(r.data.server);
+        bridge().showToast(`Izin default diubah ke ${defSel.value.toUpperCase()}.`, 'success');
+        renderMcpServersList();
+        refreshActiveDetailIfOpen();
+      });
+      defWrap.append(defSpan, defSel);
+      bar.append(searchInput, defWrap);
+      bodyEl.appendChild(bar);
+
+      const listWrap = document.createElement('div');
+      listWrap.className = 'eco-form-stack';
+      const renderFiltered = () => {
+        listWrap.innerHTML = '';
+        const q = String(eco.detailToolSearch || '').trim().toLowerCase();
+        const filtered = q
+          ? tools.filter((t) => `${t.name || ''} ${t.description || ''}`.toLowerCase().includes(q))
+          : tools;
+        if (!filtered.length) {
+          listWrap.innerHTML = `<div class="eco-empty">${tools.length ? 'Tidak ada tool yang cocok dengan pencarian.' : 'Belum ada tool ditemukan. Klik "Sync" atau "Hubungkan".'}</div>`;
+          return;
+        }
+        filtered.forEach((t) => listWrap.appendChild(buildToolRowElement(srv, t, { showSchemaToggle: true })));
+      };
+      searchInput.addEventListener('input', () => {
+        eco.detailToolSearch = searchInput.value;
+        renderFiltered();
+      });
+      renderFiltered();
+      bodyEl.appendChild(listWrap);
+    } else if (eco.activeServerDetailTab === 'resources') {
+      if (!resources.length) {
+        bodyEl.innerHTML = '<div class="eco-empty">Server ini belum melaporkan resource MCP (resources/list kosong atau tidak didukung).</div>';
+      } else {
+        resources.forEach((resItem) => {
+          const row = document.createElement('div');
+          row.className = 'eco-tool-row eco-mcp-stack-row';
+          const top = document.createElement('div');
+          top.className = 'eco-mcp-row-top';
+          const info = document.createElement('div');
+          info.className = 'eco-tool-info';
+          const nameEl = document.createElement('div');
+          nameEl.className = 'eco-tool-name eco-mono';
+          nameEl.textContent = resItem.name || resItem.uri || 'Resource';
+          const uriEl = document.createElement('div');
+          uriEl.className = 'eco-tool-desc eco-mono';
+          uriEl.textContent = [resItem.uri || '', resItem.mimeType || ''].filter(Boolean).join(' · ');
+          info.append(nameEl, uriEl);
+          if (resItem.description) {
+            const desc = document.createElement('div');
+            desc.className = 'eco-tool-desc';
+            desc.textContent = resItem.description;
+            info.appendChild(desc);
+          }
+
+          const readBtn = document.createElement('button');
+          readBtn.type = 'button';
+          readBtn.className = 'btn-secondary small';
+          readBtn.textContent = 'Baca';
+          const preview = document.createElement('pre');
+          preview.className = 'eco-mcp-preview-pre hidden';
+
+          readBtn.addEventListener('click', async () => {
+            readBtn.disabled = true;
+            readBtn.textContent = 'Membaca...';
+            const r = await mcpApiRequest(`/api/mcp/servers/${encodeURIComponent(srv.id)}/resources/read`, {
+              method: 'POST',
+              body: { uri: resItem.uri }
+            });
+            readBtn.disabled = false;
+            readBtn.textContent = 'Baca';
+            preview.classList.remove('hidden');
+            if (!r.ok) {
+              preview.textContent = r.data?.error || 'Gagal membaca resource.';
+              bridge().showToast(r.data?.error || 'Gagal membaca resource.', 'error');
+            } else {
+              preview.textContent = JSON.stringify(r.data?.contents ?? r.data, null, 2);
+            }
+          });
+
+          top.append(info, readBtn);
+          row.append(top, preview);
+          bodyEl.appendChild(row);
+        });
+      }
+    } else if (eco.activeServerDetailTab === 'prompts') {
+      if (!prompts.length) {
+        bodyEl.innerHTML = '<div class="eco-empty">Server ini belum melaporkan prompt MCP (prompts/list kosong atau tidak didukung).</div>';
+      } else {
+        prompts.forEach((pItem) => {
+          const row = document.createElement('div');
+          row.className = 'eco-tool-row eco-mcp-stack-row';
+          const top = document.createElement('div');
+          top.className = 'eco-mcp-row-top';
+          const info = document.createElement('div');
+          info.className = 'eco-tool-info';
+          const nameEl = document.createElement('div');
+          nameEl.className = 'eco-tool-name eco-mono';
+          nameEl.textContent = pItem.name || 'Prompt';
+          const desc = document.createElement('div');
+          desc.className = 'eco-tool-desc';
+          desc.textContent = pItem.description || 'Prompt template MCP';
+          info.append(nameEl, desc);
+
+          const getBtn = document.createElement('button');
+          getBtn.type = 'button';
+          getBtn.className = 'btn-secondary small';
+          getBtn.textContent = 'Ambil Prompt';
+          top.append(info, getBtn);
+          row.appendChild(top);
+
+          const argInputs = {};
+          const pArgs = Array.isArray(pItem.arguments) ? pItem.arguments : [];
+          if (pArgs.length) {
+            const argsWrap = document.createElement('div');
+            argsWrap.className = 'eco-form-grid';
+            pArgs.forEach((argDef) => {
+              const lbl = document.createElement('label');
+              lbl.className = 'eco-field';
+              const sp = document.createElement('span');
+              sp.textContent = `${argDef.name || 'arg'}${argDef.required ? ' *' : ''}`;
+              const inp = document.createElement('input');
+              inp.type = 'text';
+              inp.className = 'search-input eco-mono';
+              inp.placeholder = argDef.description || argDef.name || '';
+              argInputs[argDef.name] = inp;
+              lbl.append(sp, inp);
+              argsWrap.appendChild(lbl);
+            });
+            row.appendChild(argsWrap);
+          }
+
+          const preview = document.createElement('pre');
+          preview.className = 'eco-mcp-preview-pre hidden';
+          row.appendChild(preview);
+
+          getBtn.addEventListener('click', async () => {
+            const argsPayload = {};
+            for (const [k, inp] of Object.entries(argInputs)) {
+              if (k && inp.value !== '') argsPayload[k] = inp.value;
+            }
+            getBtn.disabled = true;
+            getBtn.textContent = 'Mengambil...';
+            const r = await mcpApiRequest(`/api/mcp/servers/${encodeURIComponent(srv.id)}/prompts/${encodeURIComponent(pItem.name)}/get`, {
+              method: 'POST',
+              body: { args: argsPayload }
+            });
+            getBtn.disabled = false;
+            getBtn.textContent = 'Ambil Prompt';
+            preview.classList.remove('hidden');
+            if (!r.ok) {
+              preview.textContent = r.data?.error || 'Gagal mengambil prompt.';
+              bridge().showToast(r.data?.error || 'Gagal mengambil prompt.', 'error');
+            } else {
+              preview.textContent = JSON.stringify({
+                description: r.data?.description || '',
+                messages: r.data?.messages || []
+              }, null, 2);
+            }
+          });
+
+          bodyEl.appendChild(row);
+        });
+      }
+    } else if (eco.activeServerDetailTab === 'logs') {
+      if (!logs.length) {
+        bodyEl.innerHTML = '<div class="eco-empty">Tidak ada catatan error untuk server ini.</div>';
+      } else {
+        const logActions = document.createElement('div');
+        logActions.className = 'eco-mcp-inline-actions';
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'btn-secondary small';
+        clearBtn.textContent = 'Bersihkan Log';
+        clearBtn.addEventListener('click', async () => {
+          clearBtn.disabled = true;
+          const r = await mcpApiRequest(`/api/mcp/servers/${encodeURIComponent(srv.id)}`, {
+            method: 'PATCH',
+            body: { clearErrorLog: true }
+          });
+          clearBtn.disabled = false;
+          if (!r.ok) {
+            bridge().showToast(r.data?.error || 'Gagal membersihkan log.', 'error');
+            return;
+          }
+          if (r.data?.server) upsertLocalMcpServer(r.data.server);
+          bridge().showToast('Log error dibersihkan.', 'success');
+          renderMcpServersList();
+          refreshActiveDetailIfOpen();
+        });
+        logActions.appendChild(clearBtn);
+        bodyEl.appendChild(logActions);
+
+        const list = document.createElement('div');
+        list.className = 'eco-mcp-log-list';
+        logs.forEach((entry) => {
+          const item = document.createElement('div');
+          item.className = 'eco-mcp-log-item';
+          const meta = document.createElement('div');
+          meta.className = 'eco-mcp-log-meta eco-mono';
+          meta.textContent = [
+            formatMcpTimestamp(entry.at),
+            entry.code || 'mcp_error',
+            entry.status ? `HTTP ${entry.status}` : ''
+          ].filter(Boolean).join(' · ');
+          const msg = document.createElement('div');
+          msg.className = 'eco-mcp-log-msg';
+          msg.textContent = entry.message || '';
+          item.append(meta, msg);
+          list.appendChild(item);
+        });
+        bodyEl.appendChild(list);
+      }
+    } else if (eco.activeServerDetailTab === 'config') {
+      const grid = document.createElement('div');
+      grid.className = 'eco-mcp-detail-grid';
+      const addKv = (label, value, mono = false) => {
+        const box = document.createElement('div');
+        box.className = 'eco-mcp-detail-kv';
+        const k = document.createElement('span');
+        k.className = 'eco-mcp-detail-k';
+        k.textContent = label;
+        const v = document.createElement('div');
+        v.className = `eco-mcp-detail-v${mono ? ' eco-mono' : ''}`;
+        v.textContent = value || '—';
+        box.append(k, v);
+        grid.appendChild(box);
+      };
+
+      addKv('ID Server', srv.id, true);
+      addKv('Status', statusMeta.label);
+      addKv('Transport', MCP_TRANSPORT_LABELS[srv.transport] || srv.transport);
+      addKv('Protokol MCP', srv.protocolVersion || '—', true);
+      addKv('Server Info', srv.serverInfo?.name ? `${srv.serverInfo.name}${srv.serverInfo.version ? ` v${srv.serverInfo.version}` : ''}` : '—');
+      addKv('Sesi Aktif', srv.hasSession ? `Ya (${srv.sessionHint || '••••'})` : 'Tidak', true);
+      if (srv.transport === 'stdio') {
+        addKv('Command', `${srv.command || ''} ${(srv.args || []).join(' ')}`.trim(), true);
+      } else {
+        addKv('Endpoint URL', srv.endpointUrl || '—', true);
+        if (srv.gatewayTarget) addKv('Gateway Target', srv.gatewayTarget, true);
+      }
+      addKv('Autentikasi', `${MCP_AUTH_LABELS[srv.authType] || srv.authType} (${srv.auth?.state || 'none'})`);
+      addKv('Terakhir Terhubung', formatMcpTimestamp(srv.lastConnectedAt));
+      addKv('Terakhir Sync', formatMcpTimestamp(srv.lastSyncedAt));
+      addKv('Header Tambahan', (srv.configuredHeaders || []).map((h) => h.key).join(', ') || 'Tidak ada', true);
+      addKv('Env Vars', (srv.configuredEnvKeys || []).map((e) => e.key).join(', ') || 'Tidak ada', true);
+      bodyEl.appendChild(grid);
+
+      if (srv.authType === 'oauth2' || (srv.authType === 'custom' && srv.auth?.mode === 'token_exchange')) {
+        const oauthBox = document.createElement('div');
+        oauthBox.className = 'eco-mcp-oauth-box';
+        const heading = document.createElement('strong');
+        heading.textContent = srv.authType === 'oauth2' ? 'Kontrol OAuth 2.0' : 'Kontrol Token Exchange';
+        const info = document.createElement('p');
+        info.className = 'eco-field-hint';
+        if (srv.authType === 'oauth2') {
+          const parts = [
+            `Grant: ${srv.auth?.grantType || 'authorization_code'}`,
+            `Client ID: ${srv.auth?.clientId || 'belum diisi'}`,
+            `Client Secret: ${srv.auth?.hasClientSecret ? 'tersimpan (terenkripsi)' : 'tidak ada'}`,
+            `Access Token: ${srv.auth?.hasAccessToken ? (srv.auth?.tokenExpired ? 'kedaluwarsa' : 'aktif') : 'belum ada'}`,
+            `Refresh Token: ${srv.auth?.hasRefreshToken ? 'tersedia' : 'tidak ada'}`
+          ];
+          if (srv.auth?.expiresAt) parts.push(`Exp: ${formatMcpTimestamp(srv.auth.expiresAt)}`);
+          info.textContent = parts.join(' · ');
+        } else {
+          info.textContent = `Access Token: ${srv.auth?.hasAccessToken ? (srv.auth?.tokenExpired ? 'kedaluwarsa' : 'aktif') : 'belum ada'}${srv.auth?.expiresAt ? ` · Exp: ${formatMcpTimestamp(srv.auth.expiresAt)}` : ''}`;
+        }
+
+        const btnRow = document.createElement('div');
+        btnRow.className = 'eco-mcp-inline-actions';
+        if (srv.authType === 'oauth2') {
+          const discBtn = document.createElement('button');
+          discBtn.type = 'button';
+          discBtn.className = 'btn-secondary small';
+          discBtn.textContent = 'Auto-Discover OAuth';
+          discBtn.addEventListener('click', async () => {
+            discBtn.disabled = true;
+            const r = await mcpApiRequest(`/api/mcp/servers/${encodeURIComponent(srv.id)}/oauth/discover`, {
+              method: 'POST',
+              body: { applyToServer: true }
+            });
+            discBtn.disabled = false;
+            if (!r.ok) {
+              bridge().showToast(r.data?.error || 'Auto-discover OAuth gagal.', 'error');
+              return;
+            }
+            if (r.data?.server) upsertLocalMcpServer(r.data.server);
+            bridge().showToast('Metadata OAuth ditemukan dan diterapkan.', 'success');
+            renderMcpServersList();
+            refreshActiveDetailIfOpen();
+          });
+          btnRow.appendChild(discBtn);
+
+          const regBtn = document.createElement('button');
+          regBtn.type = 'button';
+          regBtn.className = 'btn-secondary small';
+          regBtn.textContent = 'Daftar Client (DCR)';
+          regBtn.addEventListener('click', async () => {
+            regBtn.disabled = true;
+            const r = await mcpApiRequest(`/api/mcp/servers/${encodeURIComponent(srv.id)}/oauth/register`, {
+              method: 'POST',
+              body: {}
+            });
+            regBtn.disabled = false;
+            if (!r.ok) {
+              bridge().showToast(r.data?.error || 'Dynamic Client Registration gagal.', 'error');
+              return;
+            }
+            if (r.data?.server) upsertLocalMcpServer(r.data.server);
+            bridge().showToast(`Client OAuth terdaftar (${r.data?.clientId || ''}).`, 'success');
+            renderMcpServersList();
+            refreshActiveDetailIfOpen();
+          });
+          btnRow.appendChild(regBtn);
+
+          if (srv.auth?.grantType !== 'client_credentials') {
+            const connOauthBtn = document.createElement('button');
+            connOauthBtn.type = 'button';
+            connOauthBtn.className = 'btn-primary small';
+            connOauthBtn.textContent = srv.auth?.hasAccessToken ? 'Otorisasi Ulang OAuth' : 'Hubungkan OAuth';
+            connOauthBtn.addEventListener('click', () => startMcpOAuthFlow(srv.id, connOauthBtn));
+            btnRow.appendChild(connOauthBtn);
+          }
+        }
+
+        const refreshTokBtn = document.createElement('button');
+        refreshTokBtn.type = 'button';
+        refreshTokBtn.className = 'btn-secondary small';
+        refreshTokBtn.textContent = 'Refresh Token';
+        refreshTokBtn.addEventListener('click', async () => {
+          refreshTokBtn.disabled = true;
+          const r = await mcpApiRequest(`/api/mcp/servers/${encodeURIComponent(srv.id)}/oauth/refresh`, {
+            method: 'POST',
+            body: {}
+          });
+          refreshTokBtn.disabled = false;
+          if (!r.ok) {
+            bridge().showToast(r.data?.error || 'Refresh token gagal.', 'error');
+          } else {
+            bridge().showToast('Token berhasil diperbarui.', 'success');
+          }
+          await loadMcpServers();
+        });
+        btnRow.appendChild(refreshTokBtn);
+
+        const revokeBtn = document.createElement('button');
+        revokeBtn.type = 'button';
+        revokeBtn.className = 'btn-danger small';
+        revokeBtn.textContent = 'Cabut Token & Putuskan';
+        revokeBtn.addEventListener('click', () => disconnectMcpServerUi(srv.id, true, revokeBtn));
+        btnRow.appendChild(revokeBtn);
+
+        oauthBox.append(heading, info, btnRow);
+        bodyEl.appendChild(oauthBox);
+      }
+    }
+
+    // Footer actions
+    actionsEl.innerHTML = '';
+    const testBtn = document.createElement('button');
+    testBtn.type = 'button';
+    testBtn.className = 'btn-secondary small';
+    testBtn.textContent = 'Uji Koneksi';
+    testBtn.addEventListener('click', () => runMcpServerAction(srv.id, 'test', testBtn, 'Menguji...'));
+
+    const syncBtn = document.createElement('button');
+    syncBtn.type = 'button';
+    syncBtn.className = 'btn-secondary small';
+    syncBtn.textContent = 'Sync Tools';
+    syncBtn.addEventListener('click', () => runMcpServerAction(srv.id, 'sync', syncBtn, 'Menyinkronkan...'));
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'btn-secondary small';
+    editBtn.textContent = 'Edit';
+    editBtn.addEventListener('click', () => {
+      bridge().closeModal('mcp-server-detail-modal');
+      openMcpServerModal(srv);
+    });
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'btn-primary small modal-close';
+    closeBtn.setAttribute('data-close', 'mcp-server-detail-modal');
+    closeBtn.textContent = 'Tutup';
+    closeBtn.addEventListener('click', () => bridge().closeModal('mcp-server-detail-modal'));
+
+    actionsEl.append(testBtn, syncBtn, editBtn, closeBtn);
+  }
+
+  // -------------------------------------------------------------------------
+  // OAuth 2.0 Popup / External Flow
+  // -------------------------------------------------------------------------
+
+  function stopMcpOAuthPolling() {
+    if (eco.oauthPollTimer) {
+      clearInterval(eco.oauthPollTimer);
+      eco.oauthPollTimer = null;
+    }
+  }
+
+  function isTrustedMcpOAuthOrigin(origin) {
+    if (!origin) return false;
+    if (origin === window.location.origin) return true;
+    try {
+      const apiOrigin = new URL(bridge()?.apiUrl?.('') || window.location.origin, window.location.origin).origin;
+      if (origin === apiOrigin) return true;
+    } catch {}
+    return false;
+  }
+
+  function handleMcpOAuthMessage(event) {
+    const data = event?.data;
+    if (!data || typeof data !== 'object' || data.source !== 'ocong-mcp-oauth') return;
+    if (data.type !== 'MCP_OAUTH_SUCCESS' && data.type !== 'MCP_OAUTH_ERROR') return;
+    if (!isTrustedMcpOAuthOrigin(event.origin)) return;
+    if (!eco.oauthPopup || event.source !== eco.oauthPopup) return;
+
+    stopMcpOAuthPolling();
+    try { eco.oauthPopup.close(); } catch {}
+    eco.oauthPopup = null;
+
+    if (data.type === 'MCP_OAUTH_SUCCESS' && data.ok !== false) {
+      const label = data.serverName ? ` "${data.serverName}"` : '';
+      const suffix = data.connected ? ' dan terhubung.' : ' (klik Hubungkan untuk sync tool).';
+      bridge()?.showToast?.(`Otorisasi OAuth MCP${label} berhasil${suffix}`, 'success');
+      if (data.warning) bridge()?.showToast?.(String(data.warning), 'info');
+    } else {
+      bridge()?.showToast?.(String(data.error || 'Otorisasi OAuth MCP gagal.'), 'error');
+    }
+    loadMcpServers();
+  }
+
+  async function startMcpOAuthFlow(serverId, btnEl = null) {
+    const isAndroid = Boolean(window.OcongHybrid?.isNative?.());
+    let popup = null;
+    if (!isAndroid) {
+      try {
+        popup = window.open('about:blank', 'ocong_mcp_oauth', 'width=560,height=700,resizable=yes,scrollbars=yes');
+      } catch {
+        popup = null;
+      }
+    }
+
+    const origText = btnEl ? btnEl.textContent : '';
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = 'Membuka OAuth...';
+    }
+
+    try {
+      const r = await mcpApiRequest(`/api/mcp/servers/${encodeURIComponent(serverId)}/oauth/start`, {
+        method: 'POST',
+        credentials: 'include',
+        body: {
+          clientOrigin: window.location.origin,
+          platform: isAndroid ? 'android' : 'web'
+        }
+      });
+
+      if (!r.ok || !r.data?.url) {
+        if (popup && !popup.closed) popup.close();
+        bridge().showToast(r.data?.error || 'Gagal memulai alur OAuth MCP.', 'error');
+        return;
+      }
+
+      let parsedAuthUrl = null;
+      try {
+        parsedAuthUrl = new URL(String(r.data.url));
+      } catch {
+        parsedAuthUrl = null;
+      }
+      const allowedProto = parsedAuthUrl && (
+        parsedAuthUrl.protocol === 'https:' ||
+        (parsedAuthUrl.protocol === 'http:' && isLocalLoopbackHostname(parsedAuthUrl.hostname))
+      );
+      if (!allowedProto) {
+        if (popup && !popup.closed) popup.close();
+        bridge().showToast('URL otorisasi OAuth tidak valid atau tidak aman.', 'error');
+        return;
+      }
+
+      if (isAndroid && window.OcongHybrid?.app?.openExternalUrl) {
+        await window.OcongHybrid.app.openExternalUrl(parsedAuthUrl.toString());
+        bridge().showToast('Selesaikan otorisasi OAuth di browser lalu kembali ke aplikasi.', 'info');
+        return;
+      }
+
+      if (!popup || popup.closed) {
+        bridge().showToast('Popup OAuth diblokir oleh browser. Izinkan popup untuk situs ini lalu coba lagi.', 'error');
+        return;
+      }
+
+      eco.oauthPopup = popup;
+      popup.location.replace(parsedAuthUrl.toString());
+      popup.focus?.();
+
+      stopMcpOAuthPolling();
+      eco.oauthPollTimer = setInterval(() => {
+        if (!eco.oauthPopup || eco.oauthPopup.closed) {
+          stopMcpOAuthPolling();
+          eco.oauthPopup = null;
+          loadMcpServers();
+        }
+      }, 400);
+    } catch (err) {
+      if (popup && !popup.closed) popup.close();
+      bridge().showToast(err.message || 'Gagal memulai alur OAuth MCP.', 'error');
+    } finally {
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.textContent = origText;
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Add / Edit MCP Server Modal
+  // -------------------------------------------------------------------------
 
   function appendKvRow(containerId, key = '', value = '', isMasked = false) {
     const container = $(containerId);
@@ -1168,12 +2189,13 @@
     const keyInput = document.createElement('input');
     keyInput.type = 'text';
     keyInput.className = 'search-input eco-mono';
-    keyInput.placeholder = containerId.includes('headers') ? 'Authorization' : 'API_TOKEN';
+    keyInput.placeholder = containerId.includes('header') ? 'X-Custom-Header' : 'API_TOKEN';
     keyInput.value = key;
 
     const valInput = document.createElement('input');
     valInput.type = isMasked ? 'text' : 'password';
     valInput.className = 'search-input eco-mono';
+    valInput.autocomplete = 'new-password';
     valInput.placeholder = isMasked ? '•••••••• (biarkan jika tetap)' : 'Nilai rahasia';
     valInput.value = isMasked ? '••••••••' : value;
     valInput.addEventListener('focus', () => {
@@ -1204,22 +2226,114 @@
     return out;
   }
 
+  function setSecretInputState(id, hasExisting, hint = '', emptyPlaceholder = '') {
+    const inp = $(id);
+    if (!inp) return;
+    if (hasExisting) {
+      inp.type = 'text';
+      inp.value = '••••••••';
+      inp.placeholder = hint ? `${hint} (biarkan jika tetap)` : '•••••••• (biarkan jika tetap)';
+      inp.dataset.hasExisting = '1';
+    } else {
+      inp.type = 'password';
+      inp.value = '';
+      inp.placeholder = emptyPlaceholder;
+      delete inp.dataset.hasExisting;
+    }
+  }
+
   function syncMcpTransportFields() {
     const transport = $('mcp-form-transport')?.value || 'streamable_http';
-    $('mcp-form-http-group')?.classList.toggle('hidden', transport === 'stdio');
-    $('mcp-form-stdio-group')?.classList.toggle('hidden', transport !== 'stdio');
+    const isStdio = transport === 'stdio';
+    const isGateway = transport === 'stdio_gateway';
+    $('mcp-form-http-group')?.classList.toggle('hidden', isStdio);
+    $('mcp-form-gateway-group')?.classList.toggle('hidden', !isGateway);
+    $('mcp-form-stdio-group')?.classList.toggle('hidden', !isStdio);
+    $('mcp-form-auth-section')?.classList.toggle('hidden', isStdio);
+  }
+
+  function syncMcpAuthFields() {
+    const authType = $('mcp-form-auth-type')?.value || 'none';
+    $('mcp-auth-bearer-panel')?.classList.toggle('hidden', authType !== 'bearer');
+    $('mcp-auth-apikey-panel')?.classList.toggle('hidden', authType !== 'api_key');
+    $('mcp-auth-custom-headers-panel')?.classList.toggle('hidden', authType !== 'custom_headers');
+    $('mcp-auth-oauth2-panel')?.classList.toggle('hidden', authType !== 'oauth2');
+    $('mcp-auth-custom-panel')?.classList.toggle('hidden', authType !== 'custom');
+
+    const placement = $('mcp-auth-apikey-placement')?.value || 'header';
+    $('mcp-auth-apikey-header-row')?.classList.toggle('hidden', placement === 'query');
+    $('mcp-auth-apikey-query-row')?.classList.toggle('hidden', placement !== 'query');
+
+    const customMode = $('mcp-auth-custom-mode')?.value || 'static_header';
+    $('mcp-auth-custom-exchange-group')?.classList.toggle('hidden', customMode !== 'token_exchange');
   }
 
   function openMcpServerModal(existingServer = null) {
     const isEdit = Boolean(existingServer && existingServer.id);
+    const auth = existingServer?.auth || {};
     $('mcp-server-modal-title').textContent = isEdit ? `Edit ${existingServer.name}` : 'Tambah MCP Server';
     $('mcp-form-id').value = isEdit ? existingServer.id : '';
-    $('mcp-form-name').value = isEdit ? existingServer.name : '';
-    $('mcp-form-transport').value = isEdit ? (existingServer.transport || 'streamable_http') : 'streamable_http';
+    $('mcp-form-name').value = isEdit ? (existingServer.name || '') : '';
     $('mcp-form-url').value = isEdit ? (existingServer.endpointUrl || '') : '';
+    $('mcp-form-gateway-target').value = isEdit ? (existingServer.gatewayTarget || '') : '';
     $('mcp-form-command').value = isEdit ? (existingServer.command || '') : '';
     $('mcp-form-args').value = isEdit ? (existingServer.args || []).join(' ') : '';
     $('mcp-form-enabled').checked = isEdit ? Boolean(existingServer.enabled) : true;
+
+    const transportSel = $('mcp-form-transport');
+    const desiredTransport = isEdit ? (existingServer.transport || 'streamable_http') : 'streamable_http';
+    bridge().syncSelectOptions?.(
+      transportSel,
+      [
+        { value: 'streamable_http', label: 'Streamable HTTP (Direkomendasikan · Web & Serverless)' },
+        { value: 'sse', label: 'SSE Legacy (Kompatibilitas · Web & Serverless)' },
+        { value: 'stdio_gateway', label: 'stdio Gateway Self-Hosted (Jembatan HTTP ke stdio lokal)' },
+        { value: 'stdio', label: 'Subprocess stdio (Node.js Linux Lokal)' }
+      ],
+      desiredTransport
+    );
+    syncSelectUi('mcp-form-transport', desiredTransport);
+    syncSelectUi('mcp-form-default-perm', isEdit ? (existingServer.defaultPermission || 'ask') : 'ask');
+    syncSelectUi('mcp-form-auth-type', isEdit ? (existingServer.authType || 'none') : 'none');
+
+    // Auth panels reset / hydrate
+    setSecretInputState('mcp-auth-bearer-token', Boolean(isEdit && auth.type === 'bearer' && auth.hasToken), auth.tokenHint || '', 'Masukkan token tanpa awalan Bearer');
+    setSecretInputState('mcp-auth-apikey-value', Boolean(isEdit && auth.type === 'api_key' && auth.hasApiKey), auth.apiKeyHint || '', 'Masukkan API Key');
+    syncSelectUi('mcp-auth-apikey-placement', (isEdit && auth.type === 'api_key' && auth.placement) || 'header');
+    $('mcp-auth-apikey-header').value = (isEdit && auth.type === 'api_key' && auth.headerName) || 'X-API-Key';
+    $('mcp-auth-apikey-prefix').value = (isEdit && auth.type === 'api_key' && auth.prefix) || '';
+    $('mcp-auth-apikey-query').value = (isEdit && auth.type === 'api_key' && auth.queryParamName) || 'api_key';
+
+    const authHeadersList = $('mcp-auth-headers-list');
+    if (authHeadersList) authHeadersList.innerHTML = '';
+    if (isEdit && auth.type === 'custom_headers' && Array.isArray(auth.headerKeys)) {
+      auth.headerKeys.forEach((h) => appendKvRow('mcp-auth-headers-list', h.key, h.masked, true));
+    }
+
+    $('mcp-oauth-callback-url').value = getDefaultOAuthCallbackUrl();
+    syncSelectUi('mcp-oauth-grant-type', (isEdit && auth.type === 'oauth2' && auth.grantType) || 'authorization_code');
+    syncSelectUi('mcp-oauth-token-auth-method', (isEdit && auth.type === 'oauth2' && auth.tokenAuthMethod) || 'client_secret_post');
+    $('mcp-oauth-auth-url').value = (isEdit && auth.type === 'oauth2' && auth.authorizationUrl) || '';
+    $('mcp-oauth-token-url').value = (isEdit && auth.type === 'oauth2' && auth.tokenUrl) || '';
+    $('mcp-oauth-reg-url').value = (isEdit && auth.type === 'oauth2' && auth.registrationUrl) || '';
+    $('mcp-oauth-rev-url').value = (isEdit && auth.type === 'oauth2' && auth.revocationUrl) || '';
+    $('mcp-oauth-client-id').value = (isEdit && auth.type === 'oauth2' && auth.clientId) || '';
+    setSecretInputState('mcp-oauth-client-secret', Boolean(isEdit && auth.type === 'oauth2' && auth.hasClientSecret), auth.clientSecretHint || '', 'client_secret');
+    $('mcp-oauth-scopes').value = (isEdit && auth.type === 'oauth2' && auth.scopes) || '';
+    $('mcp-oauth-resource').value = (isEdit && auth.type === 'oauth2' && auth.resource) || '';
+    $('mcp-oauth-use-pkce').checked = !(isEdit && auth.type === 'oauth2' && auth.usePkce === false);
+
+    syncSelectUi('mcp-auth-custom-mode', (isEdit && auth.type === 'custom' && auth.mode) || 'static_header');
+    $('mcp-auth-custom-header-name').value = (isEdit && auth.type === 'custom' && auth.headerName) || 'Authorization';
+    $('mcp-auth-custom-template').value = (isEdit && auth.type === 'custom' && auth.valueTemplate) || 'Bearer {{token}}';
+    setSecretInputState('mcp-auth-custom-token', Boolean(isEdit && auth.type === 'custom' && auth.hasToken), '', 'Opsional');
+    setSecretInputState('mcp-auth-custom-secret', Boolean(isEdit && auth.type === 'custom' && auth.hasSecret), '', 'Opsional');
+    $('mcp-auth-custom-exchange-url').value = (isEdit && auth.type === 'custom' && auth.exchangeUrl) || '';
+    syncSelectUi('mcp-auth-custom-exchange-method', (isEdit && auth.type === 'custom' && auth.exchangeMethod) || 'POST');
+    syncSelectUi('mcp-auth-custom-exchange-ct', (isEdit && auth.type === 'custom' && auth.exchangeContentType) || 'json');
+    $('mcp-auth-custom-exchange-body').value = '';
+    $('mcp-auth-custom-token-path').value = (isEdit && auth.type === 'custom' && auth.tokenJsonPath) || 'access_token';
+    $('mcp-auth-custom-expires-path').value = (isEdit && auth.type === 'custom' && auth.expiresInJsonPath) || 'expires_in';
 
     const headersList = $('mcp-headers-list');
     const envList = $('mcp-env-list');
@@ -1231,31 +2345,185 @@
       (existingServer.configuredEnvKeys || []).forEach((e) => appendKvRow('mcp-env-list', e.key, e.masked, true));
     }
 
-    const transportSel = $('mcp-form-transport');
-    const desiredTransport = isEdit ? (existingServer.transport || 'streamable_http') : 'streamable_http';
-    bridge().syncSelectOptions?.(
-      transportSel,
-      [
-        { value: 'streamable_http', label: 'Streamable HTTP (Direkomendasikan · Web & Serverless)' },
-        { value: 'stdio', label: 'Subprocess stdio (Node.js Linux Lokal)' }
-      ],
-      desiredTransport
-    );
-    transportSel?._ocongSyncUi?.();
     syncMcpTransportFields();
+    syncMcpAuthFields();
     bridge().openModal('mcp-server-modal');
+  }
+
+  function buildAuthConfigFromForm(authType, isEdit) {
+    if (authType === 'bearer') {
+      return { token: String($('mcp-auth-bearer-token')?.value || '').trim() };
+    }
+    if (authType === 'api_key') {
+      return {
+        apiKey: String($('mcp-auth-apikey-value')?.value || '').trim(),
+        placement: $('mcp-auth-apikey-placement')?.value === 'query' ? 'query' : 'header',
+        headerName: String($('mcp-auth-apikey-header')?.value || 'X-API-Key').trim(),
+        prefix: String($('mcp-auth-apikey-prefix')?.value || '').trim(),
+        queryParamName: String($('mcp-auth-apikey-query')?.value || 'api_key').trim()
+      };
+    }
+    if (authType === 'custom_headers') {
+      return { headers: collectKvObject('mcp-auth-headers-list') };
+    }
+    if (authType === 'oauth2') {
+      return {
+        grantType: $('mcp-oauth-grant-type')?.value === 'client_credentials' ? 'client_credentials' : 'authorization_code',
+        tokenAuthMethod: $('mcp-oauth-token-auth-method')?.value || 'client_secret_post',
+        authorizationUrl: String($('mcp-oauth-auth-url')?.value || '').trim(),
+        tokenUrl: String($('mcp-oauth-token-url')?.value || '').trim(),
+        registrationUrl: String($('mcp-oauth-reg-url')?.value || '').trim(),
+        revocationUrl: String($('mcp-oauth-rev-url')?.value || '').trim(),
+        clientId: String($('mcp-oauth-client-id')?.value || '').trim(),
+        clientSecret: String($('mcp-oauth-client-secret')?.value || '').trim(),
+        scopes: String($('mcp-oauth-scopes')?.value || '').trim(),
+        resource: String($('mcp-oauth-resource')?.value || '').trim(),
+        usePkce: Boolean($('mcp-oauth-use-pkce')?.checked)
+      };
+    }
+    if (authType === 'custom') {
+      const mode = $('mcp-auth-custom-mode')?.value === 'token_exchange' ? 'token_exchange' : 'static_header';
+      const cfg = {
+        mode,
+        headerName: String($('mcp-auth-custom-header-name')?.value || 'Authorization').trim(),
+        valueTemplate: String($('mcp-auth-custom-template')?.value || 'Bearer {{token}}').trim(),
+        token: String($('mcp-auth-custom-token')?.value || '').trim(),
+        secret: String($('mcp-auth-custom-secret')?.value || '').trim(),
+        exchangeUrl: String($('mcp-auth-custom-exchange-url')?.value || '').trim(),
+        exchangeMethod: $('mcp-auth-custom-exchange-method')?.value === 'GET' ? 'GET' : 'POST',
+        exchangeContentType: $('mcp-auth-custom-exchange-ct')?.value === 'form' ? 'form' : 'json',
+        tokenJsonPath: String($('mcp-auth-custom-token-path')?.value || 'access_token').trim(),
+        expiresInJsonPath: String($('mcp-auth-custom-expires-path')?.value || 'expires_in').trim()
+      };
+      const rawBody = String($('mcp-auth-custom-exchange-body')?.value || '').trim();
+      if (rawBody) {
+        let parsed = null;
+        try {
+          parsed = JSON.parse(rawBody);
+        } catch {
+          throw new Error('Exchange Body JSON tidak valid.');
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('Exchange Body harus berupa objek JSON.');
+        }
+        cfg.exchangeBody = parsed;
+      } else if (!isEdit && mode === 'token_exchange') {
+        cfg.exchangeBody = {};
+      }
+      return cfg;
+    }
+    return {};
+  }
+
+  async function discoverOAuthInForm() {
+    const id = String($('mcp-form-id')?.value || '').trim();
+    const endpointUrl = String($('mcp-form-url')?.value || '').trim();
+    if (!endpointUrl) {
+      bridge().showToast('Isi Endpoint URL MCP terlebih dahulu untuk auto-discover OAuth.', 'error');
+      return;
+    }
+    const btn = $('mcp-oauth-discover-btn');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Mencari metadata...';
+    }
+    try {
+      const path = id ? `/api/mcp/servers/${encodeURIComponent(id)}/oauth/discover` : '/api/mcp/oauth/discover';
+      const r = await mcpApiRequest(path, {
+        method: 'POST',
+        body: id ? { endpointUrl, applyToServer: false } : { endpointUrl }
+      });
+      if (!r.ok || !r.data?.metadata) {
+        bridge().showToast(r.data?.error || 'Metadata OAuth tidak ditemukan di server tersebut.', 'error');
+        return;
+      }
+      const m = r.data.metadata;
+      if (m.authorizationUrl) $('mcp-oauth-auth-url').value = m.authorizationUrl;
+      if (m.tokenUrl) $('mcp-oauth-token-url').value = m.tokenUrl;
+      if (m.registrationUrl) $('mcp-oauth-reg-url').value = m.registrationUrl;
+      if (m.revocationUrl) $('mcp-oauth-rev-url').value = m.revocationUrl;
+      if (m.resource) $('mcp-oauth-resource').value = m.resource;
+      if (!$('mcp-oauth-scopes').value.trim()) {
+        const scopes = m.wwwAuthenticateScope || (Array.isArray(m.scopesSupported) ? m.scopesSupported.join(' ') : '');
+        if (scopes) $('mcp-oauth-scopes').value = scopes;
+      }
+      bridge().showToast('Metadata OAuth berhasil ditemukan dan diisikan ke form.', 'success');
+    } catch (err) {
+      bridge().showToast(err.message || 'Gagal menjalankan auto-discover OAuth.', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Auto-Discover OAuth (RFC 9728 / 8414)';
+      }
+    }
+  }
+
+  async function registerOAuthClientInForm() {
+    const id = String($('mcp-form-id')?.value || '').trim();
+    if (!id) {
+      bridge().showToast('Simpan MCP server terlebih dahulu sebelum mendaftarkan client via DCR.', 'info');
+      return;
+    }
+    const registrationUrl = String($('mcp-oauth-reg-url')?.value || '').trim();
+    const btn = $('mcp-oauth-register-btn');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Mendaftarkan...';
+    }
+    try {
+      const r = await mcpApiRequest(`/api/mcp/servers/${encodeURIComponent(id)}/oauth/register`, {
+        method: 'POST',
+        body: {
+          registrationUrl: registrationUrl || undefined,
+          scope: String($('mcp-oauth-scopes')?.value || '').trim() || undefined,
+          tokenAuthMethod: $('mcp-oauth-token-auth-method')?.value || 'none'
+        }
+      });
+      if (!r.ok) {
+        bridge().showToast(r.data?.error || 'Dynamic Client Registration gagal.', 'error');
+        return;
+      }
+      if (r.data?.clientId) $('mcp-oauth-client-id').value = r.data.clientId;
+      if (r.data?.hasClientSecret) setSecretInputState('mcp-oauth-client-secret', true, '', 'client_secret');
+      if (r.data?.tokenAuthMethod) syncSelectUi('mcp-oauth-token-auth-method', r.data.tokenAuthMethod);
+      if (r.data?.server) upsertLocalMcpServer(r.data.server);
+      bridge().showToast(`Client OAuth terdaftar (${r.data?.clientId || ''}).`, 'success');
+    } catch (err) {
+      bridge().showToast(err.message || 'Dynamic Client Registration gagal.', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Daftar Client (DCR)';
+      }
+    }
   }
 
   async function submitMcpServerForm(e) {
     e.preventDefault();
     const id = String($('mcp-form-id')?.value || '').trim();
+    const isEdit = Boolean(id);
     const transport = $('mcp-form-transport')?.value || 'streamable_http';
+    const isStdio = transport === 'stdio';
+    const authType = isStdio ? 'none' : ($('mcp-form-auth-type')?.value || 'none');
+
+    let authConfig = {};
+    try {
+      authConfig = isStdio ? {} : buildAuthConfigFromForm(authType, isEdit);
+    } catch (err) {
+      bridge().showToast(err.message || 'Konfigurasi autentikasi tidak valid.', 'error');
+      return;
+    }
+
     const payload = {
       name: String($('mcp-form-name')?.value || '').trim(),
       transport,
-      endpointUrl: transport === 'streamable_http' ? String($('mcp-form-url')?.value || '').trim() : '',
-      command: transport === 'stdio' ? String($('mcp-form-command')?.value || '').trim() : '',
-      args: transport === 'stdio' ? String($('mcp-form-args')?.value || '').trim().split(/\s+/).filter(Boolean) : [],
+      endpointUrl: isStdio ? '' : String($('mcp-form-url')?.value || '').trim(),
+      gatewayTarget: transport === 'stdio_gateway' ? String($('mcp-form-gateway-target')?.value || '').trim() : '',
+      command: isStdio ? String($('mcp-form-command')?.value || '').trim() : '',
+      args: isStdio ? String($('mcp-form-args')?.value || '').trim().split(/\s+/).filter(Boolean) : [],
+      defaultPermission: $('mcp-form-default-perm')?.value || 'ask',
+      authType,
+      authConfig,
       headers: collectKvObject('mcp-headers-list'),
       env: collectKvObject('mcp-env-list'),
       enabled: Boolean($('mcp-form-enabled')?.checked)
@@ -1264,19 +2532,18 @@
     const btn = $('mcp-form-save-btn');
     if (btn) btn.disabled = true;
     try {
-      if (id) {
-        await bridge().apiFetch(`/api/mcp/servers/${encodeURIComponent(id)}`, {
-          method: 'PATCH',
-          body: JSON.stringify(payload)
-        });
-        bridge().showToast('MCP server diperbarui.', 'success');
-      } else {
-        await bridge().apiFetch('/api/mcp/servers', {
-          method: 'POST',
-          body: JSON.stringify(payload)
-        });
-        bridge().showToast('MCP server ditambahkan. Klik "Uji Koneksi" untuk sinkronisasi tool.', 'success');
+      const r = await mcpApiRequest(id ? `/api/mcp/servers/${encodeURIComponent(id)}` : '/api/mcp/servers', {
+        method: id ? 'PATCH' : 'POST',
+        body: payload
+      });
+      if (!r.ok) {
+        bridge().showToast(r.data?.error || 'Gagal menyimpan MCP server.', 'error');
+        return;
       }
+      bridge().showToast(
+        id ? 'MCP server diperbarui.' : 'MCP server ditambahkan. Klik "Hubungkan" untuk sinkronisasi tool.',
+        'success'
+      );
       bridge().closeModal('mcp-server-modal');
       await loadMcpServers();
     } catch (err) {
@@ -1284,6 +2551,173 @@
     } finally {
       if (btn) btn.disabled = false;
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // MCP Registry Importer Modal
+  // -------------------------------------------------------------------------
+
+  function openMcpRegistryModal() {
+    eco.registryItems = [];
+    if ($('mcp-registry-status')) $('mcp-registry-status').textContent = '';
+    if ($('mcp-registry-list')) {
+      $('mcp-registry-list').innerHTML = '<div class="eco-empty">Masukkan URL registry HTTPS atau tempel JSON untuk memuat daftar server.</div>';
+    }
+    bridge().openModal('mcp-registry-modal');
+  }
+
+  async function fetchMcpRegistry({ fromJson = false } = {}) {
+    const statusEl = $('mcp-registry-status');
+    const listEl = $('mcp-registry-list');
+    const urlVal = String($('mcp-registry-url')?.value || '').trim();
+    const jsonVal = String($('mcp-registry-json')?.value || '').trim();
+    if (!fromJson && !urlVal) {
+      bridge().showToast('Masukkan URL registry MCP HTTPS terlebih dahulu.', 'error');
+      return;
+    }
+    if (fromJson && !jsonVal) {
+      bridge().showToast('Tempel JSON registry MCP terlebih dahulu.', 'error');
+      return;
+    }
+    if (statusEl) statusEl.textContent = 'Memuat dan memvalidasi entri registry...';
+    const r = await mcpApiRequest('/api/mcp/registry/fetch', {
+      method: 'POST',
+      body: fromJson ? { registryJson: jsonVal } : { url: urlVal }
+    });
+    if (!r.ok) {
+      const msg = r.data?.error || 'Gagal memuat registry MCP.';
+      if (statusEl) statusEl.textContent = msg;
+      if (listEl) listEl.innerHTML = `<div class="eco-empty">${escapeHtml(msg)}</div>`;
+      bridge().showToast(msg, 'error');
+      return;
+    }
+    eco.registryItems = Array.isArray(r.data?.items) ? r.data.items : [];
+    const skipped = Number(r.data?.skippedCount || 0);
+    if (statusEl) {
+      statusEl.textContent = `Ditemukan ${eco.registryItems.length} server valid${skipped ? ` (${skipped} entri dilewati karena tidak valid/diblokir)` : ''}.`;
+    }
+    renderMcpRegistryItems();
+  }
+
+  function renderMcpRegistryItems() {
+    const listEl = $('mcp-registry-list');
+    if (!listEl) return;
+    listEl.innerHTML = '';
+    if (!eco.registryItems.length) {
+      listEl.innerHTML = '<div class="eco-empty">Tidak ada entri server MCP yang valid pada registry tersebut.</div>';
+      return;
+    }
+
+    eco.registryItems.forEach((item) => {
+      const card = document.createElement('div');
+      card.className = 'eco-mcp-registry-item';
+
+      const info = document.createElement('div');
+      info.className = 'eco-tool-info';
+      const titleRow = document.createElement('div');
+      titleRow.className = 'eco-mcp-name-row';
+      const title = document.createElement('strong');
+      title.textContent = item.name || 'MCP Server';
+      const tBadge = document.createElement('span');
+      tBadge.className = 'eco-status-badge is-muted';
+      tBadge.textContent = MCP_TRANSPORT_LABELS[item.transport] || item.transport;
+      titleRow.append(title, tBadge);
+      if (item.version) {
+        const vBadge = document.createElement('span');
+        vBadge.className = 'eco-status-badge is-muted';
+        vBadge.textContent = `v${item.version}`;
+        titleRow.appendChild(vBadge);
+      }
+
+      const target = document.createElement('div');
+      target.className = 'eco-card-meta eco-mono';
+      target.textContent = item.transport === 'stdio'
+        ? `${item.command || ''} ${(item.args || []).join(' ')}`.trim()
+        : (item.endpointUrl || '');
+      info.append(titleRow, target);
+
+      if (item.description) {
+        const desc = document.createElement('div');
+        desc.className = 'eco-tool-desc';
+        desc.textContent = item.description;
+        info.appendChild(desc);
+      }
+
+      const hints = [];
+      if (Array.isArray(item.requiredHeaderKeys) && item.requiredHeaderKeys.length) {
+        hints.push(`Header diperlukan: ${item.requiredHeaderKeys.join(', ')}`);
+      }
+      if (Array.isArray(item.requiredEnvKeys) && item.requiredEnvKeys.length) {
+        hints.push(`Env var diperlukan: ${item.requiredEnvKeys.join(', ')}`);
+      }
+      if (hints.length) {
+        const hintEl = document.createElement('div');
+        hintEl.className = 'eco-field-hint eco-mono';
+        hintEl.textContent = hints.join(' · ');
+        info.appendChild(hintEl);
+      }
+
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'btn-secondary small';
+      addBtn.textContent = 'Tambahkan (Nonaktif)';
+      addBtn.addEventListener('click', async () => {
+        addBtn.disabled = true;
+        addBtn.textContent = 'Menambahkan...';
+        const r = await mcpApiRequest('/api/mcp/servers', {
+          method: 'POST',
+          body: {
+            name: item.name,
+            transport: item.transport,
+            endpointUrl: item.endpointUrl || '',
+            gatewayTarget: item.gatewayTarget || '',
+            command: item.command || '',
+            args: Array.isArray(item.args) ? item.args : [],
+            authType: 'none',
+            defaultPermission: 'ask',
+            enabled: false
+          }
+        });
+        if (!r.ok) {
+          addBtn.disabled = false;
+          addBtn.textContent = 'Tambahkan (Nonaktif)';
+          bridge().showToast(r.data?.error || 'Gagal menambahkan server dari registry.', 'error');
+          return;
+        }
+        addBtn.textContent = 'Ditambahkan';
+        bridge().showToast(`"${item.name}" ditambahkan (nonaktif, izin Ask). Lengkapi autentikasi sebelum mengaktifkan.`, 'success');
+        await loadMcpServers();
+      });
+
+      card.append(info, addBtn);
+      listEl.appendChild(card);
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Interactive MCP Tool Test Runner Modal
+  // -------------------------------------------------------------------------
+
+  function buildJsonSkeletonFromSchema(schema) {
+    if (!schema || typeof schema !== 'object' || !schema.properties || typeof schema.properties !== 'object') {
+      return {};
+    }
+    const out = {};
+    const requiredSet = new Set(Array.isArray(schema.required) ? schema.required : []);
+    const entries = Object.entries(schema.properties);
+    for (const [k, prop] of entries) {
+      if (!requiredSet.has(k) && entries.length > 6) continue;
+      if (prop && typeof prop === 'object') {
+        if (prop.default !== undefined) out[k] = prop.default;
+        else if (Array.isArray(prop.enum) && prop.enum.length > 0) out[k] = prop.enum[0];
+        else if (prop.type === 'number' || prop.type === 'integer') out[k] = 0;
+        else if (prop.type === 'boolean') out[k] = false;
+        else if (prop.type === 'array') out[k] = [];
+        else if (prop.type === 'object') out[k] = {};
+        else out[k] = '';
+      }
+    }
+    return out;
   }
 
   function openToolTestModal(server, tool) {
@@ -1299,7 +2733,8 @@
       schemaBox.appendChild(pre);
     }
 
-    $('mcp-tool-args-input').value = '{}';
+    const skeleton = buildJsonSkeletonFromSchema(tool.inputSchema);
+    $('mcp-tool-args-input').value = Object.keys(skeleton).length ? JSON.stringify(skeleton, null, 2) : '{}';
     $('mcp-tool-confirm-box')?.classList.add('hidden');
     const resPre = $('mcp-tool-result-pre');
     if (resPre) {
@@ -1326,28 +2761,18 @@
     if (runBtn) runBtn.disabled = true;
 
     try {
-      const url = bridge().apiUrl(`/api/mcp/servers/${encodeURIComponent(eco.activeToolTest.serverId)}/tools/${encodeURIComponent(eco.activeToolTest.tool.name)}/invoke`);
-      const invokeOpts = window.OcongHybrid?.buildAuthFetchOptions
-        ? window.OcongHybrid.buildAuthFetchOptions({
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ args: parsedArgs, confirmed })
-          }, bridge().getToken())
-        : {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${bridge().getToken()}`
-            },
-            body: JSON.stringify({ args: parsedArgs, confirmed })
-          };
-      const res = await fetch(url, invokeOpts);
-      const json = await res.json().catch(() => ({}));
+      const r = await mcpApiRequest(
+        `/api/mcp/servers/${encodeURIComponent(eco.activeToolTest.serverId)}/tools/${encodeURIComponent(eco.activeToolTest.tool.name)}/invoke`,
+        {
+          method: 'POST',
+          body: { args: parsedArgs, confirmed }
+        }
+      );
 
-      if (res.status === 409 && json.confirmationRequired) {
+      if (r.status === 409 && r.data?.confirmationRequired) {
         if (confirmBox) confirmBox.classList.remove('hidden');
         if ($('mcp-tool-confirm-text')) {
-          $('mcp-tool-confirm-text').textContent = json.error || `Tool "${eco.activeToolTest.tool.name}" membutuhkan persetujuan eksplisit sebelum dijalankan.`;
+          $('mcp-tool-confirm-text').textContent = r.data.error || `Tool "${eco.activeToolTest.tool.name}" membutuhkan persetujuan eksplisit sebelum dijalankan.`;
         }
         return;
       }
@@ -1355,10 +2780,10 @@
       if (confirmBox) confirmBox.classList.add('hidden');
       if (resPre) {
         resPre.classList.remove('hidden');
-        resPre.textContent = JSON.stringify(json, null, 2);
+        resPre.textContent = JSON.stringify(r.data, null, 2);
       }
-      if (!res.ok) {
-        bridge().showToast(json.error || `Eksekusi tool gagal (${res.status})`, 'error');
+      if (!r.ok) {
+        bridge().showToast(r.data?.error || `Eksekusi tool gagal (${r.status})`, 'error');
       } else {
         bridge().showToast('Tool MCP berhasil dijalankan.', 'success');
       }
@@ -1532,10 +2957,16 @@
     $('eco-mcp-back-btn')?.addEventListener('click', () => closeEcosystemViews({ restoreChat: true }));
     $('eco-plugin-goto-mcp-btn')?.addEventListener('click', () => openMcpView());
     $('eco-mcp-goto-plugins-btn')?.addEventListener('click', () => openPluginsView('marketplace'));
+    $('eco-mcp-refresh-btn')?.addEventListener('click', () => loadMcpServers());
+    $('eco-mcp-registry-btn')?.addEventListener('click', () => openMcpRegistryModal());
     $('eco-mcp-add-btn')?.addEventListener('click', () => openMcpServerModal(null));
 
     document.querySelectorAll('.eco-tab[data-eco-tab]').forEach((btn) => {
       btn.addEventListener('click', () => switchPluginTab(btn.getAttribute('data-eco-tab')));
+    });
+
+    document.querySelectorAll('#mcp-detail-tabs .eco-mcp-detail-tab').forEach((btn) => {
+      btn.addEventListener('click', () => switchMcpDetailTab(btn.getAttribute('data-mcp-detail-tab')));
     });
 
     document.querySelectorAll('.eco-filter-btn[data-eco-cat]').forEach((btn) => {
@@ -1578,11 +3009,30 @@
     $('eco-custom-manual-form')?.addEventListener('submit', submitCustomManualForm);
 
     $('mcp-form-transport')?.addEventListener('change', syncMcpTransportFields);
+    $('mcp-form-auth-type')?.addEventListener('change', syncMcpAuthFields);
+    $('mcp-auth-apikey-placement')?.addEventListener('change', syncMcpAuthFields);
+    $('mcp-auth-custom-mode')?.addEventListener('change', syncMcpAuthFields);
+    $('mcp-add-auth-header-btn')?.addEventListener('click', () => appendKvRow('mcp-auth-headers-list'));
     $('mcp-add-header-btn')?.addEventListener('click', () => appendKvRow('mcp-headers-list'));
     $('mcp-add-env-btn')?.addEventListener('click', () => appendKvRow('mcp-env-list'));
+    $('mcp-oauth-copy-callback-btn')?.addEventListener('click', async () => {
+      const val = String($('mcp-oauth-callback-url')?.value || getDefaultOAuthCallbackUrl());
+      try {
+        await bridge()?.copyToClipboard?.(val);
+        bridge()?.showToast?.('Callback URL disalin.', 'success');
+      } catch {
+        bridge()?.showToast?.('Gagal menyalin callback URL.', 'error');
+      }
+    });
+    $('mcp-oauth-discover-btn')?.addEventListener('click', discoverOAuthInForm);
+    $('mcp-oauth-register-btn')?.addEventListener('click', registerOAuthClientInForm);
     $('mcp-server-form')?.addEventListener('submit', submitMcpServerForm);
     $('mcp-tool-run-btn')?.addEventListener('click', () => executeToolTest(false));
     $('mcp-tool-confirm-run-btn')?.addEventListener('click', () => executeToolTest(true));
+    $('mcp-registry-fetch-btn')?.addEventListener('click', () => fetchMcpRegistry({ fromJson: false }));
+    $('mcp-registry-parse-btn')?.addEventListener('click', () => fetchMcpRegistry({ fromJson: true }));
+
+    window.addEventListener('message', handleMcpOAuthMessage);
   }
 
   document.addEventListener('DOMContentLoaded', () => {
@@ -1598,6 +3048,7 @@
   window.OcongPlugins = {
     openPluginsView,
     openMcpView,
+    openMcpRegistryModal,
     closeEcosystemViews,
     refreshSlashCommands,
     attachSlashAutocomplete,

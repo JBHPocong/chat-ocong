@@ -16,6 +16,7 @@ import com.example.core.media.MediaAttachmentHelper
 import com.example.core.network.ApiConfig
 import com.example.core.network.NetworkClient
 import com.example.core.network.UserDto
+import com.example.data.local.SafProjectManager
 import com.example.data.local.SessionDataStore
 import com.example.data.repository.AuthCallResult
 import com.example.data.repository.AuthRepository
@@ -39,6 +40,8 @@ interface HybridHostUiDelegate {
 
   fun requestFilePicker(multiple: Boolean, accept: String, onResult: (List<Uri>) -> Unit)
 
+  fun requestOpenDirectoryTree(onResult: (Uri?) -> Unit)
+
   fun requestVoiceStart(locale: String, onPermissionResult: (Boolean) -> Unit)
 
   fun requestVoiceStop()
@@ -60,6 +63,8 @@ interface HybridHostUiDelegate {
   fun onOpenNativeFallback(openLocalWorkspace: Boolean)
 
   fun onBackHandled(requestId: String, handled: Boolean)
+
+  fun onPreviewFullscreenChanged(active: Boolean)
 
   fun onInstallApkUpdate()
 
@@ -372,6 +377,9 @@ class HybridBridgeHost(
           val projects = localProjectRepository.observeProjectsByOwner(activeUserId).first()
           val arr = JSONArray()
           for (p in projects) {
+            val fileCount = runCatching { localProjectRepository.observeFiles(p.id).first().size }.getOrDefault(0)
+            val isSaf = p.storageMode == "SAF" && !p.safTreeUri.isNullOrBlank()
+            val hasSafPerm = if (isSaf) SafProjectManager.hasPersistedReadWritePermission(context, p.safTreeUri) else false
             arr.put(
               JSONObject()
                 .put("id", p.id)
@@ -380,7 +388,10 @@ class HybridBridgeHost(
                 .put("template", p.template)
                 .put("entryFile", p.entryFile)
                 .put("updatedAt", p.updatedAt)
-                .put("storageMode", p.storageMode),
+                .put("storageMode", p.storageMode)
+                .put("fileCount", fileCount)
+                .put("safLinked", isSaf)
+                .put("safPermissionMissing", isSaf && !hasSafPerm),
             )
           }
           sendSuccess(id, JSONObject().put("projects", arr))
@@ -401,6 +412,42 @@ class HybridBridgeHost(
           }.onFailure { err ->
             sendError(id, err.message ?: "Gagal membuat project lokal.")
           }
+        }
+      }
+
+      "localWorkspace.renameProject" -> {
+        val projectId = params.optString("projectId", "").trim()
+        val name = params.optString("name", "").trim().take(80)
+        if (projectId.isEmpty() || name.length < 2) {
+          sendError(id, "projectId dan nama proyek minimal 2 karakter wajib diisi.", "INVALID_PARAMS")
+          return
+        }
+        scope.launch(Dispatchers.IO) {
+          if (!isOwnedProject(projectId)) {
+            sendError(id, "Project lokal tidak ditemukan atau akses ditolak.", "FORBIDDEN")
+            return@launch
+          }
+          localProjectRepository.updateProjectMeta(projectId = projectId, name = name)
+            .onSuccess { p -> sendSuccess(id, JSONObject().put("id", p.id).put("name", p.name)) }
+            .onFailure { sendError(id, it.message ?: "Gagal mengubah nama project lokal.") }
+        }
+      }
+
+      "localWorkspace.setEntryFile" -> {
+        val projectId = params.optString("projectId", "").trim()
+        val entryFile = params.optString("entryFile", "").trim()
+        if (projectId.isEmpty() || !TrustedOriginGuard.isSafeRelativeAssetPath(entryFile)) {
+          sendError(id, "Parameter projectId/entryFile tidak valid.", "INVALID_PARAMS")
+          return
+        }
+        scope.launch(Dispatchers.IO) {
+          if (!isOwnedProject(projectId)) {
+            sendError(id, "Project lokal tidak ditemukan atau akses ditolak.", "FORBIDDEN")
+            return@launch
+          }
+          localProjectRepository.updateProjectMeta(projectId = projectId, entryFile = entryFile)
+            .onSuccess { p -> sendSuccess(id, JSONObject().put("id", p.id).put("entryFile", p.entryFile)) }
+            .onFailure { sendError(id, it.message ?: "Gagal mengubah entry file lokal.") }
         }
       }
 
@@ -528,6 +575,201 @@ class HybridBridgeHost(
             localProjectRepository.deleteFile(projectId, match.id)
               .onSuccess { sendSuccess(id) }
               .onFailure { sendError(id, it.message ?: "Gagal menghapus file lokal.") }
+          }
+        }
+      }
+
+      "localWorkspace.renameFile" -> {
+        val projectId = params.optString("projectId", "").trim()
+        val oldPath = params.optString("oldPath", "").trim()
+        val newPath = params.optString("newPath", "").trim()
+        if (projectId.isEmpty() || !TrustedOriginGuard.isSafeRelativeAssetPath(oldPath) || !TrustedOriginGuard.isSafeRelativeAssetPath(newPath)) {
+          sendError(id, "Parameter rename file tidak valid.", "INVALID_PARAMS")
+          return
+        }
+        scope.launch(Dispatchers.IO) {
+          if (!isOwnedProject(projectId)) {
+            sendError(id, "Project lokal tidak ditemukan atau akses ditolak.", "FORBIDDEN")
+            return@launch
+          }
+          val files = localProjectRepository.observeFiles(projectId).first()
+          val match = files.firstOrNull { it.relativePath == oldPath }
+          if (match == null) {
+            sendError(id, "File asal tidak ditemukan.", "NOT_FOUND")
+          } else {
+            localProjectRepository.renameFile(projectId, match.id, newPath)
+              .onSuccess { f -> sendSuccess(id, JSONObject().put("id", f.id).put("path", f.relativePath)) }
+              .onFailure { sendError(id, it.message ?: "Gagal mengganti nama file lokal.") }
+          }
+        }
+      }
+
+      "localWorkspace.duplicateFile" -> {
+        val projectId = params.optString("projectId", "").trim()
+        val relPath = params.optString("path", "").trim()
+        val newPath = params.optString("newPath", "").trim()
+        if (projectId.isEmpty() || !TrustedOriginGuard.isSafeRelativeAssetPath(relPath) || !TrustedOriginGuard.isSafeRelativeAssetPath(newPath)) {
+          sendError(id, "Parameter duplikasi file tidak valid.", "INVALID_PARAMS")
+          return
+        }
+        scope.launch(Dispatchers.IO) {
+          if (!isOwnedProject(projectId)) {
+            sendError(id, "Project lokal tidak ditemukan atau akses ditolak.", "FORBIDDEN")
+            return@launch
+          }
+          val files = localProjectRepository.observeFiles(projectId).first()
+          val match = files.firstOrNull { it.relativePath == relPath }
+          if (match == null) {
+            sendError(id, "File sumber tidak ditemukan.", "NOT_FOUND")
+          } else {
+            localProjectRepository.duplicateFile(projectId, match.id, newPath)
+              .onSuccess { f -> sendSuccess(id, JSONObject().put("id", f.id).put("path", f.relativePath)) }
+              .onFailure { sendError(id, it.message ?: "Gagal menduplikasi file lokal.") }
+          }
+        }
+      }
+
+      "localWorkspace.renameFolder" -> {
+        val projectId = params.optString("projectId", "").trim()
+        val oldFolder = params.optString("oldFolder", "").trim()
+        val newFolder = params.optString("newFolder", "").trim()
+        if (projectId.isEmpty() || !TrustedOriginGuard.isSafeRelativeAssetPath(oldFolder) || !TrustedOriginGuard.isSafeRelativeAssetPath(newFolder)) {
+          sendError(id, "Parameter rename folder tidak valid.", "INVALID_PARAMS")
+          return
+        }
+        scope.launch(Dispatchers.IO) {
+          if (!isOwnedProject(projectId)) {
+            sendError(id, "Project lokal tidak ditemukan atau akses ditolak.", "FORBIDDEN")
+            return@launch
+          }
+          localProjectRepository.renameFolder(projectId, oldFolder, newFolder)
+            .onSuccess { updated -> sendSuccess(id, JSONObject().put("count", updated.size)) }
+            .onFailure { sendError(id, it.message ?: "Gagal mengganti nama folder lokal.") }
+        }
+      }
+
+      "localWorkspace.deleteFolder" -> {
+        val projectId = params.optString("projectId", "").trim()
+        val folderPath = params.optString("folderPath", "").trim()
+        if (projectId.isEmpty() || !TrustedOriginGuard.isSafeRelativeAssetPath(folderPath)) {
+          sendError(id, "Parameter folderPath tidak valid.", "INVALID_PARAMS")
+          return
+        }
+        scope.launch(Dispatchers.IO) {
+          if (!isOwnedProject(projectId)) {
+            sendError(id, "Project lokal tidak ditemukan atau akses ditolak.", "FORBIDDEN")
+            return@launch
+          }
+          localProjectRepository.deleteFolder(projectId, folderPath)
+            .onSuccess { count -> sendSuccess(id, JSONObject().put("deletedCount", count)) }
+            .onFailure { sendError(id, it.message ?: "Gagal menghapus folder lokal.") }
+        }
+      }
+
+      "localWorkspace.openSafFolder" -> {
+        val customName = params.optString("name", "").trim().take(80).ifBlank { null }
+        val linkLiveSaf = params.optBoolean("linkLiveSaf", true)
+        uiDelegate.requestOpenDirectoryTree { treeUri ->
+          if (treeUri == null) {
+            sendSuccess(id, JSONObject().put("cancelled", true))
+            return@requestOpenDirectoryTree
+          }
+          scope.launch(Dispatchers.IO) {
+            localProjectRepository.importSafDirectoryAsProject(
+              treeUri = treeUri,
+              ownerUserId = activeUserId,
+              customName = customName,
+              linkLiveSaf = linkLiveSaf,
+            ).onSuccess { p ->
+              val fileCount = runCatching { localProjectRepository.observeFiles(p.id).first().size }.getOrDefault(0)
+              sendSuccess(
+                id,
+                JSONObject()
+                  .put("cancelled", false)
+                  .put("id", p.id)
+                  .put("name", p.name)
+                  .put("entryFile", p.entryFile)
+                  .put("storageMode", p.storageMode)
+                  .put("fileCount", fileCount)
+                  .put("safLinked", p.storageMode == "SAF"),
+              )
+            }.onFailure { err ->
+              sendError(id, err.message ?: "Gagal membuka folder perangkat (SAF).")
+            }
+          }
+        }
+      }
+
+      "localWorkspace.relinkSafFolder" -> {
+        val projectId = params.optString("projectId", "").trim()
+        if (projectId.isEmpty()) {
+          sendError(id, "projectId wajib diisi.", "INVALID_PARAMS")
+          return
+        }
+        uiDelegate.requestOpenDirectoryTree { treeUri ->
+          if (treeUri == null) {
+            sendSuccess(id, JSONObject().put("cancelled", true))
+            return@requestOpenDirectoryTree
+          }
+          scope.launch(Dispatchers.IO) {
+            if (!isOwnedProject(projectId)) {
+              sendError(id, "Project lokal tidak ditemukan atau akses ditolak.", "FORBIDDEN")
+              return@launch
+            }
+            localProjectRepository.relinkSafPermission(projectId, treeUri)
+              .onSuccess { p ->
+                sendSuccess(
+                  id,
+                  JSONObject()
+                    .put("cancelled", false)
+                    .put("id", p.id)
+                    .put("name", p.name)
+                    .put("storageMode", p.storageMode)
+                    .put("safLinked", true)
+                    .put("safPermissionMissing", false),
+                )
+              }
+              .onFailure { sendError(id, it.message ?: "Gagal menautkan ulang izin folder perangkat.") }
+          }
+        }
+      }
+
+      "localWorkspace.syncFromSaf" -> {
+        val projectId = params.optString("projectId", "").trim()
+        if (projectId.isEmpty()) {
+          sendError(id, "projectId wajib diisi.", "INVALID_PARAMS")
+          return
+        }
+        scope.launch(Dispatchers.IO) {
+          if (!isOwnedProject(projectId)) {
+            sendError(id, "Project lokal tidak ditemukan atau akses ditolak.", "FORBIDDEN")
+            return@launch
+          }
+          localProjectRepository.syncProjectFromSaf(projectId)
+            .onSuccess { count -> sendSuccess(id, JSONObject().put("syncedCount", count)) }
+            .onFailure { sendError(id, it.message ?: "Gagal menyinkronkan file dari folder perangkat.") }
+        }
+      }
+
+      "localWorkspace.exportToSafFolder" -> {
+        val projectId = params.optString("projectId", "").trim()
+        if (projectId.isEmpty()) {
+          sendError(id, "projectId wajib diisi.", "INVALID_PARAMS")
+          return
+        }
+        uiDelegate.requestOpenDirectoryTree { treeUri ->
+          if (treeUri == null) {
+            sendSuccess(id, JSONObject().put("cancelled", true))
+            return@requestOpenDirectoryTree
+          }
+          scope.launch(Dispatchers.IO) {
+            if (!isOwnedProject(projectId)) {
+              sendError(id, "Project lokal tidak ditemukan atau akses ditolak.", "FORBIDDEN")
+              return@launch
+            }
+            localProjectRepository.exportProjectToSafTree(projectId, treeUri)
+              .onSuccess { count -> sendSuccess(id, JSONObject().put("cancelled", false).put("exportedCount", count)) }
+              .onFailure { sendError(id, it.message ?: "Gagal mengekspor project ke folder perangkat.") }
           }
         }
       }
@@ -934,6 +1176,12 @@ class HybridBridgeHost(
         val theme = if (params.optString("theme") == "light") "light" else "dark"
         uiDelegate.onThemeChanged(theme)
         sendSuccess(id)
+      }
+
+      "app.setPreviewFullscreen" -> {
+        val active = params.optBoolean("active", false)
+        uiDelegate.onPreviewFullscreenChanged(active)
+        sendSuccess(id, JSONObject().put("active", active))
       }
 
       "app.openNativeFallback" -> {

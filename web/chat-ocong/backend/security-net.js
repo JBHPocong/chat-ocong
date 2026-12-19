@@ -274,7 +274,7 @@ export function validatePublicFetchUrl(rawUrl, options = {}) {
   }
 
   const tld = rawHost.split('.').pop() || '';
-  if (!/^[a-z]{2,24}|xn--[a-z0-9]{2,}$/i.test(tld)) {
+  if (!/^(?:[a-z]{2,24}|xn--[a-z0-9]{2,})$/i.test(tld)) {
     return { ok: false, url: '', hostname: rawHost, reason: 'TLD domain tidak valid.' };
   }
 
@@ -293,7 +293,7 @@ export function validatePublicFetchUrl(rawUrl, options = {}) {
  * @param {number} maxBytes
  * @returns {Promise<{ bytes: Uint8Array, truncated: boolean, exceededHardLimit: boolean }>}
  */
-async function readBoundedResponseBytes(response, maxBytes) {
+export async function readBoundedResponseBytes(response, maxBytes) {
   const headerLen = Number(response.headers.get('content-length') || '0');
   if (Number.isFinite(headerLen) && headerLen > maxBytes * 2.5) {
     try {

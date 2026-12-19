@@ -198,6 +198,7 @@ import {
 import {
   createSqliteDbAdapter,
   ensureOfficialMarketplaceSeeded,
+  ensureMcpSchemaUpgraded,
   listMarketplacePluginsService,
   getMarketplacePluginDetailService,
   listInstalledPluginsService,
@@ -207,15 +208,29 @@ import {
   uninstallPluginService,
   deleteCustomMarketplacePluginService,
   listMcpServersService,
+  getMcpServerDetailService,
   createMcpServerService,
   updateMcpServerService,
   deleteMcpServerService,
   testMcpServerService,
+  connectMcpServerService,
+  syncMcpServerService,
+  reconnectMcpServerService,
+  disconnectMcpServerService,
   invokeMcpServerToolService,
+  readMcpServerResourceService,
+  getMcpServerPromptService,
+  discoverMcpOAuthMetadataService,
+  registerMcpOAuthClientService,
+  startMcpOAuthService,
+  completeMcpOAuthService,
+  refreshMcpOAuthService,
+  revokeMcpOAuthService,
+  fetchMcpRegistryService,
   loadActiveAiPluginRuntimeForUser,
   getAvailableSlashCommandsForUser
 } from './chat-ocong/backend/plugin-mcp-service.js';
-import { redactMcpSecrets } from './chat-ocong/backend/mcp-client.js';
+import { redactMcpSecrets, wrapUntrustedMcpToolOutput } from './chat-ocong/backend/mcp-client.js';
 
 dotenv.config();
 
@@ -1040,6 +1055,7 @@ db.exec(`
 
 const sqlitePluginDb = createSqliteDbAdapter(db);
 await ensureOfficialMarketplaceSeeded(sqlitePluginDb);
+await ensureMcpSchemaUpgraded(sqlitePluginDb);
 
 function computeEffectiveAuthProvider(hasLocalPassword: boolean, hasGoogleIdentity: boolean): string {
   if (hasLocalPassword && hasGoogleIdentity) return 'local+google';
@@ -2219,7 +2235,8 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   if (
     !req.path.startsWith('/api/preview/frame/') &&
     !req.path.startsWith('/api/auth/google/callback') &&
-    !req.path.startsWith('/api/github/oauth/callback')
+    !req.path.startsWith('/api/github/oauth/callback') &&
+    !req.path.startsWith('/api/mcp/oauth/callback')
   ) {
     const aiStudio = isAiStudioHost(req);
     const frameAncestors = aiStudio
@@ -9593,9 +9610,10 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
                   ok: false,
                   content: JSON.stringify({
                     confirmationRequired: true,
+                    doNotFabricate: true,
                     serverName: mcpRes.serverName,
                     toolName: mcpRes.toolName,
-                    message: 'Eksekusi tool MCP ditahan sementara menunggu tombol persetujuan pengguna.'
+                    message: 'Eksekusi tool MCP ditahan sementara menunggu tombol persetujuan pengguna. JANGAN mengklaim tool sudah dijalankan atau mengarang hasilnya.'
                   }),
                   sources: [],
                   queries: []
@@ -9603,15 +9621,37 @@ app.post('/api/chat', requireAuth, async (req: AuthedRequest, res: Response) => 
               } else if (mcpRes?.denied) {
                 toolResult = {
                   ok: false,
-                  content: JSON.stringify({ denied: true, error: mcpRes.error || 'Tool MCP ditolak oleh kebijakan izin pengguna.' }),
+                  content: JSON.stringify({
+                    denied: true,
+                    doNotFabricate: true,
+                    error: mcpRes.error || 'Tool MCP ditolak oleh kebijakan izin pengguna. JANGAN mengklaim tool berhasil atau mengarang hasilnya.'
+                  }),
+                  sources: [],
+                  queries: []
+                };
+              } else if (mcpRes?.ok) {
+                const safeBody = mcpRes.wrappedOutput || wrapUntrustedMcpToolOutput(
+                  mcpRes.outputText || JSON.stringify(mcpRes.result ?? {}),
+                  { serverName: mcpRes.serverName || 'mcp', toolName: mcpRes.toolName || toolFnName }
+                );
+                toolResult = {
+                  ok: true,
+                  content: redactMcpSecrets(safeBody, {}),
                   sources: [],
                   queries: []
                 };
               } else {
                 toolResult = {
-                  ok: Boolean(mcpRes?.ok),
+                  ok: false,
                   content: redactMcpSecrets(
-                    mcpRes?.ok ? (mcpRes.outputText || JSON.stringify(mcpRes.result ?? {})) : JSON.stringify({ error: mcpRes?.error || 'MCP tool gagal dijalankan.' }),
+                    JSON.stringify({
+                      ok: false,
+                      doNotFabricate: true,
+                      mcpStatus: mcpRes?.mcpStatus || 'error',
+                      isToolError: Boolean(mcpRes?.isToolError),
+                      error: mcpRes?.error || 'MCP tool gagal dijalankan.',
+                      instruction: 'Tool MCP gagal dijalankan. Laporkan error ini secara jujur kepada pengguna; JANGAN mengarang hasil atau mengklaim eksekusi berhasil.'
+                    }),
                     {}
                   ),
                   sources: [],
@@ -14340,7 +14380,7 @@ app.post('/api/plugins/install', requireAuth, async (req: AuthedRequest, res: Re
     projectId: req.body?.projectId,
     grantedPermissions: req.body?.grantedPermissions,
     config: req.body?.config
-  });
+  }, process.env as Record<string, unknown>);
   if (!out.ok) {
     res.status(out.status || 400).json({ error: out.error });
     return;
@@ -14390,10 +14430,204 @@ app.delete('/api/plugins/installed/:pluginId', requireAuth, async (req: AuthedRe
   res.json(out);
 });
 
+const MCP_STATE_COOKIE_NAME = 'mcp_oauth_state_nonce';
+const MCP_ANDROID_CALLBACK_SCHEME = 'chatocong://mcp-oauth-callback';
+
+function resolveMcpOAuthRedirectUri(req: Request): string {
+  const explicit = String(process.env['MCP_OAUTH_REDIRECT_URI'] || '').trim().replace(/\/+$/, '');
+  if (explicit && /^https?:\/\//i.test(explicit)) {
+    return explicit;
+  }
+  const rawAppUrl = String(process.env['APP_URL'] || '').trim().replace(/\/+$/, '');
+  if (rawAppUrl && rawAppUrl !== 'MY_APP_URL') {
+    try {
+      const appUrl = new URL(rawAppUrl);
+      return `${appUrl.origin}/api/mcp/oauth/callback`;
+    } catch {
+      // ignore invalid APP_URL
+    }
+  }
+  const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  if (forwardedHost && !/^localhost(:|$)|^127\.0\.0\.1(:|$)/i.test(forwardedHost)) {
+    const proto = forwardedProto === 'http' ? 'http' : 'https';
+    return `${proto}://${forwardedHost}/api/mcp/oauth/callback`;
+  }
+  const rawHost = String(req.headers.host || '').split(',')[0].trim();
+  const proto = forwardedProto || (req.protocol === 'https' ? 'https' : 'http');
+  const host = forwardedHost || rawHost || `localhost:${PORT}`;
+  return `${proto}://${host}/api/mcp/oauth/callback`;
+}
+
+function getMcpStateCookieOptions(req: Request, redirectUri: string) {
+  const isHttps = req.protocol === 'https'
+    || String(req.headers['x-forwarded-proto'] || '').toLowerCase().includes('https')
+    || redirectUri.startsWith('https://');
+  return {
+    httpOnly: true,
+    secure: isHttps,
+    sameSite: (isHttps ? 'none' : 'lax') as 'none' | 'lax',
+    path: '/api/mcp/oauth/callback'
+  };
+}
+
+function buildMcpAndroidRedirectUrl(ok: boolean, serverId?: string, message?: string): string {
+  const params = new URLSearchParams({ status: ok ? 'success' : 'error' });
+  if (serverId) params.set('serverId', String(serverId).slice(0, 80));
+  if (!ok && message) params.set('message', String(message).slice(0, 180));
+  return `${MCP_ANDROID_CALLBACK_SCHEME}?${params.toString()}`;
+}
+
+function sendMcpOAuthCallbackHtml(
+  res: Response,
+  statusCode: number,
+  targetOrigin: string | null,
+  payload: Record<string, unknown>,
+  heading: string,
+  description: string,
+  appRedirectUrl?: string | null
+): void {
+  const safeStatus = statusCode === 502 || statusCode === 503 || statusCode === 504 ? 500 : statusCode;
+  const nonce = toBase64Url(crypto.randomBytes(16));
+  const isOk = Boolean(payload.ok);
+  const fullPayload = {
+    type: isOk ? 'MCP_OAUTH_SUCCESS' : 'MCP_OAUTH_ERROR',
+    source: 'ocong-mcp-oauth',
+    ...payload
+  };
+  const safeAppRedirect =
+    appRedirectUrl && appRedirectUrl.startsWith(MCP_ANDROID_CALLBACK_SCHEME) ? appRedirectUrl : null;
+  const safeJson = JSON.stringify({
+    targetOrigin: targetOrigin || null,
+    appRedirectUrl: safeAppRedirect,
+    ok: isOk,
+    payload: fullPayload
+  })
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026');
+
+  res.status(safeStatus);
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader(
+    'Content-Security-Policy',
+    `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none';`
+  );
+
+  const actionHtml = safeAppRedirect
+    ? `<a class="btn" href="${escapeHtmlText(safeAppRedirect)}">Kembali ke Chat Ocong</a>`
+    : `<button type="button" id="close-btn" class="btn">Tutup Jendela</button>`;
+
+  res.send(`<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Otorisasi MCP OAuth — Chat Ocong</title>
+  <style nonce="${nonce}">
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#0f0f10;color:#ececec;font-family:system-ui,-apple-system,sans-serif}
+    .card{width:100%;max-width:400px;background:#17171a;border:1px solid #2e2e34;border-radius:14px;padding:24px;text-align:center}
+    h1{margin:0 0 8px;font-size:18px;font-weight:700}
+    p{margin:0 0 18px;font-size:14px;line-height:1.5;color:#a1a1aa}
+    .btn{display:inline-block;padding:10px 18px;border-radius:8px;border:1px solid #3f3f46;background:#26262b;color:#fff;font-size:13.5px;font-weight:600;text-decoration:none;cursor:pointer}
+    .btn:hover{background:#323239}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${escapeHtmlText(heading)}</h1>
+    <p>${escapeHtmlText(description)}</p>
+    ${actionHtml}
+  </div>
+  <script type="application/json" id="mcp-oauth-result">${safeJson}</script>
+  <script nonce="${nonce}">
+    (function () {
+      var closeBtn = document.getElementById('close-btn');
+      if (closeBtn) closeBtn.addEventListener('click', function () { window.close(); });
+      try {
+        var raw = document.getElementById('mcp-oauth-result').textContent || '{}';
+        var data = JSON.parse(raw);
+        if (data.appRedirectUrl) {
+          window.location.href = data.appRedirectUrl;
+          return;
+        }
+        if (window.opener && !window.opener.closed && data.targetOrigin) {
+          window.opener.postMessage(data.payload, data.targetOrigin);
+          setTimeout(function () { window.close(); }, 180);
+        } else if (data.ok && !window.opener) {
+          window.location.href = data.targetOrigin || '/';
+        }
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>`);
+}
+
+app.get(['/api/mcp/oauth/callback', '/api/mcp/oauth/callback/'], async (req: Request, res: Response) => {
+  const redirectUri = resolveMcpOAuthRedirectUri(req);
+  const redirectOrigin = new URL(redirectUri).origin;
+  const cookieOpts = getMcpStateCookieOptions(req, redirectUri);
+  const cookies = parseCookieHeader(req.headers.cookie);
+  const cookieNonce = cookies[MCP_STATE_COOKIE_NAME] || '';
+
+  res.clearCookie(MCP_STATE_COOKIE_NAME, cookieOpts);
+
+  const out = await completeMcpOAuthService(sqlitePluginDb, resolveByokEncryptionEnv(), {
+    state: String(req.query.state || '').trim(),
+    code: String(req.query.code || '').trim(),
+    oauthError: String(req.query.error || '').trim(),
+    oauthErrorDescription: String(req.query.error_description || '').trim(),
+    cookieNonce,
+    isOriginAllowed: (orig: string) => isStrictGitHubClientOrigin(orig, req, redirectOrigin),
+    autoConnect: true,
+    runtimeEnv: process.env as Record<string, unknown>
+  });
+
+  const isAndroid = out.clientMode === 'android';
+  const targetOrigin = isAndroid ? null : (out.clientOrigin || null);
+
+  if (!out.ok) {
+    sendMcpOAuthCallbackHtml(
+      res,
+      out.status || 400,
+      targetOrigin,
+      { ok: false, serverId: out.serverId || '', serverName: out.serverName || '', error: out.error || 'Otorisasi MCP OAuth gagal.' },
+      'Otorisasi MCP Gagal',
+      `${out.error || 'Otorisasi OAuth tidak dapat diselesaikan.'} Tutup jendela ini dan coba lagi.`,
+      isAndroid ? buildMcpAndroidRedirectUrl(false, out.serverId, out.error) : null
+    );
+    return;
+  }
+
+  const desc = out.connected
+    ? `Server MCP "${out.serverName || 'MCP'}" berhasil terotorisasi dan terhubung.`
+    : `Token OAuth tersimpan untuk "${out.serverName || 'MCP'}", tetapi koneksi awal belum selesai: ${out.warning || 'coba klik Uji Koneksi.'}`;
+  sendMcpOAuthCallbackHtml(
+    res,
+    200,
+    targetOrigin,
+    {
+      ok: true,
+      connected: Boolean(out.connected),
+      serverId: out.serverId || '',
+      serverName: out.serverName || '',
+      warning: out.warning || ''
+    },
+    'MCP OAuth Berhasil',
+    desc,
+    isAndroid ? buildMcpAndroidRedirectUrl(true, out.serverId) : null
+  );
+});
+
 app.get('/api/mcp/servers', requireAuth, async (req: AuthedRequest, res: Response) => {
   const user = req.authUser!;
   const out = await listMcpServersService(sqlitePluginDb, user.id, resolveByokEncryptionEnv(), process.env as Record<string, unknown>);
-  res.json(out);
+  res.json({ ...out, oauthCallbackUrl: resolveMcpOAuthRedirectUri(req) });
 });
 
 app.post('/api/mcp/servers', requireAuth, async (req: AuthedRequest, res: Response) => {
@@ -14410,6 +14644,36 @@ app.post('/api/mcp/servers', requireAuth, async (req: AuthedRequest, res: Respon
     return;
   }
   res.status(out.status || 201).json(out);
+});
+
+app.post('/api/mcp/oauth/discover', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await discoverMcpOAuthMetadataService(sqlitePluginDb, user.id, resolveByokEncryptionEnv(), {
+    endpointUrl: String(req.body?.endpointUrl || req.body?.url || '').trim(),
+    wwwAuthenticate: String(req.body?.wwwAuthenticate || '').trim(),
+    applyToServer: false,
+    runtimeEnv: process.env as Record<string, unknown>
+  });
+  res.status(out.status || 200).json(out);
+});
+
+app.post('/api/mcp/registry/fetch', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const out = await fetchMcpRegistryService({
+    url: String(req.body?.url || '').trim(),
+    registryJson: req.body?.registryJson ?? null,
+    runtimeEnv: process.env as Record<string, unknown>
+  });
+  res.status(out.status || 200).json(out);
+});
+
+app.get('/api/mcp/servers/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await getMcpServerDetailService(sqlitePluginDb, user.id, resolveByokEncryptionEnv(), String(req.params.id || '').trim());
+  if (!out.ok) {
+    res.status(out.status || 404).json({ error: out.error });
+    return;
+  }
+  res.json(out);
 });
 
 app.patch('/api/mcp/servers/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
@@ -14431,7 +14695,13 @@ app.patch('/api/mcp/servers/:id', requireAuth, async (req: AuthedRequest, res: R
 
 app.delete('/api/mcp/servers/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
   const user = req.authUser!;
-  const out = await deleteMcpServerService(sqlitePluginDb, user.id, String(req.params.id || '').trim());
+  const out = await deleteMcpServerService(
+    sqlitePluginDb,
+    user.id,
+    String(req.params.id || '').trim(),
+    resolveByokEncryptionEnv(),
+    process.env as Record<string, unknown>
+  );
   if (!out.ok) {
     res.status(out.status || 404).json({ error: out.error });
     return;
@@ -14441,14 +14711,35 @@ app.delete('/api/mcp/servers/:id', requireAuth, async (req: AuthedRequest, res: 
 
 app.post('/api/mcp/servers/:id/test', requireAuth, async (req: AuthedRequest, res: Response) => {
   const user = req.authUser!;
-  const out = await testMcpServerService(
-    sqlitePluginDb,
-    user.id,
-    resolveByokEncryptionEnv(),
-    String(req.params.id || '').trim(),
-    process.env as Record<string, unknown>
-  );
-  res.status(out.status || (out.ok ? 200 : 502)).json(out);
+  const out = await testMcpServerService(sqlitePluginDb, user.id, resolveByokEncryptionEnv(), String(req.params.id || '').trim(), process.env as Record<string, unknown>);
+  res.status(out.status || 200).json(out);
+});
+
+app.post('/api/mcp/servers/:id/connect', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await connectMcpServerService(sqlitePluginDb, user.id, resolveByokEncryptionEnv(), String(req.params.id || '').trim(), process.env as Record<string, unknown>);
+  res.status(out.status || 200).json(out);
+});
+
+app.post('/api/mcp/servers/:id/sync', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await syncMcpServerService(sqlitePluginDb, user.id, resolveByokEncryptionEnv(), String(req.params.id || '').trim(), process.env as Record<string, unknown>);
+  res.status(out.status || 200).json(out);
+});
+
+app.post('/api/mcp/servers/:id/reconnect', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await reconnectMcpServerService(sqlitePluginDb, user.id, resolveByokEncryptionEnv(), String(req.params.id || '').trim(), process.env as Record<string, unknown>);
+  res.status(out.status || 200).json(out);
+});
+
+app.post('/api/mcp/servers/:id/disconnect', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await disconnectMcpServerService(sqlitePluginDb, user.id, resolveByokEncryptionEnv(), String(req.params.id || '').trim(), {
+    revokeAuth: Boolean(req.body?.revokeAuth),
+    runtimeEnv: process.env as Record<string, unknown>
+  });
+  res.status(out.status || 200).json(out);
 });
 
 app.post('/api/mcp/servers/:id/tools/:toolName/invoke', requireAuth, async (req: AuthedRequest, res: Response) => {
@@ -14465,7 +14756,103 @@ app.post('/api/mcp/servers/:id/tools/:toolName/invoke', requireAuth, async (req:
       runtimeEnv: process.env as Record<string, unknown>
     }
   );
-  res.status(out.status || (out.ok ? 200 : 400)).json(out);
+  res.status(out.status || 200).json(out);
+});
+
+app.post('/api/mcp/servers/:id/resources/read', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await readMcpServerResourceService(
+    sqlitePluginDb,
+    user.id,
+    resolveByokEncryptionEnv(),
+    String(req.params.id || '').trim(),
+    String(req.body?.uri || '').trim(),
+    { runtimeEnv: process.env as Record<string, unknown> }
+  );
+  res.status(out.status || 200).json(out);
+});
+
+app.post('/api/mcp/servers/:id/prompts/:promptName/get', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await getMcpServerPromptService(
+    sqlitePluginDb,
+    user.id,
+    resolveByokEncryptionEnv(),
+    String(req.params.id || '').trim(),
+    String(req.params.promptName || '').trim(),
+    req.body?.args && typeof req.body.args === 'object' ? req.body.args : {},
+    { runtimeEnv: process.env as Record<string, unknown> }
+  );
+  res.status(out.status || 200).json(out);
+});
+
+app.post('/api/mcp/servers/:id/oauth/discover', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await discoverMcpOAuthMetadataService(sqlitePluginDb, user.id, resolveByokEncryptionEnv(), {
+    serverId: String(req.params.id || '').trim(),
+    endpointUrl: String(req.body?.endpointUrl || '').trim(),
+    wwwAuthenticate: String(req.body?.wwwAuthenticate || '').trim(),
+    applyToServer: req.body?.applyToServer !== false,
+    runtimeEnv: process.env as Record<string, unknown>
+  });
+  res.status(out.status || 200).json(out);
+});
+
+app.post('/api/mcp/servers/:id/oauth/register', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await registerMcpOAuthClientService(sqlitePluginDb, user.id, resolveByokEncryptionEnv(), String(req.params.id || '').trim(), {
+    registrationUrl: String(req.body?.registrationUrl || '').trim(),
+    redirectUri: resolveMcpOAuthRedirectUri(req),
+    clientName: String(req.body?.clientName || 'Chat Ocong MCP Client').trim(),
+    scope: String(req.body?.scope || '').trim(),
+    tokenAuthMethod: String(req.body?.tokenAuthMethod || 'none').trim(),
+    runtimeEnv: process.env as Record<string, unknown>
+  });
+  res.status(out.status || 200).json(out);
+});
+
+app.post('/api/mcp/servers/:id/oauth/start', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const redirectUri = resolveMcpOAuthRedirectUri(req);
+  const redirectOrigin = new URL(redirectUri).origin;
+  const clientMode: 'web' | 'android' = String(req.body?.platform || req.query.platform || '').trim().toLowerCase() === 'android'
+    ? 'android'
+    : 'web';
+  const requestedOrigin = String(req.body?.clientOrigin || req.headers.origin || '').trim();
+  const clientOrigin = requestedOrigin && isStrictGitHubClientOrigin(requestedOrigin, req, redirectOrigin)
+    ? new URL(requestedOrigin).origin
+    : redirectOrigin;
+
+  const out = await startMcpOAuthService(sqlitePluginDb, user.id, resolveByokEncryptionEnv(), String(req.params.id || '').trim(), {
+    redirectUri,
+    clientOrigin,
+    clientMode,
+    runtimeEnv: process.env as Record<string, unknown>
+  });
+  if (!out.ok) {
+    res.status(out.status || 400).json({ ok: false, error: out.error });
+    return;
+  }
+  if (clientMode === 'web' && out.nonce) {
+    const cookieOpts = getMcpStateCookieOptions(req, redirectUri);
+    res.cookie(MCP_STATE_COOKIE_NAME, out.nonce, {
+      ...cookieOpts,
+      maxAge: (out.ttlSeconds || 600) * 1000
+    });
+  }
+  res.json({ ok: true, url: out.url, callbackUrl: redirectUri });
+});
+
+app.post('/api/mcp/servers/:id/oauth/refresh', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await refreshMcpOAuthService(sqlitePluginDb, user.id, resolveByokEncryptionEnv(), String(req.params.id || '').trim(), process.env as Record<string, unknown>);
+  res.status(out.status || 200).json(out);
+});
+
+app.post('/api/mcp/servers/:id/oauth/revoke', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const out = await revokeMcpOAuthService(sqlitePluginDb, user.id, resolveByokEncryptionEnv(), String(req.params.id || '').trim(), process.env as Record<string, unknown>);
+  res.status(out.status || 200).json(out);
 });
 
 // ---------------------------------------------------------------------------

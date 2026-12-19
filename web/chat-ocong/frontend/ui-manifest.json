@@ -7,9 +7,9 @@
   "featureCompatVersion": 2,
   "minNativeVersionCode": 10100,
   "minNativeVersionName": "1.1",
-  "generatedAt": "2026-12-18T09:25:45.866Z",
+  "generatedAt": "2026-12-19T14:22:22.693Z",
   "fileCount": 20,
-  "totalBytes": 2702721,
+  "totalBytes": 2835444,
   "files": [
     {
       "path": "assets/icons/ocong-avatar.svg",
@@ -85,14 +85,14 @@
     },
     {
       "path": "index.html",
-      "sha256": "ce88782c6e1075ea8da9632d901e8d8a7791fdb50bf7919af25869abca830cde",
-      "size": 158275,
+      "sha256": "1e760cd0241ae7127f5e940ce4929903edd3fc2a50bd0622c0aea58110f5d033",
+      "size": 177903,
       "contentType": "text/html; charset=utf-8"
     },
     {
       "path": "native-bridge.js",
-      "sha256": "2c75db75251773df258f0ee0dd7cf0d62d65a0b9deb5a55304cbd834612148f2",
-      "size": 33201,
+      "sha256": "88f160124e907e5790f87d04a9273d4b8a85345ed36bdf4380604ba290d9b1da",
+      "size": 34980,
       "contentType": "application/javascript; charset=utf-8"
     },
     {
@@ -103,14 +103,14 @@
     },
     {
       "path": "plugin-mcp.js",
-      "sha256": "6cdccaed7d980c36a20b8468516d2b82164de6889f69a8468b55643ceef763ab",
-      "size": 66677,
+      "sha256": "0ef6361e59e7fdaf050f7aad27cc9ed7e4f37a859ed57d9666ed7289fa22d971",
+      "size": 130496,
       "contentType": "application/javascript; charset=utf-8"
     },
     {
       "path": "script.js",
-      "sha256": "47cb7fe6f6a126069ef3ee9973353d4b4b4c823fe22327a1fba9c1f0829cdfd3",
-      "size": 373818,
+      "sha256": "bf3ea75d0aba310d75feca37722157b08662a8345f01c55d819b109cdf232a4c",
+      "size": 373973,
       "contentType": "application/javascript; charset=utf-8"
     },
     {
@@ -121,14 +121,14 @@
     },
     {
       "path": "style.css",
-      "sha256": "a4d7cea9283a1c8c09afa563f80dd8d084875dc0849b4dcbce5f85bf5a6743cc",
-      "size": 172413,
+      "sha256": "15ef43dc2d3ad4b60e61e6e22f8cad99b22bfecd2edfff66bab5205b5e06bead",
+      "size": 180207,
       "contentType": "text/css; charset=utf-8"
     },
     {
       "path": "workspace.js",
-      "sha256": "fd0496361ec13ba7b89114581c0b7bacfbc2630d6d33f2528dc6a722929461fe",
-      "size": 331983,
+      "sha256": "b5e9a7bc3483a260fd08dc4f2b4ca1e197246568b33516fd3f2fb859b57de5cf",
+      "size": 371531,
       "contentType": "application/javascript; charset=utf-8"
     }
   ]

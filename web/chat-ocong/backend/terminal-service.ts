@@ -158,6 +158,55 @@ function isExecutableFile(targetPath: string): boolean {
   }
 }
 
+export interface DetectedShellDescriptor {
+  platform: string;
+  name: string;
+  path: string;
+  available: boolean;
+}
+
+export function detectAvailableOsShells(
+  env: Record<string, string | undefined> = process.env,
+  platform: string = process.platform
+): DetectedShellDescriptor[] {
+  const results: DetectedShellDescriptor[] = [];
+  const seen = new Set<string>();
+  const pushIfValid = (candidate: string | undefined, fallbackName?: string) => {
+    const clean = String(candidate || '').trim();
+    if (!clean || seen.has(clean)) return;
+    if (isExecutableFile(clean)) {
+      seen.add(clean);
+      results.push({
+        platform,
+        name: fallbackName || path.basename(clean).replace(/\.exe$/i, ''),
+        path: clean,
+        available: true
+      });
+    }
+  };
+
+  if (platform === 'win32') {
+    const sysRoot = env.SystemRoot || env.WINDIR || 'C:\\Windows';
+    pushIfValid('C:\\Program Files\\PowerShell\\7\\pwsh.exe', 'pwsh');
+    pushIfValid(path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), 'powershell');
+    pushIfValid(env.COMSPEC || path.join(sysRoot, 'System32', 'cmd.exe'), 'cmd');
+  } else if (platform === 'darwin') {
+    pushIfValid(env.SHELL);
+    pushIfValid('/bin/zsh', 'zsh');
+    pushIfValid('/bin/bash', 'bash');
+    pushIfValid('/bin/sh', 'sh');
+  } else {
+    pushIfValid(env.SHELL);
+    pushIfValid('/usr/bin/bash', 'bash');
+    pushIfValid('/bin/bash', 'bash');
+    pushIfValid('/usr/bin/zsh', 'zsh');
+    pushIfValid('/bin/zsh', 'zsh');
+    pushIfValid('/bin/sh', 'sh');
+  }
+
+  return results;
+}
+
 function tryLoadOptionalNodePty(): { installed: boolean; module: any; reason: string } {
   try {
     const resolved = require.resolve('node-pty');

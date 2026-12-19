@@ -21,7 +21,9 @@
   const ws = {
     initialized: false,
     projects: [],
+    localProjects: [],
     activeProject: null,
+    nativeLocalProjectId: '',
     files: [],
     virtualFolders: new Set(),
     collapsedFolders: new Set(),
@@ -83,6 +85,7 @@
     consoleTab: 'terminal',
     runtimeErrorCount: 0,
     terminal: {
+      source: 'cloud', // 'cloud' | 'companion' | 'android-local'
       ws: null,
       projectId: '',
       connected: false,
@@ -94,7 +97,22 @@
       historyIndex: -1,
       historyDraft: '',
       unavailableMessage: '',
-      sessionPromise: null
+      sessionPromise: null,
+      companion: {
+        url: 'http://127.0.0.1:47910',
+        token: '',
+        sessionId: '',
+        ws: null,
+        connected: false,
+        connecting: false,
+        status: 'disconnected', // 'disconnected' | 'connecting' | 'connected' | 'permission_required'
+        shellName: '',
+        platform: '',
+        ptyBackend: '',
+        pollTimer: null,
+        seq: 0,
+        error: ''
+      }
     },
     agentRunning: false,
     agentAbort: null,
@@ -138,8 +156,28 @@
     return Boolean(getBridge()?.getUser?.());
   }
 
+  function isNativeLocalBridgeAvailable() {
+    return Boolean(
+      window.OcongHybrid?.isNative?.() &&
+      window.OcongHybrid?.hasCapability?.('localWorkspace') &&
+      window.OcongHybrid?.localWorkspace
+    );
+  }
+
+  function isNativeLocalProjectActive() {
+    return Boolean(ws.activeProject?.isNativeLocal && ws.activeProject?.nativeProjectId);
+  }
+
+  function isDesktopLocalProjectActive() {
+    return Boolean(ws.localRootHandle && ws.activeProject?.isLocal && !ws.activeProject?.isNativeLocal);
+  }
+
   function isLocalProjectActive() {
-    return Boolean(ws.localRootHandle && ws.activeProject?.isLocal);
+    return isDesktopLocalProjectActive() || isNativeLocalProjectActive();
+  }
+
+  function canAccessLocalProjects() {
+    return hasWorkspaceAccess() || isNativeLocalBridgeAvailable();
   }
 
   function formatBytesWs(bytes) {
@@ -306,48 +344,205 @@
   // Project & File Loaders
   // ---------------------------------------------------------------------------
 
+  function mapNativeLocalProjectRecord(raw) {
+    const rawId = String(raw?.id || '').trim();
+    if (!rawId) return null;
+    const isSaf = Boolean(raw?.safLinked || raw?.storageMode === 'SAF');
+    return {
+      id: `native-local:${rawId}`,
+      nativeProjectId: rawId,
+      name: String(raw?.name || 'Proyek Lokal'),
+      entry_file: String(raw?.entryFile || raw?.entry_file || 'index.html'),
+      template: String(raw?.template || 'web'),
+      storageMode: String(raw?.storageMode || (isSaf ? 'SAF' : 'APP')),
+      safLinked: isSaf,
+      safPermissionMissing: Boolean(raw?.safPermissionMissing),
+      file_count: Number(raw?.fileCount ?? raw?.file_count ?? 0),
+      updated_at: raw?.updatedAt || raw?.updated_at || '',
+      isLocal: true,
+      isNativeLocal: true
+    };
+  }
+
+  function getAllVisibleProjects() {
+    return [...ws.localProjects, ...ws.projects];
+  }
+
+  async function refreshNativeLocalProjects() {
+    if (!isNativeLocalBridgeAvailable()) {
+      ws.localProjects = [];
+      return [];
+    }
+    try {
+      const res = await window.OcongHybrid.localWorkspace.listProjects();
+      const rows = Array.isArray(res?.projects) ? res.projects : [];
+      ws.localProjects = rows.map(mapNativeLocalProjectRecord).filter(Boolean);
+    } catch {
+      ws.localProjects = [];
+    }
+    return ws.localProjects;
+  }
+
   async function refreshProjects(preferredId = '') {
     const bridge = getBridge();
-    if (!bridge || (!bridge.isAuthenticated?.() && !bridge.getToken())) return;
-    if (!hasWorkspaceAccess()) {
+    const hasCloudAuth = Boolean(bridge && (bridge.isAuthenticated?.() || bridge.getToken()) && hasWorkspaceAccess());
+    await refreshNativeLocalProjects();
+
+    if (hasCloudAuth) {
+      try {
+        const data = await bridge.apiFetch('/api/projects');
+        ws.projects = Array.isArray(data.projects) ? data.projects : [];
+      } catch (err) {
+        if (!isNativeLocalBridgeAvailable()) {
+          bridge?.showToast?.(err.message || 'Gagal memuat daftar proyek.', 'error');
+        }
+        ws.projects = [];
+      }
+    } else {
       ws.projects = [];
-      ws.activeProject = null;
-      ws.files = [];
-      renderProjectDropdown();
-      renderWorkspaceAccessState();
-      return;
     }
 
-    try {
-      const data = await bridge.apiFetch('/api/projects');
-      ws.projects = Array.isArray(data.projects) ? data.projects : [];
-      renderProjectDropdown();
+    renderProjectDropdown();
+    renderWorkspaceAccessState();
 
-      const targetId = preferredId || ws.activeProject?.id || ws.projects[0]?.id || '';
-      if (targetId && ws.projects.some((p) => p.id === targetId)) {
-        await loadProject(targetId);
+    const allProjects = getAllVisibleProjects();
+    const targetId = preferredId || ws.activeProject?.id || allProjects[0]?.id || '';
+    if (targetId && allProjects.some((p) => p.id === targetId)) {
+      await loadProject(targetId);
+    } else {
+      ws.activeProject = null;
+      ws.nativeLocalProjectId = '';
+      ws.files = [];
+      ws.openTabs = [];
+      ws.activeFilePath = '';
+      renderAllWorkspacePanels();
+    }
+  }
+
+  async function loadNativeLocalProject(projectId) {
+    const bridge = getBridge();
+    const nativeId = String(projectId || '').replace(/^native-local:/, '');
+    if (!nativeId || !isNativeLocalBridgeAvailable()) return;
+    const isSwitchingProject = ws.activeProject?.id !== `native-local:${nativeId}`;
+    try {
+      await refreshNativeLocalProjects();
+      const meta = ws.localProjects.find((p) => p.nativeProjectId === nativeId) || {
+        id: `native-local:${nativeId}`,
+        nativeProjectId: nativeId,
+        name: 'Proyek Lokal',
+        entry_file: 'index.html',
+        storageMode: 'APP',
+        safLinked: false,
+        safPermissionMissing: false,
+        file_count: 0,
+        isLocal: true,
+        isNativeLocal: true
+      };
+      const fileListRes = await window.OcongHybrid.localWorkspace.listFiles(nativeId);
+      const rawFiles = Array.isArray(fileListRes?.files) ? fileListRes.files : [];
+      const loadedFiles = [];
+      for (const rf of rawFiles) {
+        const relPath = String(rf?.path || '').trim();
+        if (!relPath) continue;
+        let content = '';
+        try {
+          const readRes = await window.OcongHybrid.localWorkspace.readFile(nativeId, relPath);
+          content = typeof readRes?.content === 'string' ? readRes.content : '';
+        } catch {
+          content = '';
+        }
+        loadedFiles.push({
+          id: `native-local-file:${rf.id || relPath}`,
+          nativeFileId: rf.id || '',
+          path: relPath,
+          language: String(rf.language || detectLangLabel(relPath)),
+          content,
+          size_bytes: Number(rf.sizeBytes ?? content.length),
+          isLocal: true,
+          isNativeLocal: true
+        });
+      }
+      loadedFiles.sort((a, b) => a.path.localeCompare(b.path));
+      meta.file_count = loadedFiles.length;
+
+      ws.localRootHandle = null;
+      ws.nativeLocalProjectId = nativeId;
+      ws.activeProject = meta;
+      ws.files = loadedFiles;
+      ws.virtualFolders = new Set();
+      ws.dirtyNonTabFiles = false;
+      ws.previewStale = false;
+      ws.staticBundleCache = { fp: '', importMapScript: '' };
+      if (isSwitchingProject) {
+        ws.filesFingerprint = '';
+        ws.phpCookies = {};
+        ws.phpSessionStore = {};
+        ws.phpQuery = '';
+        ws.previewEntry = meta.entry_file || '';
+        ws.navHistory = [];
+        ws.navHistoryIndex = -1;
+        ws.closedTabsHistory = [];
+        ws.diagnosticsByPath.clear();
+        ws.activeDiagnostics = [];
+        const qInput = $('ws-php-query');
+        if (qInput) qInput.value = '';
+      }
+
+      const byPath = new Map(ws.files.map((f) => [f.path, f]));
+      ws.openTabs = ws.openTabs
+        .filter((t) => byPath.has(t.path))
+        .map((t) => {
+          const fresh = byPath.get(t.path);
+          return t.dirty
+            ? { ...t, fileId: fresh.id }
+            : { ...t, fileId: fresh.id, savedContent: fresh.content, draftContent: fresh.content, language: fresh.language };
+        });
+
+      const select = $('ws-project-select');
+      if (select && ws.activeProject) select.value = ws.activeProject.id;
+
+      if (ws.openTabs.length === 0 && ws.files.length > 0) {
+        const entry = ws.files.find((f) => f.path === ws.activeProject?.entry_file) || ws.files[0];
+        if (entry) openFileTab(entry.path);
+      } else if (ws.activeFilePath && byPath.has(ws.activeFilePath)) {
+        renderEditorForTab(ws.activeFilePath);
+      } else if (ws.openTabs.length > 0) {
+        renderEditorForTab(ws.openTabs[0].path);
       } else {
-        ws.activeProject = null;
-        ws.files = [];
-        ws.openTabs = [];
         ws.activeFilePath = '';
-        renderAllWorkspacePanels();
+        renderEditorEmpty();
+      }
+
+      bridge?.setProjectChatContext?.(ws.activeProject.id, ws.activeProject.name, ws.activeFilePath);
+      renderAllWorkspacePanels();
+      updateNavButtons();
+      renderProblemsDrawer();
+      renderEditorOutline();
+      renderSourceControlHook();
+      updateEditorStatusbar();
+      scheduleLivePreviewRender(true);
+      if (ws.terminal.source === 'android-local') {
+        updateTerminalStatusUI();
       }
     } catch (err) {
-      bridge.showToast(err.message || 'Gagal memuat daftar proyek.', 'error');
+      bridge?.showToast?.(err?.message || 'Gagal membuka proyek lokal.', 'error');
     }
   }
 
   async function loadProject(projectId) {
     const bridge = getBridge();
-    if (!bridge || !projectId || !hasWorkspaceAccess()) return;
-    if (String(projectId).startsWith('local:') && isLocalProjectActive()) {
+    if (!projectId) return;
+    if (String(projectId).startsWith('native-local:')) {
+      await loadNativeLocalProject(projectId);
+      return;
+    }
+    if (String(projectId).startsWith('local:') && isDesktopLocalProjectActive()) {
       await reloadLocalProjectFiles();
       return;
     }
-    if (!String(projectId).startsWith('local:')) {
-      ws.localRootHandle = null;
-    }
+    if (!bridge || !hasWorkspaceAccess()) return;
+    ws.localRootHandle = null;
+    ws.nativeLocalProjectId = '';
     const isSwitchingProject = ws.activeProject?.id !== projectId;
     try {
       const data = await bridge.apiFetch(`/api/projects/${encodeURIComponent(projectId)}`);
@@ -427,42 +622,82 @@
   }
 
   function renderWorkspaceAccessState() {
-    const allowed = hasWorkspaceAccess();
+    const cloudAllowed = hasWorkspaceAccess();
+    const localAllowed = canAccessLocalProjects();
+    const isNativeLocal = isNativeLocalProjectActive();
+    const hasActiveLocal = isLocalProjectActive();
     const gate = $('ws-free-gate');
-    if (gate) gate.classList.toggle('hidden', allowed);
+    if (gate) gate.classList.toggle('hidden', cloudAllowed || isNativeLocalBridgeAvailable());
 
-    const disableIds = [
-      'ws-new-project-btn', 'ws-rename-project-btn', 'ws-delete-project-btn',
-      'ws-import-zip-btn', 'ws-export-zip-btn', 'ws-github-project-btn', 'ws-new-file-btn', 'ws-new-folder-btn',
-      'ws-save-file-btn', 'ws-checkpoint-create-btn',
+    const cloudOnlyIds = [
+      'ws-import-zip-btn', 'ws-github-project-btn', 'ws-checkpoint-create-btn',
       'ws-github-connect-btn', 'ws-github-oauth-btn', 'ws-github-link-btn',
       'ws-github-import-new-btn', 'ws-github-pull-btn', 'ws-github-push-btn',
-      'ws-agent-start-btn', 'ws-empty-new-file-btn', 'ws-empty-import-zip-btn'
+      'ws-agent-start-btn', 'ws-empty-import-zip-btn'
     ];
-    disableIds.forEach((id) => {
+    cloudOnlyIds.forEach((id) => {
       const btn = $(id);
-      if (btn) btn.disabled = !allowed;
+      if (btn) btn.disabled = !cloudAllowed || (isLocalProjectActive() && id === 'ws-agent-start-btn');
     });
-    if (ws.editor) ws.editor.setReadOnly(!allowed);
+
+    const localCapableIds = [
+      'ws-new-project-btn', 'ws-rename-project-btn', 'ws-delete-project-btn',
+      'ws-export-zip-btn', 'ws-new-file-btn', 'ws-new-folder-btn',
+      'ws-save-file-btn', 'ws-empty-new-file-btn'
+    ];
+    localCapableIds.forEach((id) => {
+      const btn = $(id);
+      if (btn) btn.disabled = !localAllowed;
+    });
+
+    // Progressive local/SAF menu items
+    const newLocalBtn = $('ws-new-local-project-btn');
+    if (newLocalBtn) newLocalBtn.classList.toggle('hidden', !isNativeLocalBridgeAvailable());
+    const safSyncBtn = $('ws-saf-sync-btn');
+    if (safSyncBtn) safSyncBtn.classList.toggle('hidden', !(isNativeLocal && ws.activeProject?.safLinked));
+    const safRelinkBtn = $('ws-saf-relink-btn');
+    if (safRelinkBtn) safRelinkBtn.classList.toggle('hidden', !(isNativeLocal && ws.activeProject?.safPermissionMissing));
+    const safExportBtn = $('ws-saf-export-btn');
+    if (safExportBtn) safExportBtn.classList.toggle('hidden', !isNativeLocal);
+    const pushCloudBtn = $('ws-push-local-cloud-btn');
+    if (pushCloudBtn) {
+      pushCloudBtn.classList.toggle('hidden', !(hasActiveLocal && cloudAllowed));
+      pushCloudBtn.disabled = !(hasActiveLocal && cloudAllowed);
+    }
+
+    const safBanner = $('ws-saf-perm-banner');
+    if (safBanner) {
+      safBanner.classList.toggle('hidden', !(isNativeLocal && ws.activeProject?.safPermissionMissing));
+    }
+
+    if (ws.editor) ws.editor.setReadOnly(!(cloudAllowed || hasActiveLocal || isNativeLocalBridgeAvailable()));
   }
 
   function renderProjectDropdown() {
     const sel = $('ws-project-select');
     if (!sel) return;
-    if (ws.projects.length === 0) {
+    const allProjects = getAllVisibleProjects();
+    if (allProjects.length === 0) {
+      const emptyLabel = canAccessLocalProjects() ? '-- Belum ada proyek --' : 'Masuk untuk mengakses';
       syncSelectOptions(
         sel,
-        [{ value: '', label: hasWorkspaceAccess() ? '-- Belum ada proyek --' : 'Masuk untuk mengakses' }],
+        [{ value: '', label: emptyLabel }],
         '',
         { deferIfFocused: true, allowEmpty: true }
       );
       return;
     }
-    const items = ws.projects.map((p) => ({
-      value: p.id,
-      label: `${p.name} (${p.file_count ?? 0} file)`
-    }));
-    const desired = ws.activeProject?.id || ws.projects[0]?.id || '';
+    const items = [
+      ...ws.localProjects.map((p) => ({
+        value: p.id,
+        label: `[Lokal] ${p.name} (${p.file_count ?? 0} file)${p.safPermissionMissing ? ' · Perlu izin' : ''}`
+      })),
+      ...ws.projects.map((p) => ({
+        value: p.id,
+        label: `${ws.localProjects.length > 0 ? '[Cloud] ' : ''}${p.name} (${p.file_count ?? 0} file)`
+      }))
+    ];
+    const desired = ws.activeProject?.id || allProjects[0]?.id || '';
     syncSelectOptions(sel, items, desired, { deferIfFocused: true });
   }
 
@@ -476,15 +711,44 @@
     renderSourceControlHook();
     renderGitHubPanel();
     updateEditorStatusbar();
+    syncTerminalSourceUI();
   }
 
   // ---------------------------------------------------------------------------
   // Project CRUD + ZIP Import / Export
   // ---------------------------------------------------------------------------
 
+  async function promptCreateLocalProject() {
+    const bridge = getBridge();
+    if (!isNativeLocalBridgeAvailable()) {
+      bridge?.showToast?.('Proyek lokal perangkat hanya tersedia di APK Android Chat Ocong.', 'info');
+      return;
+    }
+    bridge.showPrompt('Buat Proyek Lokal (Offline)', '', async (name) => {
+      if (!name || name.trim().length < 2) {
+        bridge.showToast('Nama proyek minimal 2 karakter.', 'error');
+        return;
+      }
+      try {
+        const res = await window.OcongHybrid.localWorkspace.createProject(name.trim(), 'web');
+        const createdId = res?.id ? `native-local:${res.id}` : '';
+        bridge.showToast(`Proyek lokal "${res?.name || name.trim()}" dibuat.`, 'success');
+        ws.openTabs = [];
+        ws.activeFilePath = '';
+        await refreshProjects(createdId);
+      } catch (err) {
+        bridge.showToast(err?.message || 'Gagal membuat proyek lokal.', 'error');
+      }
+    }, { placeholderKey: 'promptNewProject' });
+  }
+
   async function promptCreateProject() {
     const bridge = getBridge();
     if (!hasWorkspaceAccess()) {
+      if (isNativeLocalBridgeAvailable()) {
+        await promptCreateLocalProject();
+        return;
+      }
       bridge?.showToast?.('Silakan masuk terlebih dahulu.', 'error');
       return;
     }
@@ -518,6 +782,14 @@
     bridge.showPrompt('Ubah Nama Proyek', ws.activeProject.name, async (nextName) => {
       if (!nextName || nextName.trim().length < 2) return;
       try {
+        if (isNativeLocalProjectActive()) {
+          const res = await window.OcongHybrid.localWorkspace.renameProject(ws.activeProject.nativeProjectId, nextName.trim());
+          ws.activeProject.name = res?.name || nextName.trim();
+          bridge.setProjectChatContext(ws.activeProject.id, ws.activeProject.name, ws.activeFilePath);
+          await refreshProjects(ws.activeProject.id);
+          bridge.showToast('Nama proyek lokal diperbarui.', 'success');
+          return;
+        }
         const data = await bridge.apiFetch(`/api/projects/${encodeURIComponent(ws.activeProject.id)}`, {
           method: 'PATCH',
           body: JSON.stringify({ name: nextName.trim() })
@@ -536,13 +808,21 @@
     const bridge = getBridge();
     if (!ws.activeProject) return;
     const target = ws.activeProject;
+    const isNativeLocal = Boolean(target.isNativeLocal && target.nativeProjectId);
     bridge.showConfirm(
       'Hapus Proyek?',
-      `Semua file, memory, checkpoint, dan riwayat agent pada "${target.name}" akan dihapus permanen.`,
+      isNativeLocal
+        ? `Proyek lokal "${target.name}" akan dihapus dari penyimpanan aplikasi Chat Ocong. File asli di folder SAF perangkat (jika ditautkan) tidak dihapus.`
+        : `Semua file, memory, checkpoint, dan riwayat agent pada "${target.name}" akan dihapus permanen.`,
       async () => {
         try {
-          await bridge.apiFetch(`/api/projects/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
+          if (isNativeLocal) {
+            await window.OcongHybrid.localWorkspace.deleteProject(target.nativeProjectId);
+          } else {
+            await bridge.apiFetch(`/api/projects/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
+          }
           ws.activeProject = null;
+          ws.nativeLocalProjectId = '';
           ws.openTabs = [];
           ws.activeFilePath = '';
           ws.phpCookies = {};
@@ -558,6 +838,112 @@
         }
       }
     );
+  }
+
+  async function syncNativeLocalFromSaf() {
+    const bridge = getBridge();
+    if (!isNativeLocalProjectActive()) return;
+    try {
+      const res = await window.OcongHybrid.localWorkspace.syncFromSaf(ws.activeProject.nativeProjectId);
+      await loadNativeLocalProject(ws.activeProject.id);
+      bridge?.showToast?.(`Sinkronisasi SAF selesai (${res?.syncedCount ?? 0} file).`, 'success');
+    } catch (err) {
+      bridge?.showToast?.(err?.message || 'Gagal sinkronisasi dari folder SAF.', 'error');
+    }
+  }
+
+  async function relinkNativeLocalSaf() {
+    const bridge = getBridge();
+    if (!isNativeLocalProjectActive()) return;
+    try {
+      const res = await window.OcongHybrid.localWorkspace.relinkSafFolder(ws.activeProject.nativeProjectId);
+      if (res?.cancelled) return;
+      await loadNativeLocalProject(ws.activeProject.id);
+      bridge?.showToast?.('Izin folder SAF berhasil ditautkan ulang.', 'success');
+    } catch (err) {
+      bridge?.showToast?.(err?.message || 'Gagal menautkan ulang izin folder SAF.', 'error');
+    }
+  }
+
+  async function exportNativeLocalToSaf() {
+    const bridge = getBridge();
+    if (!isNativeLocalProjectActive()) return;
+    try {
+      const res = await window.OcongHybrid.localWorkspace.exportToSafFolder(ws.activeProject.nativeProjectId);
+      if (res?.cancelled) return;
+      bridge?.showToast?.(`${res?.exportedCount ?? 0} file diekspor ke folder perangkat.`, 'success');
+    } catch (err) {
+      bridge?.showToast?.(err?.message || 'Gagal mengekspor proyek ke folder SAF.', 'error');
+    }
+  }
+
+  function syncNativeLocalToCloud() {
+    const bridge = getBridge();
+    if (!isLocalProjectActive() || !hasWorkspaceAccess()) {
+      bridge?.showToast?.('Masuk ke akun Cloud terlebih dahulu untuk menyalin proyek lokal ke Cloud.', 'info');
+      return;
+    }
+    const sourceProject = ws.activeProject;
+    const filesSnapshot = ws.files.map((f) => ({
+      path: f.path,
+      content: String(f.content ?? '')
+    }));
+    bridge.showConfirm(
+      'Salin Proyek Lokal ke Cloud?',
+      `${filesSnapshot.length} file dari "${sourceProject.name}" akan diunggah sebagai proyek Cloud baru. File lokal asli Anda tetap aman dan tidak berubah.`,
+      async () => {
+        try {
+          const created = await bridge.apiFetch('/api/projects', {
+            method: 'POST',
+            body: JSON.stringify({
+              name: sourceProject.name.replace(/^\[Lokal\]\s*/i, ''),
+              template: 'web',
+              entry_file: sourceProject.entry_file || 'index.html'
+            })
+          });
+          const cloudId = created?.project?.id;
+          if (!cloudId) throw new Error('Gagal membuat proyek Cloud tujuan.');
+          let uploaded = 0;
+          for (const file of filesSnapshot) {
+            await bridge.apiFetch(`/api/projects/${encodeURIComponent(cloudId)}/files`, {
+              method: 'POST',
+              body: JSON.stringify({ path: file.path, content: file.content })
+            });
+            uploaded += 1;
+          }
+          bridge.showToast(`${uploaded} file berhasil disalin ke proyek Cloud "${created.project.name}".`, 'success');
+          await refreshProjects(cloudId);
+        } catch (err) {
+          bridge.showToast(err?.message || 'Gagal menyalin proyek lokal ke Cloud.', 'error');
+        }
+      },
+      { confirmLabel: 'Salin ke Cloud', cancelLabel: 'Batal' }
+    );
+  }
+
+  async function setEntryFileForActiveProject(targetPath) {
+    const bridge = getBridge();
+    if (!ws.activeProject || !targetPath) return;
+    try {
+      if (isNativeLocalProjectActive()) {
+        await window.OcongHybrid.localWorkspace.setEntryFile(ws.activeProject.nativeProjectId, targetPath);
+        ws.activeProject.entry_file = targetPath;
+      } else if (isDesktopLocalProjectActive()) {
+        ws.activeProject.entry_file = targetPath;
+      } else {
+        const data = await bridge.apiFetch(`/api/projects/${encodeURIComponent(ws.activeProject.id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ entry_file: targetPath })
+        });
+        ws.activeProject = data.project;
+      }
+      ws.previewEntry = targetPath;
+      renderPreviewEntryOptions();
+      renderLivePreviewNow();
+      bridge?.showToast?.(`Entry file diubah ke "${targetPath}".`, 'success');
+    } catch (err) {
+      bridge?.showToast?.(err?.message || 'Gagal mengubah entry file.', 'error');
+    }
   }
 
   function setZipProgressUi({ visible = true, name = '', pct = 0, status = '', paused = false } = {}) {
@@ -941,6 +1327,11 @@
       return;
     }
     try {
+      if (isNativeLocalProjectActive()) {
+        const res = await window.OcongHybrid.localWorkspace.exportZip(ws.activeProject.nativeProjectId);
+        bridge?.showToast?.(`Proyek lokal diexport sebagai ZIP${res?.filename ? `: ${res.filename}` : '.'}`, 'success');
+        return;
+      }
       const zipFetchOpts = window.OcongHybrid?.buildAuthFetchOptions
         ? window.OcongHybrid.buildAuthFetchOptions({}, bridge.getToken())
         : { headers: { Authorization: `Bearer ${bridge.getToken()}` } };
@@ -1040,7 +1431,10 @@
     if (nextPath === file.path) return;
     try {
       let updatedFile;
-      if (isLocalProjectActive()) {
+      if (isNativeLocalProjectActive()) {
+        await window.OcongHybrid.localWorkspace.renameFile(ws.activeProject.nativeProjectId, file.path, nextPath);
+        updatedFile = { ...file, id: `native-local-file:${nextPath}`, path: nextPath, language: detectLangLabel(nextPath), isLocal: true, isNativeLocal: true };
+      } else if (isDesktopLocalProjectActive()) {
         const ok = await verifyLocalDirPermission(ws.localRootHandle, true);
         if (!ok) throw new Error('Izin tulis folder lokal ditolak.');
         const destDir = await resolveLocalDirHandle(cleanFolder, true);
@@ -1101,7 +1495,18 @@
     }
     try {
       let createdFile;
-      if (isLocalProjectActive()) {
+      if (isNativeLocalProjectActive()) {
+        await window.OcongHybrid.localWorkspace.createFile(ws.activeProject.nativeProjectId, candidate, ws.clipboardFile.content || '');
+        createdFile = {
+          id: `native-local-file:${candidate}`,
+          path: candidate,
+          language: detectLangLabel(candidate),
+          content: ws.clipboardFile.content || '',
+          size_bytes: (ws.clipboardFile.content || '').length,
+          isLocal: true,
+          isNativeLocal: true
+        };
+      } else if (isDesktopLocalProjectActive()) {
         const ok = await verifyLocalDirPermission(ws.localRootHandle, true);
         if (!ok) throw new Error('Izin tulis folder lokal ditolak.');
         const parts = candidate.split('/').filter(Boolean);
@@ -1458,8 +1863,22 @@
 
   async function openLocalProjectFolder() {
     const bridge = getBridge();
+    if (isNativeLocalBridgeAvailable()) {
+      try {
+        const res = await window.OcongHybrid.localWorkspace.openSafFolder({ linkLiveSaf: true });
+        if (res?.cancelled) return;
+        const createdId = res?.id ? `native-local:${res.id}` : '';
+        ws.openTabs = [];
+        ws.activeFilePath = '';
+        await refreshProjects(createdId);
+        bridge?.showToast?.(`Folder perangkat "${res?.name || 'Lokal'}" dimuat (${res?.fileCount ?? ws.files.length} file).`, 'success');
+      } catch (err) {
+        bridge?.showToast?.(err?.message || 'Gagal membuka folder perangkat (SAF).', 'error');
+      }
+      return;
+    }
     if (typeof window.showDirectoryPicker !== 'function') {
-      bridge?.showToast?.('Browser ini belum mendukung File System Access API (Buka Folder Lokal). Gunakan Chrome/Edge desktop atau Import ZIP.', 'error');
+      bridge?.showToast?.('Browser ini belum mendukung File System Access API (Buka Folder Lokal). Gunakan Chrome/Edge desktop, APK Android Chat Ocong, atau Import ZIP.', 'error');
       return;
     }
     try {
@@ -1470,6 +1889,7 @@
         return;
       }
       ws.localRootHandle = handle;
+      ws.nativeLocalProjectId = '';
       ws.openTabs = [];
       ws.activeFilePath = '';
       ws.activeProject = { id: `local:${handle.name}`, name: `[Lokal] ${handle.name}`, entry_file: '', isLocal: true };
@@ -1506,7 +1926,18 @@
       const clean = String(inputPath || '').trim().replace(/^\/+/, '');
       if (!clean || clean.endsWith('/')) return;
       try {
-        if (isLocalProjectActive()) {
+        if (isNativeLocalProjectActive()) {
+          await window.OcongHybrid.localWorkspace.createFile(ws.activeProject.nativeProjectId, clean, '');
+          const created = { id: `native-local-file:${clean}`, path: clean, language: detectLangLabel(clean), content: '', size_bytes: 0, isLocal: true, isNativeLocal: true };
+          if (!ws.files.some((f) => f.path === clean)) ws.files.push(created);
+          renderFileTree();
+          renderPreviewEntryOptions();
+          openFileTab(clean);
+          setMobilePane('editor');
+          bridge.showToast(`File lokal "${clean}" dibuat.`, 'success');
+          return;
+        }
+        if (isDesktopLocalProjectActive()) {
           const ok = await verifyLocalDirPermission(ws.localRootHandle, true);
           if (!ok) throw new Error('Izin tulis folder lokal ditolak.');
           const parts = clean.split('/').filter(Boolean);
@@ -1553,7 +1984,7 @@
         bridge.showToast('Path folder tidak valid.', 'error');
         return;
       }
-      if (isLocalProjectActive()) {
+      if (isDesktopLocalProjectActive()) {
         try {
           const ok = await verifyLocalDirPermission(ws.localRootHandle, true);
           if (!ok) throw new Error('Izin tulis folder lokal ditolak.');
@@ -1623,7 +2054,9 @@
       parts.join('\n'),
       async () => {
         try {
-          if (isLocalProjectActive()) {
+          if (isNativeLocalProjectActive()) {
+            await window.OcongHybrid.localWorkspace.deleteFolder(ws.activeProject.nativeProjectId, folderPath);
+          } else if (isDesktopLocalProjectActive()) {
             const granted = await verifyLocalDirPermission(ws.localRootHandle, true);
             if (!granted) {
               throw new Error('Izin tulis folder lokal ditolak. Folder tidak dihapus.');
@@ -1695,7 +2128,10 @@
       const oldPrefix = `${oldFolder}/`;
       const nextPrefix = `${nextFolder}/`;
       try {
-        if (isLocalProjectActive()) {
+        if (isNativeLocalProjectActive()) {
+          await window.OcongHybrid.localWorkspace.renameFolder(ws.activeProject.nativeProjectId, oldFolder, nextFolder);
+          await loadNativeLocalProject(ws.activeProject.id);
+        } else if (isDesktopLocalProjectActive()) {
           const granted = await verifyLocalDirPermission(ws.localRootHandle, true);
           if (!granted) throw new Error('Izin tulis folder lokal ditolak.');
           const srcDir = await resolveLocalDirHandle(oldFolder, false);
@@ -1757,7 +2193,10 @@
       if (!clean || clean === file.path) return;
       try {
         let updatedFile;
-        if (isLocalProjectActive()) {
+        if (isNativeLocalProjectActive()) {
+          await window.OcongHybrid.localWorkspace.renameFile(ws.activeProject.nativeProjectId, file.path, clean);
+          updatedFile = { ...file, id: `native-local-file:${clean}`, path: clean, language: detectLangLabel(clean), isLocal: true, isNativeLocal: true };
+        } else if (isDesktopLocalProjectActive()) {
           const ok = await verifyLocalDirPermission(ws.localRootHandle, true);
           if (!ok) throw new Error('Izin tulis folder lokal ditolak.');
           const parts = clean.split('/').filter(Boolean);
@@ -1805,7 +2244,29 @@
     const bridge = getBridge();
     if (!ws.activeProject || !file) return;
     try {
-      if (isLocalProjectActive()) {
+      if (isNativeLocalProjectActive()) {
+        const base = file.path.includes('/') ? file.path.slice(file.path.lastIndexOf('/') + 1) : file.path;
+        const dir = file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/')) : '';
+        const dotIdx = base.lastIndexOf('.');
+        const stem = dotIdx > 0 ? base.slice(0, dotIdx) : base;
+        const ext = dotIdx > 0 ? base.slice(dotIdx) : '';
+        const existingPaths = new Set(ws.files.map((f) => f.path));
+        let counter = 1;
+        let nextPath = `${dir ? `${dir}/` : ''}${stem}-copy${ext}`;
+        while (existingPaths.has(nextPath)) {
+          counter += 1;
+          nextPath = `${dir ? `${dir}/` : ''}${stem}-copy${counter}${ext}`;
+        }
+        await window.OcongHybrid.localWorkspace.duplicateFile(ws.activeProject.nativeProjectId, file.path, nextPath);
+        const created = { id: `native-local-file:${nextPath}`, path: nextPath, language: file.language, content: file.content || '', size_bytes: (file.content || '').length, isLocal: true, isNativeLocal: true };
+        ws.files.push(created);
+        renderFileTree();
+        renderPreviewEntryOptions();
+        openFileTab(created.path);
+        bridge.showToast(`File diduplikat: ${created.path}`, 'success');
+        return;
+      }
+      if (isDesktopLocalProjectActive()) {
         const ok = await verifyLocalDirPermission(ws.localRootHandle, true);
         if (!ok) throw new Error('Izin tulis folder lokal ditolak.');
         const base = file.path.includes('/') ? file.path.slice(file.path.lastIndexOf('/') + 1) : file.path;
@@ -1846,7 +2307,9 @@
     if (!ws.activeProject || !file) return;
     bridge.showConfirm('Hapus File?', `Hapus "${file.path}"?${isLocalProjectActive() ? ' File akan dihapus langsung dari folder lokal.' : ' Backup checkpoint otomatis akan dibuat.'}`, async () => {
       try {
-        if (isLocalProjectActive()) {
+        if (isNativeLocalProjectActive()) {
+          await window.OcongHybrid.localWorkspace.deleteFile(ws.activeProject.nativeProjectId, file.path);
+        } else if (isDesktopLocalProjectActive()) {
           const ok = await verifyLocalDirPermission(ws.localRootHandle, true);
           if (!ok) throw new Error('Izin tulis folder lokal ditolak.');
           const parts = file.path.split('/').filter(Boolean);
@@ -3726,7 +4189,8 @@
 
   async function saveActiveFile(isAutosave = false) {
     const bridge = getBridge();
-    if (!ws.activeProject || !ws.activeFilePath || !hasWorkspaceAccess()) return;
+    if (!ws.activeProject || !ws.activeFilePath) return;
+    if (!isLocalProjectActive() && !hasWorkspaceAccess()) return;
     const tab = ws.openTabs.find((t) => t.path === ws.activeFilePath);
     if (!tab) return;
     if (isAutosave && !tab.dirty) return;
@@ -3734,7 +4198,9 @@
     try {
       let savedContent = tab.draftContent;
       let savedSize = tab.draftContent.length;
-      if (isLocalProjectActive()) {
+      if (isNativeLocalProjectActive()) {
+        await window.OcongHybrid.localWorkspace.saveFile(ws.activeProject.nativeProjectId, tab.path, tab.draftContent);
+      } else if (isDesktopLocalProjectActive()) {
         const ok = await verifyLocalDirPermission(ws.localRootHandle, true);
         if (!ok) throw new Error('Izin tulis folder lokal ditolak.');
         const parts = tab.path.split('/').filter(Boolean);
@@ -4132,6 +4598,63 @@
     return `~/project/${clean}`;
   }
 
+  function isNativeTerminalAvailable() {
+    return Boolean(
+      window.OcongHybrid?.isNative?.() &&
+      window.OcongHybrid?.hasCapability?.('terminal') &&
+      window.OcongHybrid?.terminal
+    );
+  }
+
+  function getTerminalStatusDescriptor() {
+    const src = ws.terminal.source;
+    if (src === 'companion') {
+      const comp = ws.terminal.companion;
+      if (comp.status === 'connected') {
+        const shellTag = comp.shellName ? ` · ${comp.shellName}` : '';
+        return { cls: 'connected', label: `Connected${shellTag}` };
+      }
+      if (comp.status === 'connecting') return { cls: 'connecting', label: 'Connecting...' };
+      if (comp.status === 'permission_required') return { cls: 'permission', label: 'Permission Required' };
+      return { cls: 'disconnected', label: 'Disconnected' };
+    }
+    if (src === 'android-local') {
+      return isNativeTerminalAvailable()
+        ? { cls: 'connected', label: 'Helper Lokal' }
+        : { cls: 'disconnected', label: 'Disconnected' };
+    }
+    if (ws.terminal.connected) return { cls: 'connected', label: 'Connected' };
+    if (ws.terminal.connecting) return { cls: 'connecting', label: 'Connecting...' };
+    return { cls: 'disconnected', label: 'Disconnected' };
+  }
+
+  function syncTerminalSourceUI() {
+    const sel = $('ws-terminal-source-select');
+    if (sel) {
+      const androidOpt = sel.querySelector('option[value="android-local"]');
+      if (androidOpt) androidOpt.hidden = !isNativeTerminalAvailable();
+      if (!isNativeTerminalAvailable() && ws.terminal.source === 'android-local') {
+        ws.terminal.source = 'cloud';
+      }
+      if (sel.value !== ws.terminal.source) sel.value = ws.terminal.source;
+    }
+    const pairBar = $('ws-companion-pair-bar');
+    if (pairBar) {
+      pairBar.classList.toggle('hidden', ws.terminal.source !== 'companion');
+    }
+    const badge = $('ws-terminal-status-badge');
+    if (badge) {
+      const desc = getTerminalStatusDescriptor();
+      badge.textContent = desc.label;
+      badge.setAttribute('data-state', desc.cls);
+    }
+    const connBtn = $('ws-companion-connect-btn');
+    const discBtn = $('ws-companion-disconnect-btn');
+    const isCompConnected = ws.terminal.companion.connected;
+    if (connBtn) connBtn.classList.toggle('hidden', isCompConnected);
+    if (discBtn) discBtn.classList.toggle('hidden', !isCompConnected);
+  }
+
   function updateTerminalStatusUI() {
     const cwdEl = $('ws-terminal-cwd');
     const exitEl = $('ws-terminal-exit');
@@ -4139,28 +4662,54 @@
     const stopBtn = $('ws-terminal-stop-btn');
     const inputEl = $('ws-terminal-input');
 
+    const src = ws.terminal.source;
     const promptCwd = formatTerminalPromptCwd(ws.terminal.cwd);
-    if (cwdEl) cwdEl.textContent = promptCwd;
+    if (cwdEl) {
+      if (src === 'companion' && ws.terminal.companion.shellName) {
+        cwdEl.textContent = `${ws.terminal.companion.platform || 'local'}:${ws.terminal.companion.shellName}`;
+      } else if (src === 'android-local') {
+        cwdEl.textContent = 'android-helper';
+      } else {
+        cwdEl.textContent = promptCwd;
+      }
+    }
     if (exitEl) {
       exitEl.textContent = `exit ${ws.terminal.exitCode}`;
       exitEl.classList.toggle('nonzero', Number(ws.terminal.exitCode) !== 0);
     }
     if (promptEl) {
-      promptEl.textContent = ws.terminal.busy ? '[stdin]>' : `ocong:${promptCwd}$`;
+      if (ws.terminal.busy) {
+        promptEl.textContent = '[stdin]>';
+      } else if (src === 'companion') {
+        promptEl.textContent = `${ws.terminal.companion.shellName || 'local'}>`;
+      } else if (src === 'android-local') {
+        promptEl.textContent = 'helper>';
+      } else {
+        promptEl.textContent = `ocong:${promptCwd}$`;
+      }
       promptEl.classList.toggle('busy', Boolean(ws.terminal.busy));
     }
     if (stopBtn) {
       const terminalVisible = isTerminalHostedInDrawer() || ws.consoleTab === 'terminal';
-      stopBtn.classList.toggle('hidden', !terminalVisible || !ws.terminal.busy);
+      stopBtn.classList.toggle('hidden', !terminalVisible || (!ws.terminal.busy && src !== 'companion'));
     }
     if (inputEl) {
       const bridge = getBridge();
-      const phKey = ws.terminal.busy ? 'ws-terminal-input-busy' : 'ws-terminal-input';
-      const fallback = ws.terminal.busy
-        ? 'Program menunggu input stdin (tekan Ctrl+C untuk hentikan)...'
-        : 'Ketik perintah Bash / Python (mis. ls -la, python3 --version)...';
-      inputEl.placeholder = bridge?.getPlaceholder?.(phKey) || fallback;
+      if (src === 'companion') {
+        inputEl.placeholder = ws.terminal.companion.connected
+          ? `Perintah shell asli (${ws.terminal.companion.shellName || 'OS shell'})...`
+          : 'Hubungkan Local Companion (URL + Pairing Token) terlebih dahulu...';
+      } else if (src === 'android-local') {
+        inputEl.placeholder = 'Perintah helper lokal Android: help, files, pwd, clear...';
+      } else {
+        const phKey = ws.terminal.busy ? 'ws-terminal-input-busy' : 'ws-terminal-input';
+        const fallback = ws.terminal.busy
+          ? 'Program menunggu input stdin (tekan Ctrl+C untuk hentikan)...'
+          : 'Ketik perintah Bash / Python (mis. ls -la, python3 --version)...';
+        inputEl.placeholder = bridge?.getPlaceholder?.(phKey) || fallback;
+      }
     }
+    syncTerminalSourceUI();
   }
 
   function trimTerminalOutputScrollback() {
@@ -4307,6 +4856,271 @@
     }
     ws.terminal.httpMode = false;
     ws.terminal.httpSeq = 0;
+  }
+
+  function normalizeCompanionBaseUrl(raw) {
+    const clean = String(raw || '').trim().replace(/\/+$/, '');
+    if (!clean) return 'http://127.0.0.1:47910';
+    let parsed;
+    try {
+      parsed = new URL(clean);
+    } catch {
+      throw new Error('URL Local Companion tidak valid.');
+    }
+    if (!['127.0.0.1', 'localhost', '::1', '[::1]'].includes(parsed.hostname)) {
+      throw new Error('Local Companion hanya diizinkan pada alamat loopback (127.0.0.1 / localhost).');
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Protokol Local Companion harus http:// atau https://.');
+    }
+    return parsed.origin;
+  }
+
+  function stopCompanionPolling() {
+    const comp = ws.terminal.companion;
+    if (comp.pollTimer) {
+      clearInterval(comp.pollTimer);
+      comp.pollTimer = null;
+    }
+  }
+
+  function disconnectCompanionTerminal(opts = {}) {
+    const comp = ws.terminal.companion;
+    const prevBase = comp.url;
+    const prevSid = comp.sessionId;
+    const prevToken = comp.token;
+    stopCompanionPolling();
+    if (comp.ws) {
+      try {
+        comp.ws.onopen = null;
+        comp.ws.onmessage = null;
+        comp.ws.onerror = null;
+        comp.ws.onclose = null;
+        comp.ws.close();
+      } catch {}
+    }
+    comp.ws = null;
+    comp.connected = false;
+    comp.connecting = false;
+    comp.sessionId = '';
+    comp.seq = 0;
+    if (!opts.keepStatus) {
+      comp.status = 'disconnected';
+    }
+    if (opts.clearToken) {
+      comp.token = '';
+      const tokenInput = $('ws-companion-token-input');
+      if (tokenInput) tokenInput.value = '';
+    }
+    if (opts.destroyRemote && prevBase && prevSid && prevToken) {
+      fetch(`${prevBase}/sessions/${encodeURIComponent(prevSid)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${prevToken}` }
+      }).catch(() => {});
+    }
+    updateTerminalStatusUI();
+  }
+
+  function startCompanionPolling(baseUrl, sessionId, token) {
+    stopCompanionPolling();
+    const comp = ws.terminal.companion;
+    comp.seq = 0;
+    const poll = async () => {
+      if (ws.terminal.source !== 'companion' || !comp.connected || comp.sessionId !== sessionId) return;
+      try {
+        const res = await fetch(`${baseUrl}/sessions/${encodeURIComponent(sessionId)}/output?since=${encodeURIComponent(String(comp.seq))}`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (res.status === 401 || res.status === 403) {
+          comp.status = 'permission_required';
+          appendTerminalNotice('[Local Companion] Autentikasi atau izin diperlukan. Periksa Pairing Token dan --consent.', 'error');
+          disconnectCompanionTerminal({ keepStatus: true });
+          return;
+        }
+        if (!res.ok) return;
+        const data = await res.json().catch(() => null);
+        if (!data?.ok) return;
+        if (Number.isFinite(Number(data.nextSeq))) comp.seq = Number(data.nextSeq);
+        if (typeof data.data === 'string' && data.data) appendTerminalAnsiText(data.data);
+        if (Number.isFinite(Number(data.exitCode))) ws.terminal.exitCode = Number(data.exitCode);
+        if (data.closed) {
+          appendTerminalNotice(`\n[Local Companion] Sesi shell berakhir (exit ${data.exitCode ?? 0}).`, 'warn');
+          disconnectCompanionTerminal();
+        }
+        updateTerminalStatusUI();
+      } catch {
+        // Keep trying briefly until user disconnects
+      }
+    };
+    poll().catch(() => {});
+    comp.pollTimer = setInterval(() => { poll().catch(() => {}); }, 450);
+  }
+
+  async function connectCompanionTerminal() {
+    const comp = ws.terminal.companion;
+    const urlInput = $('ws-companion-url-input');
+    const tokenInput = $('ws-companion-token-input');
+    let baseUrl;
+    try {
+      baseUrl = normalizeCompanionBaseUrl(urlInput?.value || comp.url);
+    } catch (err) {
+      comp.status = 'disconnected';
+      comp.error = err.message;
+      appendTerminalNotice(`[Local Companion] ${err.message}`, 'error');
+      updateTerminalStatusUI();
+      return;
+    }
+    const pairingToken = String(tokenInput?.value || comp.token || '').trim();
+    if (!pairingToken) {
+      comp.status = 'permission_required';
+      comp.error = 'Pairing token wajib diisi.';
+      appendTerminalNotice('[Local Companion] Masukkan Pairing Token dari jendela terminal lokal tempat `node web/local-companion/server.mjs` berjalan.', 'warn');
+      updateTerminalStatusUI();
+      tokenInput?.focus?.();
+      return;
+    }
+
+    disconnectCompanionTerminal({ keepStatus: true });
+    comp.url = baseUrl;
+    comp.token = pairingToken;
+    comp.status = 'connecting';
+    comp.connecting = true;
+    comp.error = '';
+    clearTerminalOutput();
+    updateTerminalStatusUI();
+
+    try {
+      const healthRes = await fetch(`${baseUrl}/health`, { method: 'GET' });
+      const healthData = await healthRes.json().catch(() => null);
+      if (!healthRes.ok || !healthData?.ok) {
+        throw new Error(healthData?.error || `Local Companion tidak merespons (HTTP ${healthRes.status}).`);
+      }
+      if (!healthData.consentGranted) {
+        comp.status = 'permission_required';
+        comp.connecting = false;
+        appendTerminalNotice('[Local Companion] Izin eksekusi belum diberikan. Jalankan ulang dengan `--consent` atau ketik `ya` pada prompt lokal.', 'warn');
+        updateTerminalStatusUI();
+        return;
+      }
+      const sessRes = await fetch(`${baseUrl}/sessions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${pairingToken}`
+        },
+        body: JSON.stringify({ cols: 96, rows: 24 })
+      });
+      const sessData = await sessRes.json().catch(() => null);
+      if (sessRes.status === 401 || sessRes.status === 403) {
+        comp.status = 'permission_required';
+        comp.connecting = false;
+        appendTerminalNotice(`[Local Companion] ${sessData?.error || 'Akses ditolak: token pairing tidak valid atau origin belum diizinkan.'}`, 'error');
+        updateTerminalStatusUI();
+        return;
+      }
+      if (!sessRes.ok || !sessData?.ok || !sessData?.sessionId) {
+        throw new Error(sessData?.error || `Gagal membuat sesi shell lokal (HTTP ${sessRes.status}).`);
+      }
+
+      comp.sessionId = sessData.sessionId;
+      comp.platform = sessData.platform || healthData.platform || '';
+      comp.shellName = sessData.shell?.name || healthData.shell?.name || 'shell';
+      comp.ptyBackend = sessData.ptyBackend || healthData.ptyBackend || '';
+      comp.connected = true;
+      comp.connecting = false;
+      comp.status = 'connected';
+      ws.terminal.exitCode = 0;
+      ws.terminal.busy = false;
+      appendTerminalNotice(
+        `[Local Companion] Terhubung ke ${comp.shellName} (${comp.platform}${comp.ptyBackend ? ` · ${comp.ptyBackend}` : ''}).`,
+        'info'
+      );
+      if (comp.ptyBackend === 'pipe-interactive') {
+        appendTerminalNotice('  • Mode pipe interaktif aktif (fitur PTY resize penuh bergantung pada OS/python3).', 'info');
+      }
+      updateTerminalStatusUI();
+
+      // Authenticate over first WS frame so pairing token never appears in URL query logs.
+      let wsFallbackStarted = false;
+      const fallbackToPoll = () => {
+        if (wsFallbackStarted || !comp.connected || comp.sessionId !== sessData.sessionId) return;
+        wsFallbackStarted = true;
+        startCompanionPolling(baseUrl, sessData.sessionId, pairingToken);
+      };
+      try {
+        const wsBase = baseUrl.replace(/^http/i, 'ws');
+        const sock = new WebSocket(`${wsBase}/ws?sessionId=${encodeURIComponent(sessData.sessionId)}`);
+        comp.ws = sock;
+        sock.onopen = () => {
+          sock.send(JSON.stringify({ type: 'auth', token: pairingToken }));
+        };
+        sock.onmessage = (ev) => {
+          let msg;
+          try { msg = JSON.parse(ev.data); } catch { return; }
+          if (msg.type === 'output' && typeof msg.data === 'string') {
+            appendTerminalAnsiText(msg.data);
+          } else if (msg.type === 'exit') {
+            ws.terminal.exitCode = Number(msg.code ?? 0);
+            appendTerminalNotice(`\n[Local Companion] Sesi shell berakhir (exit ${msg.code ?? 0}).`, 'warn');
+            disconnectCompanionTerminal();
+          } else if (msg.type === 'error') {
+            if (msg.errorCode === 'INVALID_PAIRING_TOKEN') {
+              comp.status = 'permission_required';
+              appendTerminalNotice(`[Local Companion] ${msg.error || 'Token pairing ditolak.'}`, 'error');
+              disconnectCompanionTerminal({ keepStatus: true });
+            } else if (msg.error) {
+              appendTerminalNotice(`[Local Companion] ${msg.error}`, 'error');
+            }
+          }
+        };
+        sock.onerror = () => fallbackToPoll();
+        sock.onclose = () => {
+          if (comp.ws === sock && comp.connected) {
+            comp.ws = null;
+            fallbackToPoll();
+          }
+        };
+      } catch {
+        fallbackToPoll();
+      }
+    } catch (err) {
+      comp.connecting = false;
+      comp.connected = false;
+      comp.status = 'disconnected';
+      comp.error = err?.message || 'Tidak dapat terhubung ke Local Companion.';
+      appendTerminalNotice(`[Local Companion] ${comp.error}`, 'error');
+      appendTerminalNotice('  • Pastikan agen lokal berjalan: `node web/local-companion/server.mjs --consent`', 'info');
+      updateTerminalStatusUI();
+    }
+  }
+
+  function setTerminalSource(nextSource) {
+    const valid = ['cloud', 'companion', 'android-local'].includes(nextSource) ? nextSource : 'cloud';
+    if (valid === 'android-local' && !isNativeTerminalAvailable()) return;
+    if (ws.terminal.source === valid) return;
+
+    if (ws.terminal.source === 'companion') {
+      disconnectCompanionTerminal({ destroyRemote: true });
+    } else if (ws.terminal.source === 'cloud') {
+      disconnectTerminal();
+    }
+    ws.terminal.source = valid;
+    clearTerminalOutput();
+
+    if (valid === 'companion') {
+      appendTerminalNotice('[Local Companion] Mode shell OS lokal dipilih. Masukkan Pairing Token untuk terhubung ke perangkat Anda (tidak ada fallback ke server cloud).', 'info');
+      updateTerminalStatusUI();
+    } else if (valid === 'android-local') {
+      appendTerminalNotice('[Android Helper] Mode helper lokal Android aktif (bukan shell laptop). Ketik `help` atau `files`.', 'info');
+      updateTerminalStatusUI();
+    } else {
+      updateTerminalStatusUI();
+      if (ws.activeProject?.id && !isLocalProjectActive() && hasWorkspaceAccess()) {
+        connectTerminalForProject(ws.activeProject.id, { restart: false }).catch(() => {});
+      } else {
+        appendTerminalNotice('[Cloud Terminal] Pilih proyek Cloud untuk menghubungkan terminal sandbox.', 'info');
+      }
+    }
   }
 
   function disconnectTerminal() {
@@ -4481,9 +5295,17 @@
   }
 
   async function connectTerminalForProject(projectId, opts = {}) {
+    if (ws.terminal.source === 'companion') {
+      updateTerminalStatusUI();
+      return;
+    }
+    if (ws.terminal.source === 'android-local') {
+      updateTerminalStatusUI();
+      return;
+    }
     const bridge = getBridge();
     const restart = Boolean(opts.restart);
-    if (!bridge || !projectId || !hasWorkspaceAccess()) {
+    if (!bridge || !projectId || isLocalProjectActive() || !hasWorkspaceAccess()) {
       disconnectTerminal();
       return;
     }
@@ -4625,34 +5447,104 @@
   }
 
   function sendTerminalInput(text) {
+    const cleanText = String(text || '');
+    if (ws.terminal.source === 'companion') {
+      const comp = ws.terminal.companion;
+      if (!comp.connected || !comp.sessionId) {
+        appendTerminalNotice('[Local Companion] Belum terhubung. Klik Hubungkan setelah memasukkan Pairing Token.', 'warn');
+        return;
+      }
+      if (comp.ws && comp.ws.readyState === WebSocket.OPEN) {
+        comp.ws.send(JSON.stringify({ type: 'input', data: cleanText }));
+        return;
+      }
+      fetch(`${comp.url}/sessions/${encodeURIComponent(comp.sessionId)}/input`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${comp.token}`
+        },
+        body: JSON.stringify({ data: cleanText })
+      }).catch(() => {
+        appendTerminalNotice('[Local Companion] Gagal mengirim perintah ke agen lokal.', 'error');
+      });
+      return;
+    }
+    if (ws.terminal.source === 'android-local') {
+      const cmd = cleanText.replace(/\r?\n$/, '').trim();
+      if (!cmd) return;
+      appendTerminalNotice(`helper> ${cmd}`, 'info');
+      if (cmd.toLowerCase() === 'clear' || cmd.toLowerCase() === 'cls') {
+        clearTerminalOutput();
+        return;
+      }
+      if (!isNativeTerminalAvailable()) {
+        appendTerminalNotice('[Android Helper] Bridge terminal lokal Android tidak tersedia.', 'error');
+        return;
+      }
+      const targetProjId = ws.activeProject?.nativeProjectId || '';
+      window.OcongHybrid.terminal.execute(targetProjId, cmd)
+        .then((res) => {
+          const out = String(res?.output || res?.stdout || '');
+          if (out) appendTerminalAnsiText(`${out}\n`);
+          if (Number.isFinite(Number(res?.exitCode))) ws.terminal.exitCode = Number(res.exitCode);
+          updateTerminalStatusUI();
+        })
+        .catch((err) => {
+          appendTerminalNotice(`[Android Helper] ${err?.message || 'Perintah gagal dijalankan.'}`, 'error');
+        });
+      return;
+    }
     if (ws.terminal.httpMode && ws.terminal.connected && ws.terminal.projectId) {
       const bridge = getBridge();
       if (bridge) {
         bridge.apiFetch('/api/terminal/input', {
           method: 'POST',
-          body: JSON.stringify({ projectId: ws.terminal.projectId, data: String(text || '') })
+          body: JSON.stringify({ projectId: ws.terminal.projectId, data: cleanText })
         }).catch(() => {});
       }
       return;
     }
     if (!ws.terminal.ws || ws.terminal.ws.readyState !== WebSocket.OPEN) {
-      if (ws.activeProject?.id && !ws.terminal.unavailableMessage) {
+      if (ws.activeProject?.id && !isLocalProjectActive() && !ws.terminal.unavailableMessage) {
         connectTerminalForProject(ws.activeProject.id, { restart: false }).catch(() => {});
       } else if (ws.terminal.unavailableMessage) {
         appendTerminalNotice(`[Terminal] ${ws.terminal.unavailableMessage}`, 'warn');
+      } else if (isLocalProjectActive()) {
+        appendTerminalNotice('[Terminal] Proyek lokal aktif. Pilih sumber "Local Companion" (desktop) atau "Android Helper" (APK) untuk menjalankan perintah.', 'info');
       }
       return;
     }
-    ws.terminal.ws.send(JSON.stringify({ type: 'input', data: String(text || '') }));
+    ws.terminal.ws.send(JSON.stringify({ type: 'input', data: cleanText }));
   }
 
   async function sendTerminalSignal(sig = 'SIGINT') {
+    if (ws.terminal.source === 'companion') {
+      const comp = ws.terminal.companion;
+      if (!comp.connected || !comp.sessionId) return;
+      if (comp.ws && comp.ws.readyState === WebSocket.OPEN) {
+        comp.ws.send(JSON.stringify({ type: 'signal', sig }));
+        return;
+      }
+      await fetch(`${comp.url}/sessions/${encodeURIComponent(comp.sessionId)}/signal`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${comp.token}`
+        },
+        body: JSON.stringify({ signal: sig })
+      }).catch(() => {});
+      return;
+    }
+    if (ws.terminal.source === 'android-local') {
+      return;
+    }
     if (ws.terminal.ws && ws.terminal.ws.readyState === WebSocket.OPEN) {
       ws.terminal.ws.send(JSON.stringify({ type: 'signal', sig }));
       return;
     }
     const bridge = getBridge();
-    if (bridge && ws.activeProject?.id) {
+    if (bridge && ws.activeProject?.id && !isLocalProjectActive()) {
       await bridge.apiFetch('/api/terminal/signal', {
         method: 'POST',
         body: JSON.stringify({ projectId: ws.activeProject.id, signal: sig })
@@ -5614,6 +6506,27 @@
 
     const wrap = $('ws-preview-frame-wrap');
     if (!wrap) return;
+
+    // Local projects render strictly on-device via sandboxed srcdoc so files are never uploaded to Cloud.
+    if (isLocalProjectActive()) {
+      const existingIframe = $('live-preview-iframe');
+      if (existingIframe && existingIframe.parentNode === wrap) {
+        existingIframe.removeAttribute('src');
+        if (existingIframe.getAttribute('sandbox') !== 'allow-scripts allow-forms') {
+          existingIframe.setAttribute('sandbox', 'allow-scripts allow-forms');
+        }
+        existingIframe.srcdoc = String(htmlDoc ?? '');
+        return;
+      }
+      const freshIframe = document.createElement('iframe');
+      freshIframe.id = 'live-preview-iframe';
+      freshIframe.setAttribute('sandbox', 'allow-scripts allow-forms');
+      freshIframe.setAttribute('title', 'Live Code Preview (Lokal)');
+      freshIframe.srcdoc = String(htmlDoc ?? '');
+      wrap.innerHTML = '';
+      wrap.appendChild(freshIframe);
+      return;
+    }
 
     const bridge = getBridge();
     const token = bridge?.getToken?.();
@@ -6896,8 +7809,11 @@
       setWorkbenchTab('preview', { skipRender: true });
     }
 
+    window.OcongHybrid?.app?.setPreviewFullscreen?.(valid === 'preview');
+
     if ((valid === 'preview' || valid === 'split') && !opts.skipPreviewRefresh) {
-      const hasMountedIframe = Boolean($('live-preview-iframe')?.getAttribute('src'));
+      const iframeEl = $('live-preview-iframe');
+      const hasMountedIframe = Boolean(iframeEl?.getAttribute('src') || iframeEl?.getAttribute('srcdoc'));
       if (!$('ws-wb-preview')?.classList.contains('hidden') && ws.activeProject && (!hasMountedIframe || ws.previewStale)) {
         renderLivePreviewNow();
       }
@@ -7172,6 +8088,12 @@
     $('ws-new-project-btn')?.addEventListener('click', () => { closeAllFloatingMenus(); promptCreateProject(); }, listenerOpts);
     $('ws-rename-project-btn')?.addEventListener('click', () => { closeAllFloatingMenus(); promptRenameProject(); }, listenerOpts);
     $('ws-open-local-folder-btn')?.addEventListener('click', () => { closeAllFloatingMenus(); openLocalProjectFolder(); }, listenerOpts);
+    $('ws-new-local-project-btn')?.addEventListener('click', () => { closeAllFloatingMenus(); promptCreateLocalProject(); }, listenerOpts);
+    $('ws-saf-sync-btn')?.addEventListener('click', () => { closeAllFloatingMenus(); syncNativeLocalFromSaf(); }, listenerOpts);
+    $('ws-saf-relink-btn')?.addEventListener('click', () => { closeAllFloatingMenus(); relinkNativeLocalSaf(); }, listenerOpts);
+    $('ws-saf-perm-relink-btn')?.addEventListener('click', () => { relinkNativeLocalSaf(); }, listenerOpts);
+    $('ws-saf-export-btn')?.addEventListener('click', () => { closeAllFloatingMenus(); exportNativeLocalToSaf(); }, listenerOpts);
+    $('ws-push-local-cloud-btn')?.addEventListener('click', () => { closeAllFloatingMenus(); syncNativeLocalToCloud(); }, listenerOpts);
     $('ws-delete-project-btn')?.addEventListener('click', () => { closeAllFloatingMenus(); confirmDeleteProject(); }, listenerOpts);
 
     $('ws-import-zip-btn')?.addEventListener('click', () => { closeAllFloatingMenus(); $('ws-zip-input')?.click(); }, listenerOpts);
@@ -7450,21 +8372,8 @@
     }, listenerOpts);
     $('ws-entry-file-btn')?.addEventListener('click', async () => {
       closeAllFloatingMenus();
-      const bridge = getBridge();
       if (!ws.activeProject || !ws.activeFilePath) return;
-      try {
-        const data = await bridge.apiFetch(`/api/projects/${encodeURIComponent(ws.activeProject.id)}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ entry_file: ws.activeFilePath })
-        });
-        ws.activeProject = data.project;
-        ws.previewEntry = ws.activeFilePath;
-        renderPreviewEntryOptions();
-        renderLivePreviewNow();
-        bridge.showToast(`Entry file diubah ke "${ws.activeFilePath}".`, 'success');
-      } catch (err) {
-        bridge.showToast(err.message || 'Gagal mengubah entry file.', 'error');
-      }
+      await setEntryFileForActiveProject(ws.activeFilePath);
     }, listenerOpts);
 
     // Workspace Settings, Shortcuts, Go to Line, Rename Symbol modals
@@ -7589,19 +8498,7 @@
           await getBridge()?.copyToClipboard?.(targetPath);
           getBridge()?.showToast?.(`Path "${targetPath}" disalin.`, 'success');
         } else if (act === 'set-entry' && ws.activeProject) {
-          try {
-            const data = await getBridge().apiFetch(`/api/projects/${encodeURIComponent(ws.activeProject.id)}`, {
-              method: 'PATCH',
-              body: JSON.stringify({ entry_file: targetPath })
-            });
-            ws.activeProject = data.project;
-            ws.previewEntry = targetPath;
-            renderPreviewEntryOptions();
-            renderLivePreviewNow();
-            getBridge()?.showToast?.(`Entry file diubah ke "${targetPath}".`, 'success');
-          } catch (err) {
-            getBridge()?.showToast?.(err.message || 'Gagal mengubah entry file.', 'error');
-          }
+          await setEntryFileForActiveProject(targetPath);
         }
       }, listenerOpts);
     });
@@ -7633,19 +8530,7 @@
             getBridge()?.showToast?.(`Path "${p}" disalin.`, 'success');
           }
         } else if (act === 'set-entry' && item?.file && ws.activeProject) {
-          try {
-            const data = await getBridge().apiFetch(`/api/projects/${encodeURIComponent(ws.activeProject.id)}`, {
-              method: 'PATCH',
-              body: JSON.stringify({ entry_file: item.file.path })
-            });
-            ws.activeProject = data.project;
-            ws.previewEntry = item.file.path;
-            renderPreviewEntryOptions();
-            renderLivePreviewNow();
-            getBridge()?.showToast?.(`Entry file diubah ke "${item.file.path}".`, 'success');
-          } catch (err) {
-            getBridge()?.showToast?.(err.message || 'Gagal mengubah entry file.', 'error');
-          }
+          await setEntryFileForActiveProject(item.file.path);
         } else if (act === 'delete') {
           if (item?.type === 'folder') confirmDeleteFolder(item.path);
           else if (item?.file) confirmDeleteFile(item.file);
@@ -7830,8 +8715,35 @@
       clearTerminalOutput();
       $('ws-terminal-input')?.focus();
     }, listenerOpts);
+    $('ws-terminal-source-select')?.addEventListener('change', (e) => {
+      setTerminalSource(e.target.value);
+    }, listenerOpts);
+    $('ws-companion-connect-btn')?.addEventListener('click', () => {
+      connectCompanionTerminal().catch(() => {});
+    }, listenerOpts);
+    $('ws-companion-disconnect-btn')?.addEventListener('click', () => {
+      disconnectCompanionTerminal({ destroyRemote: true });
+      appendTerminalNotice('[Local Companion] Koneksi diputuskan.', 'info');
+    }, listenerOpts);
+    $('ws-companion-token-input')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        connectCompanionTerminal().catch(() => {});
+      }
+    }, listenerOpts);
     $('ws-terminal-restart-btn')?.addEventListener('click', () => {
-      if (ws.activeProject?.id) {
+      if (ws.terminal.source === 'companion') {
+        connectCompanionTerminal().catch(() => {});
+        $('ws-terminal-input')?.focus();
+        return;
+      }
+      if (ws.terminal.source === 'android-local') {
+        clearTerminalOutput();
+        appendTerminalNotice('[Android Helper] Sesi helper lokal siap.', 'info');
+        $('ws-terminal-input')?.focus();
+        return;
+      }
+      if (ws.activeProject?.id && !isLocalProjectActive()) {
         connectTerminalForProject(ws.activeProject.id, { restart: true }).catch(() => {});
         $('ws-terminal-input')?.focus();
       }
@@ -7996,10 +8908,11 @@
     async open(projectId = '') {
       bindWorkspaceEvents();
       renderWorkspaceAccessState();
-      if (!hasWorkspaceAccess()) return;
+      if (!canAccessLocalProjects()) return;
       if (projectId && projectId === ws.activeProject?.id && ws.files.length > 0) {
         renderAllWorkspacePanels();
-        const hasMountedIframe = Boolean($('live-preview-iframe')?.getAttribute('src'));
+        const iframeEl = $('live-preview-iframe');
+        const hasMountedIframe = Boolean(iframeEl?.getAttribute('src') || iframeEl?.getAttribute('srcdoc'));
         if (!$('ws-wb-preview')?.classList.contains('hidden') && (!hasMountedIframe || ws.previewStale)) {
           renderLivePreviewNow();
         }
@@ -8047,12 +8960,30 @@
     closeAllFloatingMenus() {
       return closeAllFloatingMenus();
     },
+    exitPreviewFullscreen() {
+      return exitFullscreenPreview();
+    },
+    exitPreviewFullscreenIfActive() {
+      return ws.layout === 'preview' ? exitFullscreenPreview() : false;
+    },
+    exitFocusModeIfActive() {
+      if (ws.layout === 'focus') {
+        setWorkspaceLayout(ws.prevNonFocusLayout || 'split');
+        return true;
+      }
+      return false;
+    },
     isTerminalBusy() {
       return Boolean(ws.terminal.busy);
     },
     confirmDeleteFolder,
     promptRenameFolder,
     openLocalProjectFolder,
+    promptCreateLocalProject,
+    syncNativeLocalFromSaf,
+    relinkNativeLocalSaf,
+    exportNativeLocalToSaf,
+    syncNativeLocalToCloud,
     handleImportZip,
     inspectZipFileStreaming,
     destroy() {

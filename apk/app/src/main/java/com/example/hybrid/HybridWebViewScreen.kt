@@ -29,23 +29,30 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -61,12 +68,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -129,6 +138,7 @@ fun HybridWebViewScreen(
   var renderCrashMessage by remember { mutableStateOf<String?>(null) }
   var webViewGeneration by remember { mutableStateOf(0) }
   var currentDark by remember { mutableStateOf(isDarkTheme) }
+  var isWebPreviewFullscreen by remember { mutableStateOf(false) }
   var lastBackPressAt by remember { mutableLongStateOf(0L) }
 
   var activeCameraMode by remember { mutableStateOf<CameraCaptureKind?>(null) }
@@ -136,6 +146,7 @@ fun HybridWebViewScreen(
   val pendingExternalCameraUriRef = remember { AtomicReference<Uri?>(null) }
   val photoPickerCallbackRef = remember { AtomicReference<((List<Uri>) -> Unit)?>(null) }
   val filePickerCallbackRef = remember { AtomicReference<((List<Uri>) -> Unit)?>(null) }
+  val directoryTreeCallbackRef = remember { AtomicReference<((Uri?) -> Unit)?>(null) }
   val webFileChooserCallbackRef = remember { AtomicReference<ValueCallback<Array<Uri>>?>(null) }
   val pendingVoicePermCallbackRef = remember { AtomicReference<((Boolean) -> Unit)?>(null) }
   val pendingCameraPermKindRef = remember { AtomicReference<CameraCaptureKind?>(null) }
@@ -222,7 +233,17 @@ fun HybridWebViewScreen(
       webFileChooserCallbackRef.getAndSet(null)?.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
     }
 
+  val openDirectoryTreeLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+      directoryTreeCallbackRef.getAndSet(null)?.invoke(uri)
+    }
+
   fun performFallbackBack() {
+    if (isWebPreviewFullscreen) {
+      isWebPreviewFullscreen = false
+      bridgeHostHolder.get()?.emitEvent("app:exit-preview-fullscreen", JSONObject())
+      return
+    }
     val wv = webViewHolder.get()
     if (wv != null && wv.canGoBack()) {
       wv.goBack()
@@ -320,6 +341,14 @@ fun HybridWebViewScreen(
           if (multiple) multiDocumentLauncher.launch(mimeTypes) else singleDocumentLauncher.launch(mimeTypes)
         }
 
+        override fun requestOpenDirectoryTree(onResult: (Uri?) -> Unit) {
+          directoryTreeCallbackRef.set(onResult)
+          runCatching { openDirectoryTreeLauncher.launch(null) }
+            .onFailure {
+              directoryTreeCallbackRef.getAndSet(null)?.invoke(null)
+            }
+        }
+
         override fun requestVoiceStart(locale: String, onPermissionResult: (Boolean) -> Unit) {
           val granted =
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -401,6 +430,10 @@ fun HybridWebViewScreen(
           pendingBackRequestIdRef.set(null)
           pendingBackTimeoutJobRef.getAndSet(null)?.cancel()
           if (!handled) performFallbackBack()
+        }
+
+        override fun onPreviewFullscreenChanged(active: Boolean) {
+          isWebPreviewFullscreen = active
         }
 
         override fun onInstallApkUpdate() {
@@ -895,6 +928,48 @@ fun HybridWebViewScreen(
           OutlinedButton(onClick = { onOpenNativeFallback(true) }) {
             Text("Mode Native")
           }
+        }
+      }
+    }
+
+    if (isWebPreviewFullscreen && renderCrashMessage == null) {
+      Surface(
+        onClick = {
+          isWebPreviewFullscreen = false
+          bridgeHostHolder.get()?.emitEvent("app:exit-preview-fullscreen", JSONObject())
+        },
+        shape = RoundedCornerShape(10.dp),
+        color = if (currentDark) Color(0xF01C2030) else Color(0xF5FFFFFF),
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, Color(0xB36366F1)),
+        modifier =
+          Modifier
+            .align(Alignment.TopEnd)
+            .zIndex(30f)
+            .statusBarsPadding()
+            .displayCutoutPadding()
+            .padding(top = 8.dp, end = 10.dp)
+            .heightIn(min = 44.dp)
+            .testTag("hybrid_preview_exit_fullscreen_overlay"),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.FullscreenExit,
+            contentDescription = "Keluar Fullscreen Preview",
+            tint = Color(0xFF818CF8),
+            modifier = Modifier.size(18.dp),
+          )
+          Text(
+            text = "Keluar Fullscreen",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = if (currentDark) Color(0xFFF3F4F6) else Color(0xFF0F172A),
+            maxLines = 1,
+          )
         }
       }
     }

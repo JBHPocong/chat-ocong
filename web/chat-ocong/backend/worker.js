@@ -189,6 +189,7 @@ import {
 import {
   createD1DbAdapter,
   ensureOfficialMarketplaceSeeded,
+  ensureMcpSchemaUpgraded,
   listMarketplacePluginsService,
   getMarketplacePluginDetailService,
   listInstalledPluginsService,
@@ -198,15 +199,29 @@ import {
   uninstallPluginService,
   deleteCustomMarketplacePluginService,
   listMcpServersService,
+  getMcpServerDetailService,
   createMcpServerService,
   updateMcpServerService,
   deleteMcpServerService,
   testMcpServerService,
+  connectMcpServerService,
+  syncMcpServerService,
+  reconnectMcpServerService,
+  disconnectMcpServerService,
   invokeMcpServerToolService,
+  readMcpServerResourceService,
+  getMcpServerPromptService,
+  discoverMcpOAuthMetadataService,
+  registerMcpOAuthClientService,
+  startMcpOAuthService,
+  completeMcpOAuthService,
+  refreshMcpOAuthService,
+  revokeMcpOAuthService,
+  fetchMcpRegistryService,
   loadActiveAiPluginRuntimeForUser,
   getAvailableSlashCommandsForUser
 } from './plugin-mcp-service.js';
-import { redactMcpSecrets } from './mcp-client.js';
+import { redactMcpSecrets, wrapUntrustedMcpToolOutput } from './mcp-client.js';
 
 const OCONG_SYSTEM_PROMPT = `
 Lo adalah Ocong AI FREE.
@@ -1926,7 +1941,9 @@ async function ensureD1Schema(env) {
           await env.DB.prepare('SELECT state_id FROM github_oauth_states LIMIT 1').first();
           await env.DB.prepare('SELECT id FROM plugin_marketplace_items LIMIT 1').first();
           await env.DB.prepare('SELECT id FROM user_installed_plugins LIMIT 1').first();
-          await env.DB.prepare('SELECT id FROM user_mcp_servers LIMIT 1').first();
+          await env.DB.prepare('SELECT id, gateway_target, auth_type, discovered_resources_json FROM user_mcp_servers LIMIT 1').first();
+          await env.DB.prepare('SELECT state_id FROM mcp_oauth_states LIMIT 1').first();
+          await ensureMcpSchemaUpgraded(createD1DbAdapter(env.DB));
           d1SchemaReadyDbs.add(env.DB);
           return;
         } catch {
@@ -2562,34 +2579,11 @@ async function ensureD1Schema(env) {
         ).run();
         await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_user_installed_plugins_user ON user_installed_plugins(user_id, enabled, scope)`).run();
 
-        await env.DB.prepare(
-          `CREATE TABLE IF NOT EXISTS user_mcp_servers (
-             id TEXT PRIMARY KEY,
-             user_id INTEGER NOT NULL,
-             plugin_id TEXT NOT NULL DEFAULT '',
-             name TEXT NOT NULL,
-             transport TEXT NOT NULL DEFAULT 'streamable_http' CHECK (transport IN ('streamable_http', 'stdio')),
-             endpoint_url TEXT NOT NULL DEFAULT '',
-             command TEXT NOT NULL DEFAULT '',
-             args_json TEXT NOT NULL DEFAULT '[]',
-             headers_enc TEXT NOT NULL DEFAULT '',
-             env_enc TEXT NOT NULL DEFAULT '',
-             enabled INTEGER NOT NULL DEFAULT 1,
-             status TEXT NOT NULL DEFAULT 'disconnected',
-             status_message TEXT NOT NULL DEFAULT '',
-             last_checked_at DATETIME,
-             discovered_tools_json TEXT NOT NULL DEFAULT '[]',
-             tool_permissions_json TEXT NOT NULL DEFAULT '{}',
-             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-           )`
-        ).run();
-        await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_user_mcp_servers_user ON user_mcp_servers(user_id, enabled, updated_at DESC)`).run();
-
+        const d1McpAdapter = createD1DbAdapter(env.DB);
+        await ensureMcpSchemaUpgraded(d1McpAdapter);
         await ensureExternalRagSchema(env.DB);
         await ensureUnifiedIdentitiesBackfilledD1(env.DB);
-        await ensureOfficialMarketplaceSeeded(createD1DbAdapter(env.DB));
+        await ensureOfficialMarketplaceSeeded(d1McpAdapter);
 
         d1SchemaReadyDbs.add(env.DB);
       } catch (err) {
@@ -8061,9 +8055,10 @@ async function handleChatStream(request, env, user, origin, extraHeaders = {}) {
                     ok: false,
                     content: JSON.stringify({
                       confirmationRequired: true,
+                      doNotFabricate: true,
                       serverName: mcpRes.serverName,
                       toolName: mcpRes.toolName,
-                      message: 'Eksekusi tool MCP ditahan sementara menunggu tombol persetujuan pengguna.'
+                      message: 'Eksekusi tool MCP ditahan sementara menunggu tombol persetujuan pengguna. JANGAN mengklaim tool sudah dijalankan atau mengarang hasilnya.'
                     }),
                     sources: [],
                     queries: []
@@ -8071,15 +8066,37 @@ async function handleChatStream(request, env, user, origin, extraHeaders = {}) {
                 } else if (mcpRes?.denied) {
                   toolResult = {
                     ok: false,
-                    content: JSON.stringify({ denied: true, error: mcpRes.error || 'Tool MCP ditolak oleh kebijakan izin pengguna.' }),
+                    content: JSON.stringify({
+                      denied: true,
+                      doNotFabricate: true,
+                      error: mcpRes.error || 'Tool MCP ditolak oleh kebijakan izin pengguna. JANGAN mengklaim tool berhasil atau mengarang hasilnya.'
+                    }),
+                    sources: [],
+                    queries: []
+                  };
+                } else if (mcpRes?.ok) {
+                  const safeBody = mcpRes.wrappedOutput || wrapUntrustedMcpToolOutput(
+                    mcpRes.outputText || JSON.stringify(mcpRes.result ?? {}),
+                    { serverName: mcpRes.serverName || 'mcp', toolName: mcpRes.toolName || toolFnName }
+                  );
+                  toolResult = {
+                    ok: true,
+                    content: redactMcpSecrets(safeBody, {}),
                     sources: [],
                     queries: []
                   };
                 } else {
                   toolResult = {
-                    ok: Boolean(mcpRes?.ok),
+                    ok: false,
                     content: redactMcpSecrets(
-                      mcpRes?.ok ? (mcpRes.outputText || JSON.stringify(mcpRes.result ?? {})) : JSON.stringify({ error: mcpRes?.error || 'MCP tool gagal dijalankan.' }),
+                      JSON.stringify({
+                        ok: false,
+                        doNotFabricate: true,
+                        mcpStatus: mcpRes?.mcpStatus || 'error',
+                        isToolError: Boolean(mcpRes?.isToolError),
+                        error: mcpRes?.error || 'MCP tool gagal dijalankan.',
+                        instruction: 'Tool MCP gagal dijalankan. Laporkan error ini secara jujur kepada pengguna; JANGAN mengarang hasil atau mengklaim eksekusi berhasil.'
+                      }),
                       {}
                     ),
                     sources: [],
@@ -12329,6 +12346,10 @@ export default {
         return await handleGitHubOAuthCallbackD1(request, url, env);
       }
 
+      if ((path === '/api/mcp/oauth/callback' || path === '/api/mcp/oauth/callback/') && request.method === 'GET') {
+        return await handleMcpOAuthCallbackWorker(request, url, env);
+      }
+
       if (path === '/api/auth/google/link' && request.method === 'POST') {
         const rl = await checkRateLimit(env.DB, `oauth-link:${clientIp}`, 15, 60);
         if (!rl.allowed) return jsonResponse({ error: 'Terlalu banyak percobaan verifikasi. Tunggu sebentar.' }, 429, origin, env);
@@ -13782,7 +13803,7 @@ export default {
         if (path === '/api/plugins/install' && request.method === 'POST') {
           const body = await request.json().catch(() => null);
           if (!body) return jsonResponse({ error: 'Payload JSON tidak valid.' }, 400, origin, env, authHeaders);
-          const out = await installPluginService(d1Db, user.id, encEnv, body);
+          const out = await installPluginService(d1Db, user.id, encEnv, body, env);
           if (!out.ok) return jsonResponse({ error: out.error }, out.status || 400, origin, env, authHeaders);
           return jsonResponse(out, 200, origin, env, authHeaders);
         }
@@ -13809,7 +13830,7 @@ export default {
 
         if (path === '/api/mcp/servers' && request.method === 'GET') {
           const out = await listMcpServersService(d1Db, user.id, encEnv, env);
-          return jsonResponse(out, 200, origin, env, authHeaders);
+          return jsonResponse({ ...out, oauthCallbackUrl: resolveMcpOAuthRedirectUriWorker(url, env) }, 200, origin, env, authHeaders);
         }
         if (path === '/api/mcp/servers' && request.method === 'POST') {
           const body = await request.json().catch(() => null);
@@ -13818,37 +13839,181 @@ export default {
           if (!out.ok) return jsonResponse({ error: out.error }, out.status || 400, origin, env, authHeaders);
           return jsonResponse(out, out.status || 201, origin, env, authHeaders);
         }
+        if (path === '/api/mcp/oauth/discover' && request.method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const out = await discoverMcpOAuthMetadataService(d1Db, user.id, encEnv, {
+            endpointUrl: String(body?.endpointUrl || body?.url || '').trim(),
+            wwwAuthenticate: String(body?.wwwAuthenticate || '').trim(),
+            applyToServer: false,
+            runtimeEnv: env
+          });
+          return jsonResponse(out, out.status || 200, origin, env, authHeaders);
+        }
+        if (path === '/api/mcp/registry/fetch' && request.method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const out = await fetchMcpRegistryService({
+            url: String(body?.url || '').trim(),
+            registryJson: body?.registryJson ?? null,
+            runtimeEnv: env
+          });
+          return jsonResponse(out, out.status || 200, origin, env, authHeaders);
+        }
 
         const mcpInvokeMatch = path.match(/^\/api\/mcp\/servers\/([^/]+)\/tools\/([^/]+)\/invoke$/);
         if (mcpInvokeMatch && request.method === 'POST') {
+          const sid = safeDecodePathSegmentWorker(mcpInvokeMatch[1]);
+          const tName = safeDecodePathSegmentWorker(mcpInvokeMatch[2]);
+          if (!sid || !tName) return jsonResponse({ error: 'Parameter URL tidak valid.' }, 400, origin, env, authHeaders);
           const body = await request.json().catch(() => ({}));
           const out = await invokeMcpServerToolService(
             d1Db,
             user.id,
             encEnv,
-            decodeURIComponent(mcpInvokeMatch[1]),
-            decodeURIComponent(mcpInvokeMatch[2]),
+            sid,
+            tName,
             body?.args && typeof body.args === 'object' ? body.args : {},
             { confirmed: Boolean(body?.confirmed), runtimeEnv: env }
           );
-          return jsonResponse(out, out.status || (out.ok ? 200 : 400), origin, env, authHeaders);
+          return jsonResponse(out, out.status || 200, origin, env, authHeaders);
         }
 
-        const mcpTestMatch = path.match(/^\/api\/mcp\/servers\/([^/]+)\/test$/);
-        if (mcpTestMatch && request.method === 'POST') {
-          const out = await testMcpServerService(d1Db, user.id, encEnv, decodeURIComponent(mcpTestMatch[1]), env);
-          return jsonResponse(out, out.status || (out.ok ? 200 : 502), origin, env, authHeaders);
+        const mcpPromptMatch = path.match(/^\/api\/mcp\/servers\/([^/]+)\/prompts\/([^/]+)\/get$/);
+        if (mcpPromptMatch && request.method === 'POST') {
+          const sid = safeDecodePathSegmentWorker(mcpPromptMatch[1]);
+          const pName = safeDecodePathSegmentWorker(mcpPromptMatch[2]);
+          if (!sid || !pName) return jsonResponse({ error: 'Parameter URL tidak valid.' }, 400, origin, env, authHeaders);
+          const body = await request.json().catch(() => ({}));
+          const out = await getMcpServerPromptService(
+            d1Db,
+            user.id,
+            encEnv,
+            sid,
+            pName,
+            body?.args && typeof body.args === 'object' ? body.args : {},
+            { runtimeEnv: env }
+          );
+          return jsonResponse(out, out.status || 200, origin, env, authHeaders);
+        }
+
+        const mcpResReadMatch = path.match(/^\/api\/mcp\/servers\/([^/]+)\/resources\/read$/);
+        if (mcpResReadMatch && request.method === 'POST') {
+          const sid = safeDecodePathSegmentWorker(mcpResReadMatch[1]);
+          if (!sid) return jsonResponse({ error: 'Parameter URL tidak valid.' }, 400, origin, env, authHeaders);
+          const body = await request.json().catch(() => ({}));
+          const out = await readMcpServerResourceService(d1Db, user.id, encEnv, sid, String(body?.uri || '').trim(), { runtimeEnv: env });
+          return jsonResponse(out, out.status || 200, origin, env, authHeaders);
+        }
+
+        const mcpOAuthActionMatch = path.match(/^\/api\/mcp\/servers\/([^/]+)\/oauth\/(discover|register|start|refresh|revoke)$/);
+        if (mcpOAuthActionMatch && request.method === 'POST') {
+          const sid = safeDecodePathSegmentWorker(mcpOAuthActionMatch[1]);
+          const action = mcpOAuthActionMatch[2];
+          if (!sid) return jsonResponse({ error: 'Parameter URL tidak valid.' }, 400, origin, env, authHeaders);
+          const body = await request.json().catch(() => ({}));
+          const redirectUri = resolveMcpOAuthRedirectUriWorker(url, env);
+
+          if (action === 'discover') {
+            const out = await discoverMcpOAuthMetadataService(d1Db, user.id, encEnv, {
+              serverId: sid,
+              endpointUrl: String(body?.endpointUrl || '').trim(),
+              wwwAuthenticate: String(body?.wwwAuthenticate || '').trim(),
+              applyToServer: body?.applyToServer !== false,
+              runtimeEnv: env
+            });
+            return jsonResponse(out, out.status || 200, origin, env, authHeaders);
+          }
+          if (action === 'register') {
+            const out = await registerMcpOAuthClientService(d1Db, user.id, encEnv, sid, {
+              registrationUrl: String(body?.registrationUrl || '').trim(),
+              redirectUri,
+              clientName: String(body?.clientName || 'Chat Ocong MCP Client').trim(),
+              scope: String(body?.scope || '').trim(),
+              tokenAuthMethod: String(body?.tokenAuthMethod || 'none').trim(),
+              runtimeEnv: env
+            });
+            return jsonResponse(out, out.status || 200, origin, env, authHeaders);
+          }
+          if (action === 'start') {
+            const allowedOrigins = parseAllowedOrigins(env);
+            const clientMode = String(body?.platform || url.searchParams.get('platform') || '').trim().toLowerCase() === 'android'
+              ? 'android'
+              : 'web';
+            const requestedOrigin = String(body?.clientOrigin || origin || '').trim();
+            let clientOrigin = allowedOrigins[0] || url.origin;
+            if (requestedOrigin) {
+              try {
+                const parsedOrig = new URL(requestedOrigin).origin;
+                if (parsedOrig === url.origin || allowedOrigins.includes(parsedOrig)) clientOrigin = parsedOrig;
+              } catch {}
+            }
+            const out = await startMcpOAuthService(d1Db, user.id, encEnv, sid, {
+              redirectUri,
+              clientOrigin,
+              clientMode,
+              runtimeEnv: env
+            });
+            if (!out.ok) return jsonResponse({ ok: false, error: out.error }, out.status || 400, origin, env, authHeaders);
+            const resp = jsonResponse({ ok: true, url: out.url, callbackUrl: redirectUri }, 200, origin, env, authHeaders);
+            if (clientMode === 'web' && out.nonce) {
+              const isHttps = workerIsHttps(request) || redirectUri.startsWith('https://');
+              return withSetCookies(resp, buildMcpStateCookieHeaderWorker(out.nonce, out.ttlSeconds || 600, isHttps));
+            }
+            return resp;
+          }
+          if (action === 'refresh') {
+            const out = await refreshMcpOAuthService(d1Db, user.id, encEnv, sid, env);
+            return jsonResponse(out, out.status || 200, origin, env, authHeaders);
+          }
+          if (action === 'revoke') {
+            const out = await revokeMcpOAuthService(d1Db, user.id, encEnv, sid, env);
+            return jsonResponse(out, out.status || 200, origin, env, authHeaders);
+          }
+        }
+
+        const mcpLifecycleMatch = path.match(/^\/api\/mcp\/servers\/([^/]+)\/(test|connect|sync|reconnect|disconnect)$/);
+        if (mcpLifecycleMatch && request.method === 'POST') {
+          const sid = safeDecodePathSegmentWorker(mcpLifecycleMatch[1]);
+          const action = mcpLifecycleMatch[2];
+          if (!sid) return jsonResponse({ error: 'Parameter URL tidak valid.' }, 400, origin, env, authHeaders);
+          if (action === 'disconnect') {
+            const body = await request.json().catch(() => ({}));
+            const out = await disconnectMcpServerService(d1Db, user.id, encEnv, sid, {
+              revokeAuth: Boolean(body?.revokeAuth),
+              runtimeEnv: env
+            });
+            return jsonResponse(out, out.status || 200, origin, env, authHeaders);
+          }
+          const fn = action === 'connect'
+            ? connectMcpServerService
+            : action === 'sync'
+              ? syncMcpServerService
+              : action === 'reconnect'
+                ? reconnectMcpServerService
+                : testMcpServerService;
+          const out = await fn(d1Db, user.id, encEnv, sid, env);
+          return jsonResponse(out, out.status || 200, origin, env, authHeaders);
         }
 
         const mcpSrvMatch = path.match(/^\/api\/mcp\/servers\/([^/]+)$/);
+        if (mcpSrvMatch && request.method === 'GET') {
+          const sid = safeDecodePathSegmentWorker(mcpSrvMatch[1]);
+          if (!sid) return jsonResponse({ error: 'Parameter URL tidak valid.' }, 400, origin, env, authHeaders);
+          const out = await getMcpServerDetailService(d1Db, user.id, encEnv, sid);
+          if (!out.ok) return jsonResponse({ error: out.error }, out.status || 404, origin, env, authHeaders);
+          return jsonResponse(out, 200, origin, env, authHeaders);
+        }
         if (mcpSrvMatch && request.method === 'PATCH') {
+          const sid = safeDecodePathSegmentWorker(mcpSrvMatch[1]);
+          if (!sid) return jsonResponse({ error: 'Parameter URL tidak valid.' }, 400, origin, env, authHeaders);
           const body = await request.json().catch(() => ({}));
-          const out = await updateMcpServerService(d1Db, user.id, encEnv, decodeURIComponent(mcpSrvMatch[1]), body || {}, env);
+          const out = await updateMcpServerService(d1Db, user.id, encEnv, sid, body || {}, env);
           if (!out.ok) return jsonResponse({ error: out.error }, out.status || 400, origin, env, authHeaders);
           return jsonResponse(out, 200, origin, env, authHeaders);
         }
         if (mcpSrvMatch && request.method === 'DELETE') {
-          const out = await deleteMcpServerService(d1Db, user.id, decodeURIComponent(mcpSrvMatch[1]));
+          const sid = safeDecodePathSegmentWorker(mcpSrvMatch[1]);
+          if (!sid) return jsonResponse({ error: 'Parameter URL tidak valid.' }, 400, origin, env, authHeaders);
+          const out = await deleteMcpServerService(d1Db, user.id, sid, encEnv, env);
           if (!out.ok) return jsonResponse({ error: out.error }, out.status || 404, origin, env, authHeaders);
           return jsonResponse(out, 200, origin, env, authHeaders);
         }
@@ -13861,6 +14026,178 @@ export default {
     }
   }
 };
+
+const MCP_STATE_COOKIE_NAME_WORKER = 'mcp_oauth_state_nonce';
+const MCP_ANDROID_CALLBACK_SCHEME_WORKER = 'chatocong://mcp-oauth-callback';
+
+function safeDecodePathSegmentWorker(raw) {
+  try {
+    return decodeURIComponent(String(raw || ''));
+  } catch {
+    return null;
+  }
+}
+
+function resolveMcpOAuthRedirectUriWorker(url, env) {
+  const explicit = String(env?.MCP_OAUTH_REDIRECT_URI || '').trim().replace(/\/+$/, '');
+  if (explicit && /^https?:\/\//i.test(explicit)) return explicit;
+  const rawAppUrl = String(env?.APP_URL || '').trim().replace(/\/+$/, '');
+  if (rawAppUrl && rawAppUrl !== 'MY_APP_URL') {
+    try {
+      return `${new URL(rawAppUrl).origin}/api/mcp/oauth/callback`;
+    } catch {}
+  }
+  return `${url.origin}/api/mcp/oauth/callback`;
+}
+
+function buildMcpStateCookieHeaderWorker(value, maxAgeSeconds, isHttps = true) {
+  const secAttrs = isHttps ? 'Secure; SameSite=None' : 'SameSite=Lax';
+  return `${MCP_STATE_COOKIE_NAME_WORKER}=${encodeURIComponent(String(value || ''))}; HttpOnly; ${secAttrs}; Path=/api/mcp/oauth/callback; Max-Age=${maxAgeSeconds}`;
+}
+
+function buildMcpAndroidRedirectUrlWorker(ok, serverId, message) {
+  const params = new URLSearchParams({ status: ok ? 'success' : 'error' });
+  if (serverId) params.set('serverId', String(serverId).slice(0, 80));
+  if (!ok && message) params.set('message', String(message).slice(0, 180));
+  return `${MCP_ANDROID_CALLBACK_SCHEME_WORKER}?${params.toString()}`;
+}
+
+function buildMcpCallbackResponseWorker(statusCode, targetOrigin, payload, heading, description, options = {}) {
+  const safeStatus = statusCode === 502 || statusCode === 503 || statusCode === 504 ? 500 : statusCode;
+  const nonce = randomHexWorker(16);
+  const isOk = Boolean(payload?.ok);
+  const safeAppRedirect =
+    options.appRedirectUrl && String(options.appRedirectUrl).startsWith(MCP_ANDROID_CALLBACK_SCHEME_WORKER)
+      ? String(options.appRedirectUrl)
+      : null;
+  const safeJson = JSON.stringify({
+    targetOrigin: targetOrigin || null,
+    appRedirectUrl: safeAppRedirect,
+    ok: isOk,
+    payload: {
+      type: isOk ? 'MCP_OAUTH_SUCCESS' : 'MCP_OAUTH_ERROR',
+      source: 'ocong-mcp-oauth',
+      ...payload
+    }
+  })
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026');
+  const actionHtml = safeAppRedirect
+    ? `<a class="btn" href="${escapeHtmlSafe(safeAppRedirect)}">Kembali ke Chat Ocong</a>`
+    : `<button type="button" id="close-btn" class="btn">Tutup Jendela</button>`;
+  const html = `<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Otorisasi MCP OAuth — Chat Ocong</title>
+  <style nonce="${nonce}">
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#0f0f10;color:#ececec;font-family:system-ui,-apple-system,sans-serif}
+    .card{width:100%;max-width:400px;background:#17171a;border:1px solid #2e2e34;border-radius:14px;padding:24px;text-align:center}
+    h1{margin:0 0 8px;font-size:18px;font-weight:700}
+    p{margin:0 0 18px;font-size:14px;line-height:1.5;color:#a1a1aa}
+    .btn{display:inline-block;padding:10px 18px;border-radius:8px;border:1px solid #3f3f46;background:#26262b;color:#fff;font-size:13.5px;font-weight:600;text-decoration:none;cursor:pointer}
+    .btn:hover{background:#323239}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${escapeHtmlSafe(heading)}</h1>
+    <p>${escapeHtmlSafe(description)}</p>
+    ${actionHtml}
+  </div>
+  <script type="application/json" id="mcp-oauth-result">${safeJson}</script>
+  <script nonce="${nonce}">
+    (function () {
+      var closeBtn = document.getElementById('close-btn');
+      if (closeBtn) closeBtn.addEventListener('click', function () { window.close(); });
+      try {
+        var raw = document.getElementById('mcp-oauth-result').textContent || '{}';
+        var data = JSON.parse(raw);
+        if (data.appRedirectUrl) {
+          window.location.href = data.appRedirectUrl;
+          return;
+        }
+        if (window.opener && !window.opener.closed && data.targetOrigin) {
+          window.opener.postMessage(data.payload, data.targetOrigin);
+          setTimeout(function () { window.close(); }, 180);
+        } else if (data.ok && !window.opener) {
+          window.location.href = data.targetOrigin || '/';
+        }
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>`;
+  const isHttps = options.isHttps !== false;
+  return new Response(html, {
+    status: safeStatus,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none';`,
+      'Set-Cookie': buildMcpStateCookieHeaderWorker('', 0, isHttps)
+    }
+  });
+}
+
+async function handleMcpOAuthCallbackWorker(request, url, env) {
+  await ensureD1Schema(env);
+  const d1Db = createD1DbAdapter(env.DB);
+  const encEnv = resolveByokEncryptionEnv(env);
+  const redirectUri = resolveMcpOAuthRedirectUriWorker(url, env);
+  const isHttps = workerIsHttps(request) || redirectUri.startsWith('https://');
+  const allowedOrigins = parseAllowedOrigins(env);
+  const cookies = parseCookieHeaderWorker(request?.headers?.get?.('Cookie') || '');
+  const cookieNonce = cookies[MCP_STATE_COOKIE_NAME_WORKER] || '';
+
+  const out = await completeMcpOAuthService(d1Db, encEnv, {
+    state: String(url.searchParams.get('state') || '').trim(),
+    code: String(url.searchParams.get('code') || '').trim(),
+    oauthError: String(url.searchParams.get('error') || '').trim(),
+    oauthErrorDescription: String(url.searchParams.get('error_description') || '').trim(),
+    cookieNonce,
+    isOriginAllowed: (orig) => orig === url.origin || allowedOrigins.includes(orig),
+    autoConnect: true,
+    runtimeEnv: env
+  });
+
+  const isAndroid = out.clientMode === 'android';
+  const targetOrigin = isAndroid ? null : (out.clientOrigin || null);
+
+  if (!out.ok) {
+    return buildMcpCallbackResponseWorker(
+      out.status || 400,
+      targetOrigin,
+      { ok: false, serverId: out.serverId || '', serverName: out.serverName || '', error: out.error || 'Otorisasi MCP OAuth gagal.' },
+      'Otorisasi MCP Gagal',
+      `${out.error || 'Otorisasi OAuth tidak dapat diselesaikan.'} Tutup jendela ini dan coba lagi.`,
+      { isHttps, appRedirectUrl: isAndroid ? buildMcpAndroidRedirectUrlWorker(false, out.serverId, out.error) : null }
+    );
+  }
+
+  const desc = out.connected
+    ? `Server MCP "${out.serverName || 'MCP'}" berhasil terotorisasi dan terhubung.`
+    : `Token OAuth tersimpan untuk "${out.serverName || 'MCP'}", tetapi koneksi awal belum selesai: ${out.warning || 'coba klik Uji Koneksi.'}`;
+  return buildMcpCallbackResponseWorker(
+    200,
+    targetOrigin,
+    {
+      ok: true,
+      connected: Boolean(out.connected),
+      serverId: out.serverId || '',
+      serverName: out.serverName || '',
+      warning: out.warning || ''
+    },
+    'MCP OAuth Berhasil',
+    desc,
+    { isHttps, appRedirectUrl: isAndroid ? buildMcpAndroidRedirectUrlWorker(true, out.serverId) : null }
+  );
+}
 
 const MAX_RECENT_RESEARCH_TRACES_WORKER = 30;
 const recentResearchTracesWorker = [];

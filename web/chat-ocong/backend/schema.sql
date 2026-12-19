@@ -463,20 +463,55 @@ CREATE TABLE IF NOT EXISTS user_mcp_servers (
   name TEXT NOT NULL,
   transport TEXT NOT NULL DEFAULT 'streamable_http',
   endpoint_url TEXT NOT NULL DEFAULT '',
+  gateway_target TEXT NOT NULL DEFAULT '',
   command TEXT NOT NULL DEFAULT '',
   args_json TEXT NOT NULL DEFAULT '[]',
+  auth_type TEXT NOT NULL DEFAULT 'none',
+  auth_config_enc TEXT NOT NULL DEFAULT '',
+  auth_tokens_enc TEXT NOT NULL DEFAULT '',
+  oauth_meta_json TEXT NOT NULL DEFAULT '{}',
   headers_enc TEXT NOT NULL DEFAULT '',
   env_enc TEXT NOT NULL DEFAULT '',
+  default_permission TEXT NOT NULL DEFAULT 'ask',
   enabled INTEGER NOT NULL DEFAULT 1,
   status TEXT NOT NULL DEFAULT 'disconnected',
   status_message TEXT NOT NULL DEFAULT '',
+  sync_status TEXT NOT NULL DEFAULT 'idle',
+  protocol_version TEXT NOT NULL DEFAULT '',
+  server_info_json TEXT NOT NULL DEFAULT '{}',
+  capabilities_json TEXT NOT NULL DEFAULT '{}',
+  session_id TEXT NOT NULL DEFAULT '',
+  last_connected_at DATETIME,
   last_checked_at DATETIME,
+  last_synced_at DATETIME,
   discovered_tools_json TEXT NOT NULL DEFAULT '[]',
+  discovered_resources_json TEXT NOT NULL DEFAULT '[]',
+  discovered_prompts_json TEXT NOT NULL DEFAULT '[]',
   tool_permissions_json TEXT NOT NULL DEFAULT '{}',
+  error_log_json TEXT NOT NULL DEFAULT '[]',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_user_mcp_servers_user ON user_mcp_servers(user_id, enabled);
 CREATE INDEX IF NOT EXISTS idx_user_mcp_servers_plugin ON user_mcp_servers(user_id, plugin_id);
+
+CREATE TABLE IF NOT EXISTS mcp_oauth_states (
+  state_id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  server_id TEXT NOT NULL,
+  nonce_hash TEXT NOT NULL DEFAULT '',
+  code_verifier_enc TEXT NOT NULL DEFAULT '',
+  client_origin TEXT NOT NULL DEFAULT '',
+  client_mode TEXT NOT NULL DEFAULT 'web',
+  redirect_uri TEXT NOT NULL,
+  resource_url TEXT NOT NULL DEFAULT '',
+  token_endpoint TEXT NOT NULL DEFAULT '',
+  expires_at INTEGER NOT NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_oauth_states_expires ON mcp_oauth_states(expires_at);
+CREATE INDEX IF NOT EXISTS idx_mcp_oauth_states_server ON mcp_oauth_states(user_id, server_id);
+
 

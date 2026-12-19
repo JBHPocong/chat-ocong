@@ -54,7 +54,7 @@ const DEFAULT_FEATURE_SPECS = Object.freeze([
   { id: 'gambar', enabled: true, minNativeVersionCode: 1, requiredCapabilities: [], webFallback: true, description: 'Galeri dan pembuatan gambar.' },
   { id: 'terjadwal', enabled: true, minNativeVersionCode: 1, requiredCapabilities: [], webFallback: true, description: 'Tugas terjadwal.' },
   { id: 'pustaka', enabled: true, minNativeVersionCode: 1, requiredCapabilities: [], webFallback: true, description: 'Pustaka lampiran dan dokumen.' },
-  { id: 'jelajahi', enabled: true, minNativeVersionCode: 1, requiredCapabilities: [], webFallback: true, description: 'Eksplorasi prompt dan utilitas.' },
+  { id: 'jelajahi', enabled: true, minNativeVersionCode: 1, requiredCapabilities: [], webFallback: true, description: 'Model Context Protocol (MCP) Manager & Connectors.' },
   { id: 'cameraCapture', enabled: true, minNativeVersionCode: 10100, requiredCapabilities: ['camera'], webFallback: true, description: 'Ambil foto/video via CameraX native atau kamera web.' },
   { id: 'photoPicker', enabled: true, minNativeVersionCode: 10100, requiredCapabilities: ['photoPicker'], webFallback: true, description: 'Pemilih foto/video Android Photo Picker.' },
   { id: 'fileUpload', enabled: true, minNativeVersionCode: 1, requiredCapabilities: ['filePicker'], webFallback: true, description: 'Unggah gambar, dokumen, dan ZIP.' },
@@ -79,7 +79,7 @@ const DEFAULT_NAVIGATION_SPECS = Object.freeze([
   { id: 'terjadwal', feature: 'terjadwal', selector: '[data-feature="terjadwal"]', label: 'Terjadwal', order: 30, visible: true },
   { id: 'pustaka', feature: 'pustaka', selector: '[data-feature="pustaka"]', label: 'Pustaka', order: 40, visible: true },
   { id: 'plugin', feature: 'plugins', selector: '[data-feature="plugin"]', label: 'Plugin & Ekstensi', order: 50, visible: true },
-  { id: 'jelajahi', feature: 'jelajahi', selector: '[data-feature="jelajahi"]', label: 'Jelajahi', order: 60, visible: true }
+  { id: 'jelajahi', feature: 'jelajahi', selector: '[data-feature="jelajahi"]', label: 'MCP', order: 60, visible: true }
 ]);
 
 export function parseCookieString(cookieHeader) {

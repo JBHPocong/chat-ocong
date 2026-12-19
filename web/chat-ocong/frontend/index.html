@@ -616,8 +616,13 @@
               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
             </button>
             <div id="ws-project-menu" class="ws-popover-menu hidden" role="menu" aria-label="Menu Proyek">
+              <button type="button" id="ws-new-local-project-btn" class="ws-menu-item hidden" role="menuitem">Proyek Lokal Baru (Offline)</button>
               <button type="button" id="ws-rename-project-btn" class="ws-menu-item" role="menuitem">Rename Proyek</button>
               <button type="button" id="ws-open-local-folder-btn" class="ws-menu-item" role="menuitem">Buka Folder Lokal</button>
+              <button type="button" id="ws-saf-sync-btn" class="ws-menu-item hidden" role="menuitem">Sync Folder SAF</button>
+              <button type="button" id="ws-saf-relink-btn" class="ws-menu-item hidden" role="menuitem">Tautkan Ulang SAF</button>
+              <button type="button" id="ws-saf-export-btn" class="ws-menu-item hidden" role="menuitem">Export ke Folder SAF</button>
+              <button type="button" id="ws-push-local-cloud-btn" class="ws-menu-item hidden" role="menuitem">Salin ke Cloud...</button>
               <button type="button" id="ws-import-zip-btn" class="ws-menu-item" role="menuitem">Import ZIP</button>
               <button type="button" id="ws-export-zip-btn" class="ws-menu-item" role="menuitem">Export ZIP</button>
               <button type="button" id="ws-github-project-btn" class="ws-menu-item" role="menuitem">Hubungkan GitHub / Repo</button>
@@ -701,6 +706,10 @@
                 <button type="button" id="ws-refresh-files-btn" class="icon-btn" title="Muat Ulang File" aria-label="Muat Ulang File">
                   <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
                 </button>
+              </div>
+              <div id="ws-saf-perm-banner" class="ws-saf-perm-banner hidden" role="alert">
+                <span>Izin folder perangkat (SAF) terputus.</span>
+                <button type="button" id="ws-saf-perm-relink-btn" class="ws-mini-btn">Tautkan Ulang</button>
               </div>
               <div class="ws-file-filter-row">
                 <input type="text" id="ws-file-search-input" class="search-input ws-file-search-input" placeholder="Filter file proyek..." aria-label="Filter file proyek" />
@@ -981,6 +990,12 @@
                 </div>
                 <div id="ws-terminal-meta-wb-host" class="ws-terminal-contents-host">
                   <div id="ws-terminal-meta" class="ws-terminal-meta">
+                    <select id="ws-terminal-source-select" class="ws-terminal-source-select" aria-label="Sumber Terminal">
+                      <option value="cloud">Cloud / Remote</option>
+                      <option value="companion">Local Companion</option>
+                      <option value="android-local" hidden>Android Helper</option>
+                    </select>
+                    <span id="ws-terminal-status-badge" class="ws-terminal-status-badge" data-state="disconnected">Disconnected</span>
                     <span id="ws-terminal-cwd" class="ws-terminal-cwd" title="Direktori kerja sandbox">~/project</span>
                     <span id="ws-terminal-exit" class="ws-terminal-exit" title="Exit code perintah terakhir">exit 0</span>
                   </div>
@@ -989,7 +1004,7 @@
                   <span id="ws-terminal-actions-wb-host" class="ws-terminal-contents-host">
                     <button type="button" id="ws-terminal-stop-btn" class="mini-text-btn hidden" title="Hentikan proses berjalan (Ctrl+C)">Stop</button>
                     <button type="button" id="ws-terminal-clear-btn" class="mini-text-btn" title="Bersihkan layar terminal (Ctrl+L)">Clear</button>
-                    <button type="button" id="ws-terminal-restart-btn" class="mini-text-btn" title="Restart sesi Bash">Restart</button>
+                    <button type="button" id="ws-terminal-restart-btn" class="mini-text-btn" title="Restart sesi terminal">Restart</button>
                   </span>
                   <button type="button" id="ws-terminal-max-btn" class="mini-text-btn" title="Perbesar / perkecil panel terminal">Max</button>
                   <button type="button" id="ws-preview-console-clear" class="mini-text-btn hidden" title="Bersihkan log error">Bersihkan</button>
@@ -997,10 +1012,17 @@
               </div>
               <div id="ws-terminal-pane-wb-host" class="ws-terminal-contents-host">
                 <div id="ws-terminal-pane" class="ws-terminal-pane">
+                  <div id="ws-companion-pair-bar" class="ws-companion-pair-bar hidden">
+                    <input type="url" id="ws-companion-url-input" class="ws-companion-input" value="http://127.0.0.1:47910" placeholder="http://127.0.0.1:47910" aria-label="URL Local Companion" spellcheck="false" autocomplete="off" />
+                    <input type="password" id="ws-companion-token-input" class="ws-companion-input" placeholder="Pairing Token" aria-label="Pairing Token Local Companion" autocomplete="off" />
+                    <button type="button" id="ws-companion-connect-btn" class="btn-primary small">Hubungkan</button>
+                    <button type="button" id="ws-companion-disconnect-btn" class="btn-secondary small hidden">Putuskan</button>
+                    <span class="ws-companion-hint">Agen: <code>node web/local-companion/server.mjs --consent</code></span>
+                  </div>
                   <div id="ws-terminal-output" class="ws-terminal-output" role="log" aria-live="polite" tabindex="0"></div>
                   <form id="ws-terminal-form" class="ws-terminal-prompt-line" autocomplete="off">
                     <span id="ws-terminal-prompt-label" class="ws-terminal-prompt-label">ocong:~/project$</span>
-                    <input type="text" id="ws-terminal-input" class="ws-terminal-input" placeholder="Ketik perintah Bash / Python (mis. ls -la, python3 --version)..." spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Input perintah terminal Linux" />
+                    <input type="text" id="ws-terminal-input" class="ws-terminal-input" placeholder="Ketik perintah Bash / Python (mis. ls -la, python3 --version)..." spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Input perintah terminal" />
                   </form>
                 </div>
               </div>
@@ -1211,11 +1233,13 @@
             <span>Chat</span>
           </button>
           <div class="eco-heading-group">
-            <h2 class="eco-title">MCP Ecosystem</h2>
-            <p class="eco-subtitle">Kelola server Model Context Protocol, uji koneksi JSON-RPC, dan atur izin per tool</p>
+            <h2 class="eco-title">Universal MCP Manager</h2>
+            <p class="eco-subtitle">Kelola server Model Context Protocol standar (Streamable HTTP, SSE, stdio Gateway, stdio), autentikasi, resource, prompt, dan izin tool</p>
           </div>
         </div>
         <div class="eco-topbar-actions">
+          <button type="button" id="eco-mcp-refresh-btn" class="btn-secondary small">Refresh</button>
+          <button type="button" id="eco-mcp-registry-btn" class="btn-secondary small">Impor Registry</button>
           <button type="button" id="eco-mcp-goto-plugins-btn" class="btn-secondary small">Plugin &amp; Ekstensi</button>
           <button type="button" id="eco-mcp-add-btn" class="btn-primary small">+ Tambah MCP Server</button>
         </div>
@@ -1223,6 +1247,7 @@
 
       <div class="eco-body">
         <div id="eco-mcp-capability-banner" class="eco-banner"></div>
+        <div id="eco-mcp-summary" class="eco-mcp-summary hidden"></div>
         <div id="eco-mcp-servers-list" class="eco-mcp-list"></div>
       </div>
     </section>
@@ -1632,7 +1657,7 @@
     </div>
   </div>
 
-  <!-- FEATURE DRAWER / MODAL (Gambar, Terjadwal, Pustaka, Plugin, Jelajahi, Penawaran) -->
+  <!-- FEATURE DRAWER / MODAL (Gambar, Terjadwal, Pustaka, Plugin, MCP, Penawaran) -->
   <div id="feature-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="feature-modal-title">
     <div class="modal-dialog large">
       <div class="modal-header">
@@ -2331,35 +2356,55 @@
 
   <!-- ADD / EDIT MCP SERVER MODAL -->
   <div id="mcp-server-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mcp-server-modal-title">
-    <div class="modal-dialog medium">
+    <div class="modal-dialog large">
       <div class="modal-header">
         <div>
           <h3 id="mcp-server-modal-title">Tambah MCP Server</h3>
-          <p id="mcp-server-modal-subtitle" class="modal-subtitle">Hubungkan tool eksternal via Streamable HTTP atau subprocess stdio</p>
+          <p id="mcp-server-modal-subtitle" class="modal-subtitle">Hubungkan MCP server standar melalui Streamable HTTP, SSE, stdio Gateway, atau subprocess stdio lokal</p>
         </div>
         <button type="button" class="icon-btn modal-close" data-close="mcp-server-modal" aria-label="Tutup">&times;</button>
       </div>
       <div class="modal-body">
         <form id="mcp-server-form" class="eco-form-stack">
           <input type="hidden" id="mcp-form-id" value="" />
-          <label class="eco-field">
-            <span>Nama Server</span>
-            <input type="text" id="mcp-form-name" class="search-input" placeholder="Contoh: GitHub MCP Server" required />
-          </label>
+
+          <div class="eco-form-grid">
+            <label class="eco-field">
+              <span>Nama Server</span>
+              <input type="text" id="mcp-form-name" class="search-input" placeholder="Contoh: Server MCP Saya" maxlength="80" required />
+            </label>
+            <label class="eco-field">
+              <span>Izin Default Tool</span>
+              <select id="mcp-form-default-perm">
+                <option value="ask">Minta Izin (Ask · Direkomendasikan)</option>
+                <option value="allow">Izinkan Otomatis (Allow)</option>
+                <option value="deny">Blokir Semua (Deny)</option>
+              </select>
+            </label>
+          </div>
 
           <label class="eco-field">
             <span>Transport Protocol</span>
             <select id="mcp-form-transport">
               <option value="streamable_http">Streamable HTTP (Direkomendasikan · Web &amp; Serverless)</option>
+              <option value="sse">SSE Legacy (Kompatibilitas · Web &amp; Serverless)</option>
+              <option value="stdio_gateway">stdio Gateway Self-Hosted (Jembatan HTTP ke stdio lokal)</option>
               <option value="stdio">Subprocess stdio (Node.js Linux Lokal)</option>
             </select>
           </label>
 
           <div id="mcp-form-http-group" class="eco-form-stack">
             <label class="eco-field">
-              <span>Endpoint URL MCP</span>
+              <span>Endpoint URL MCP (HTTPS wajib untuk server remote)</span>
               <input type="url" id="mcp-form-url" class="search-input" placeholder="https://mcp.example.com/mcp" />
             </label>
+            <div id="mcp-form-gateway-group" class="eco-form-stack hidden">
+              <label class="eco-field">
+                <span>Target Gateway (Header X-MCP-Target, opsional)</span>
+                <input type="text" id="mcp-form-gateway-target" class="search-input eco-mono" placeholder="Contoh: filesystem atau git" maxlength="64" />
+              </label>
+              <p class="eco-field-hint">Cocokkan dengan nama target di konfigurasi <code>web/mcp-stdio-gateway/</code>. Kosongkan jika gateway hanya mengekspos satu server default.</p>
+            </div>
           </div>
 
           <div id="mcp-form-stdio-group" class="eco-form-stack hidden">
@@ -2369,13 +2414,228 @@
             </label>
             <label class="eco-field">
               <span>Argumen Command (pisahkan spasi)</span>
-              <input type="text" id="mcp-form-args" class="search-input eco-mono" placeholder="-y @modelcontextprotocol/server-github" />
+              <input type="text" id="mcp-form-args" class="search-input eco-mono" placeholder="-y @modelcontextprotocol/server-everything" />
             </label>
+            <p class="eco-field-hint">Subprocess stdio hanya dapat berjalan pada runtime Node.js lokal yang mengizinkan stdio, bukan di Cloudflare Worker.</p>
+          </div>
+
+          <div id="mcp-form-auth-section" class="eco-mcp-auth-section eco-form-stack">
+            <label class="eco-field">
+              <span>Metode Autentikasi (Kredensial Terenkripsi AES-256-GCM per Pengguna)</span>
+              <select id="mcp-form-auth-type">
+                <option value="none">Tanpa Autentikasi (None)</option>
+                <option value="bearer">Bearer Token</option>
+                <option value="api_key">API Key (Header atau Query Param)</option>
+                <option value="custom_headers">Custom Auth Headers</option>
+                <option value="oauth2">OAuth 2.0 / 2.1 (Auto-Discover, PKCE, DCR, Client Credentials)</option>
+                <option value="custom">Custom Auth (Static Header / Token Exchange)</option>
+              </select>
+            </label>
+
+            <!-- Bearer -->
+            <div id="mcp-auth-bearer-panel" class="eco-mcp-auth-panel hidden">
+              <label class="eco-field">
+                <span>Bearer Token</span>
+                <input type="password" id="mcp-auth-bearer-token" class="search-input eco-mono" autocomplete="new-password" placeholder="Masukkan token tanpa awalan Bearer" />
+              </label>
+            </div>
+
+            <!-- API Key -->
+            <div id="mcp-auth-apikey-panel" class="eco-mcp-auth-panel hidden">
+              <div class="eco-form-grid">
+                <label class="eco-field">
+                  <span>Nilai API Key</span>
+                  <input type="password" id="mcp-auth-apikey-value" class="search-input eco-mono" autocomplete="new-password" placeholder="Masukkan API Key" />
+                </label>
+                <label class="eco-field">
+                  <span>Penempatan</span>
+                  <select id="mcp-auth-apikey-placement">
+                    <option value="header">HTTP Header</option>
+                    <option value="query">Query Parameter</option>
+                  </select>
+                </label>
+              </div>
+              <div id="mcp-auth-apikey-header-row" class="eco-form-grid">
+                <label class="eco-field">
+                  <span>Nama Header</span>
+                  <input type="text" id="mcp-auth-apikey-header" class="search-input eco-mono" placeholder="X-API-Key" value="X-API-Key" />
+                </label>
+                <label class="eco-field">
+                  <span>Prefix Nilai (opsional)</span>
+                  <input type="text" id="mcp-auth-apikey-prefix" class="search-input eco-mono" placeholder="Contoh: ApiKey atau Token" />
+                </label>
+              </div>
+              <div id="mcp-auth-apikey-query-row" class="hidden">
+                <label class="eco-field">
+                  <span>Nama Query Parameter</span>
+                  <input type="text" id="mcp-auth-apikey-query" class="search-input eco-mono" placeholder="api_key" value="api_key" />
+                </label>
+              </div>
+            </div>
+
+            <!-- Custom Auth Headers -->
+            <div id="mcp-auth-custom-headers-panel" class="eco-mcp-auth-panel hidden">
+              <div class="eco-kv-head">
+                <span>Auth Headers Terenkripsi</span>
+                <button type="button" id="mcp-add-auth-header-btn" class="btn-secondary small">+ Auth Header</button>
+              </div>
+              <div id="mcp-auth-headers-list" class="eco-kv-list"></div>
+            </div>
+
+            <!-- OAuth 2.0 -->
+            <div id="mcp-auth-oauth2-panel" class="eco-mcp-auth-panel hidden">
+              <div class="eco-field">
+                <span>OAuth Redirect / Callback URL (daftarkan di provider OAuth Anda)</span>
+                <div class="eco-mcp-copy-row">
+                  <input type="text" id="mcp-oauth-callback-url" class="search-input eco-mono" readonly />
+                  <button type="button" id="mcp-oauth-copy-callback-btn" class="btn-secondary small">Salin</button>
+                </div>
+              </div>
+
+              <div class="eco-mcp-inline-actions">
+                <button type="button" id="mcp-oauth-discover-btn" class="btn-secondary small">Auto-Discover OAuth (RFC 9728 / 8414)</button>
+                <button type="button" id="mcp-oauth-register-btn" class="btn-secondary small">Daftar Client (DCR)</button>
+              </div>
+
+              <div class="eco-form-grid">
+                <label class="eco-field">
+                  <span>Grant Type</span>
+                  <select id="mcp-oauth-grant-type">
+                    <option value="authorization_code">Authorization Code (+ PKCE)</option>
+                    <option value="client_credentials">Client Credentials (M2M)</option>
+                  </select>
+                </label>
+                <label class="eco-field">
+                  <span>Token Endpoint Auth Method</span>
+                  <select id="mcp-oauth-token-auth-method">
+                    <option value="client_secret_post">client_secret_post</option>
+                    <option value="client_secret_basic">client_secret_basic</option>
+                    <option value="none">none (Public Client + PKCE)</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="eco-form-grid">
+                <label class="eco-field">
+                  <span>Authorization URL</span>
+                  <input type="url" id="mcp-oauth-auth-url" class="search-input eco-mono" placeholder="https://auth.example.com/authorize" />
+                </label>
+                <label class="eco-field">
+                  <span>Token URL</span>
+                  <input type="url" id="mcp-oauth-token-url" class="search-input eco-mono" placeholder="https://auth.example.com/token" />
+                </label>
+              </div>
+
+              <div class="eco-form-grid">
+                <label class="eco-field">
+                  <span>Registration URL (RFC 7591, opsional)</span>
+                  <input type="url" id="mcp-oauth-reg-url" class="search-input eco-mono" placeholder="https://auth.example.com/register" />
+                </label>
+                <label class="eco-field">
+                  <span>Revocation URL (RFC 7009, opsional)</span>
+                  <input type="url" id="mcp-oauth-rev-url" class="search-input eco-mono" placeholder="https://auth.example.com/revoke" />
+                </label>
+              </div>
+
+              <div class="eco-form-grid">
+                <label class="eco-field">
+                  <span>Client ID</span>
+                  <input type="text" id="mcp-oauth-client-id" class="search-input eco-mono" placeholder="client_id" />
+                </label>
+                <label class="eco-field">
+                  <span>Client Secret (opsional untuk PKCE public)</span>
+                  <input type="password" id="mcp-oauth-client-secret" class="search-input eco-mono" autocomplete="new-password" placeholder="client_secret" />
+                </label>
+              </div>
+
+              <div class="eco-form-grid">
+                <label class="eco-field">
+                  <span>Scopes (pisahkan spasi)</span>
+                  <input type="text" id="mcp-oauth-scopes" class="search-input eco-mono" placeholder="read write offline_access" />
+                </label>
+                <label class="eco-field">
+                  <span>Resource Indicator (RFC 8707, opsional)</span>
+                  <input type="url" id="mcp-oauth-resource" class="search-input eco-mono" placeholder="https://mcp.example.com/mcp" />
+                </label>
+              </div>
+
+              <label class="eco-checkbox-inline">
+                <input type="checkbox" id="mcp-oauth-use-pkce" checked />
+                <span>Gunakan PKCE (S256) saat Authorization Code flow</span>
+              </label>
+            </div>
+
+            <!-- Custom Auth -->
+            <div id="mcp-auth-custom-panel" class="eco-mcp-auth-panel hidden">
+              <div class="eco-form-grid">
+                <label class="eco-field">
+                  <span>Mode Custom Auth</span>
+                  <select id="mcp-auth-custom-mode">
+                    <option value="static_header">Static Header Template</option>
+                    <option value="token_exchange">Token Exchange Endpoint</option>
+                  </select>
+                </label>
+                <label class="eco-field">
+                  <span>Nama Header Output</span>
+                  <input type="text" id="mcp-auth-custom-header-name" class="search-input eco-mono" placeholder="Authorization" value="Authorization" />
+                </label>
+              </div>
+              <label class="eco-field">
+                <span>Template Nilai Header (mendukung <code>{{token}}</code> dan <code>{{secret}}</code>)</span>
+                <input type="text" id="mcp-auth-custom-template" class="search-input eco-mono" placeholder="Bearer {{token}}" value="Bearer {{token}}" />
+              </label>
+              <div class="eco-form-grid">
+                <label class="eco-field">
+                  <span>Token / Key (<code>{{token}}</code>)</span>
+                  <input type="password" id="mcp-auth-custom-token" class="search-input eco-mono" autocomplete="new-password" placeholder="Opsional" />
+                </label>
+                <label class="eco-field">
+                  <span>Secret (<code>{{secret}}</code>)</span>
+                  <input type="password" id="mcp-auth-custom-secret" class="search-input eco-mono" autocomplete="new-password" placeholder="Opsional" />
+                </label>
+              </div>
+              <div id="mcp-auth-custom-exchange-group" class="eco-form-stack hidden">
+                <label class="eco-field">
+                  <span>Exchange URL (HTTPS)</span>
+                  <input type="url" id="mcp-auth-custom-exchange-url" class="search-input eco-mono" placeholder="https://auth.example.com/oauth/access_token" />
+                </label>
+                <div class="eco-form-grid">
+                  <label class="eco-field">
+                    <span>HTTP Method</span>
+                    <select id="mcp-auth-custom-exchange-method">
+                      <option value="POST">POST</option>
+                      <option value="GET">GET</option>
+                    </select>
+                  </label>
+                  <label class="eco-field">
+                    <span>Format Body</span>
+                    <select id="mcp-auth-custom-exchange-ct">
+                      <option value="json">JSON (application/json)</option>
+                      <option value="form">Form (x-www-form-urlencoded)</option>
+                    </select>
+                  </label>
+                </div>
+                <label class="eco-field">
+                  <span>Exchange Body JSON (biarkan kosong saat edit untuk mempertahankan body tersimpan)</span>
+                  <textarea id="mcp-auth-custom-exchange-body" rows="3" class="eco-textarea eco-mono" placeholder='{"grant_type":"client_credentials"}'></textarea>
+                </label>
+                <div class="eco-form-grid">
+                  <label class="eco-field">
+                    <span>JSON Path Token</span>
+                    <input type="text" id="mcp-auth-custom-token-path" class="search-input eco-mono" placeholder="access_token" value="access_token" />
+                  </label>
+                  <label class="eco-field">
+                    <span>JSON Path Expires In (detik)</span>
+                    <input type="text" id="mcp-auth-custom-expires-path" class="search-input eco-mono" placeholder="expires_in" value="expires_in" />
+                  </label>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div class="eco-kv-section">
             <div class="eco-kv-head">
-              <span>Custom Headers (Terenkripsi AES-256-GCM)</span>
+              <span>Custom Headers Tambahan (Terenkripsi AES-256-GCM)</span>
               <button type="button" id="mcp-add-header-btn" class="btn-secondary small">+ Header</button>
             </div>
             <div id="mcp-headers-list" class="eco-kv-list"></div>
@@ -2383,7 +2643,7 @@
 
           <div class="eco-kv-section">
             <div class="eco-kv-head">
-              <span>Environment Variables (Terenkripsi AES-256-GCM)</span>
+              <span>Environment Variables (Terenkripsi AES-256-GCM, untuk stdio)</span>
               <button type="button" id="mcp-add-env-btn" class="btn-secondary small">+ Env Var</button>
             </div>
             <div id="mcp-env-list" class="eco-kv-list"></div>
@@ -2399,6 +2659,63 @@
             <button type="submit" id="mcp-form-save-btn" class="btn-primary small">Simpan Server</button>
           </div>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- MCP SERVER DETAIL MODAL -->
+  <div id="mcp-server-detail-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mcp-detail-title">
+    <div class="modal-dialog large">
+      <div class="modal-header">
+        <div>
+          <h3 id="mcp-detail-title">Detail MCP Server</h3>
+          <p id="mcp-detail-subtitle" class="modal-subtitle"></p>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close="mcp-server-detail-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div id="mcp-detail-tabs" class="eco-mcp-detail-tabs" role="tablist" aria-label="Bagian detail MCP server">
+        <button type="button" class="eco-mcp-detail-tab active" role="tab" aria-selected="true" data-mcp-detail-tab="tools">Tools</button>
+        <button type="button" class="eco-mcp-detail-tab" role="tab" aria-selected="false" data-mcp-detail-tab="resources">Resources</button>
+        <button type="button" class="eco-mcp-detail-tab" role="tab" aria-selected="false" data-mcp-detail-tab="prompts">Prompts</button>
+        <button type="button" class="eco-mcp-detail-tab" role="tab" aria-selected="false" data-mcp-detail-tab="logs">Log Error</button>
+        <button type="button" class="eco-mcp-detail-tab" role="tab" aria-selected="false" data-mcp-detail-tab="config">Konfigurasi</button>
+      </div>
+      <div id="mcp-detail-body" class="modal-body eco-form-stack"></div>
+      <div id="mcp-detail-actions" class="modal-footer-actions eco-modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- MCP REGISTRY IMPORT MODAL -->
+  <div id="mcp-registry-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mcp-registry-title">
+    <div class="modal-dialog large">
+      <div class="modal-header">
+        <div>
+          <h3 id="mcp-registry-title">Impor dari MCP Registry</h3>
+          <p class="modal-subtitle">Muat daftar server MCP dari URL JSON HTTPS (format MCP Registry / mcpServers) atau tempel JSON secara langsung</p>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close="mcp-registry-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body eco-form-stack">
+        <div class="eco-banner is-warn">
+          <strong>Peringatan Keamanan Sumber Eksternal</strong>
+          <p>Server dari registry eksternal bersifat tidak tepercaya. Semua kredensial/token yang tersemat dihapus otomatis oleh server, izin tool default disetel ke <strong>Ask</strong>, dan server ditambahkan dalam kondisi <strong>nonaktif</strong>.</p>
+        </div>
+        <div class="eco-field">
+          <span>URL Registry JSON (HTTPS)</span>
+          <div class="eco-mcp-copy-row">
+            <input type="url" id="mcp-registry-url" class="search-input eco-mono" placeholder="https://registry.modelcontextprotocol.io/v0/servers" />
+            <button type="button" id="mcp-registry-fetch-btn" class="btn-primary small">Ambil Registry</button>
+          </div>
+        </div>
+        <div class="eco-field">
+          <span>Atau Tempel JSON (<code>mcpServers</code> / <code>servers</code> / <code>items</code>)</span>
+          <textarea id="mcp-registry-json" rows="4" class="eco-textarea eco-mono" placeholder='{"mcpServers":{"example":{"url":"https://mcp.example.com/mcp"}}}'></textarea>
+          <div class="eco-mcp-inline-actions">
+            <button type="button" id="mcp-registry-parse-btn" class="btn-secondary small">Baca JSON Registry</button>
+          </div>
+        </div>
+        <div id="mcp-registry-status" class="eco-field-hint"></div>
+        <div id="mcp-registry-list" class="eco-mcp-list"></div>
       </div>
     </div>
   </div>

@@ -2,6 +2,7 @@ package com.example.ui.workspace
 
 import android.annotation.SuppressLint
 import android.os.Build
+import android.view.KeyEvent
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
@@ -23,12 +24,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -71,12 +74,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.core.preview.PreviewBundler
 import com.example.core.workspace.WorkspaceFileEntry
@@ -225,7 +234,25 @@ fun WorkspacePreviewPane(
       }.ifEmpty { files }
     }
 
-  BoxWithConstraints(modifier = modifier.fillMaxSize().background(ocongColors.ideBgCanvas)) {
+  BoxWithConstraints(
+    modifier =
+      modifier
+        .fillMaxSize()
+        .background(ocongColors.ideBgCanvas)
+        .onPreviewKeyEvent { keyEvent ->
+          if (
+            isFullscreenPreview &&
+              onToggleFullscreenPreview != null &&
+              keyEvent.type == KeyEventType.KeyDown &&
+              keyEvent.key == Key.Escape
+          ) {
+            onToggleFullscreenPreview()
+            true
+          } else {
+            false
+          }
+        },
+  ) {
     val isCompactHeight = maxHeight < 420.dp
     val isCompactWidth = maxWidth < 420.dp
     val sideBySideConsole = maxWidth >= 560.dp && maxWidth > maxHeight
@@ -277,7 +304,7 @@ fun WorkspacePreviewPane(
                 PreviewViewportMode.DESKTOP -> PreviewViewportMode.RESPONSIVE
               }
           },
-          modifier = Modifier.size(36.dp).testTag("preview_viewport_toggle"),
+          modifier = Modifier.size(44.dp).testTag("preview_viewport_toggle"),
         ) {
           Icon(
             imageVector =
@@ -288,19 +315,19 @@ fun WorkspacePreviewPane(
               },
             contentDescription = "Ubah ukuran layar preview",
             tint = ocongColors.accent,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(19.dp),
           )
         }
 
         IconButton(
           onClick = { showConsole = !showConsole },
-          modifier = Modifier.size(36.dp).testTag("preview_console_toggle"),
+          modifier = Modifier.size(44.dp).testTag("preview_console_toggle"),
         ) {
           Icon(
             imageVector = Icons.Filled.Terminal,
             contentDescription = "Buka/tutup console preview",
             tint = if (showConsole) ocongColors.accent else ocongColors.textSecondary,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(19.dp),
           )
         }
 
@@ -312,21 +339,21 @@ fun WorkspacePreviewPane(
               reloadSeed += 1
             }
           },
-          modifier = Modifier.size(36.dp).testTag("preview_refresh_button"),
+          modifier = Modifier.size(44.dp).testTag("preview_refresh_button"),
         ) {
-          Icon(Icons.Filled.Refresh, contentDescription = "Muat ulang preview", tint = ocongColors.textPrimary, modifier = Modifier.size(18.dp))
+          Icon(Icons.Filled.Refresh, contentDescription = "Muat ulang preview", tint = ocongColors.textPrimary, modifier = Modifier.size(19.dp))
         }
 
         if (onToggleFullscreenPreview != null) {
           IconButton(
             onClick = onToggleFullscreenPreview,
-            modifier = Modifier.size(36.dp).testTag("preview_fullscreen_button"),
+            modifier = Modifier.size(44.dp).testTag("preview_fullscreen_button"),
           ) {
             Icon(
               imageVector = if (isFullscreenPreview) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
               contentDescription = if (isFullscreenPreview) "Keluar Fullscreen Preview" else "Fullscreen Preview",
               tint = if (isFullscreenPreview) ocongColors.accent else ocongColors.textSecondary,
-              modifier = Modifier.size(18.dp),
+              modifier = Modifier.size(20.dp),
             )
           }
         }
@@ -758,6 +785,19 @@ fun WorkspacePreviewPane(
                   }
                 },
                 update = { webView ->
+                  webView.setOnKeyListener { _, keyCode, event ->
+                    if (
+                      isFullscreenPreview &&
+                        onToggleFullscreenPreview != null &&
+                        keyCode == KeyEvent.KEYCODE_ESCAPE &&
+                        event.action == KeyEvent.ACTION_DOWN
+                    ) {
+                      webView.post { onToggleFullscreenPreview() }
+                      true
+                    } else {
+                      false
+                    }
+                  }
                   webView.settings.useWideViewPort = viewportMode == PreviewViewportMode.DESKTOP
                   webView.settings.loadWithOverviewMode = viewportMode == PreviewViewportMode.DESKTOP
                   val currentTag = webView.tag as? String
@@ -782,6 +822,44 @@ fun WorkspacePreviewPane(
                 },
                 modifier = Modifier.fillMaxSize().testTag("workspace_preview_webview"),
               )
+            }
+          }
+          if (isFullscreenPreview && onToggleFullscreenPreview != null) {
+            Surface(
+              onClick = onToggleFullscreenPreview,
+              shape = RoundedCornerShape(10.dp),
+              color = ocongColors.bgElevated.copy(alpha = 0.96f),
+              shadowElevation = 6.dp,
+              border = BorderStroke(1.dp, ocongColors.accent.copy(alpha = 0.7f)),
+              modifier =
+                Modifier
+                  .align(Alignment.TopEnd)
+                  .zIndex(20f)
+                  .statusBarsPadding()
+                  .displayCutoutPadding()
+                  .padding(top = 8.dp, end = 10.dp)
+                  .heightIn(min = 44.dp)
+                  .testTag("preview_exit_fullscreen_overlay"),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.FullscreenExit,
+                  contentDescription = "Keluar Fullscreen Preview",
+                  tint = ocongColors.accent,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = "Keluar Fullscreen",
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  color = ocongColors.textPrimary,
+                  maxLines = 1,
+                )
+              }
             }
           }
         }
