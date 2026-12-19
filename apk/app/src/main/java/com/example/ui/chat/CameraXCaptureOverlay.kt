@@ -151,7 +151,7 @@ fun CameraXCaptureDialog(
     onDispose {
       runCatching { activeRecording?.stop() }
       runCatching { cameraProvider?.unbindAll() }
-      cameraExecutor.shutdown()
+      cameraExecutor.shutdownNow()
     }
   }
 

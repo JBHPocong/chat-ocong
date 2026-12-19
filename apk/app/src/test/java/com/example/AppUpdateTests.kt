@@ -83,6 +83,22 @@ class AppUpdateTests {
   private lateinit var moshi: Moshi
   private lateinit var sessionDataStore: SessionDataStore
   private lateinit var tempCacheDir: File
+  private val trackedVmStore = androidx.lifecycle.ViewModelStore()
+  private val trackedMonitors = mutableListOf<NetworkMonitor>()
+  private val trackedClients = mutableListOf<OkHttpClient>()
+  private var vmCounter = 0
+
+  private fun trackMonitor(monitor: NetworkMonitor): NetworkMonitor =
+    monitor.also { trackedMonitors += it }
+
+  private fun trackClient(client: OkHttpClient): OkHttpClient =
+    client.also { trackedClients += it }
+
+  private fun trackVm(vm: AppUpdateViewModel): AppUpdateViewModel =
+    vm.also { trackedVmStore.put("update_${vmCounter++}", it) }
+
+  private fun inertHttpClient(): OkHttpClient =
+    buildInterceptorClient { req -> jsonResponse(req, 503, """{"error":"unexpected network call in test"}""") }
 
   private val validSigningHex =
     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -123,6 +139,20 @@ class AppUpdateTests {
     sessionDataStore = sessionDataStore,
     networkMonitor = networkMonitor,
     moshi = moshi,
+    httpClient =
+      OkHttpClient.Builder()
+        .addInterceptor(
+          Interceptor { chain ->
+            Response.Builder()
+              .request(chain.request())
+              .protocol(Protocol.HTTP_1_1)
+              .code(503)
+              .message("OfflineFake")
+              .body("""{"error":"unexpected network call in FakeUpdateRepository"}""".toResponseBody("application/json".toMediaType()))
+              .build()
+          },
+        )
+        .build(),
     cacheDirProvider = { cacheDir },
     installedVersionCodeProvider = { 1 },
     installedVersionNameProvider = { "1.0" },
@@ -156,14 +186,25 @@ class AppUpdateTests {
     sessionDataStore = SessionDataStore(context, moshi)
     tempCacheDir = createTempDirCompat("ocong_update_test")
     runBlocking {
-      sessionDataStore.saveUpdateCheckCache(0L, null)
-      sessionDataStore.saveDismissedUpdateVersion(0)
-      sessionDataStore.clearSession()
+      withTimeout(10_000L) {
+        sessionDataStore.saveUpdateCheckCache(0L, null)
+        sessionDataStore.saveDismissedUpdateVersion(0)
+        sessionDataStore.clearSession()
+      }
     }
   }
 
   @After
   fun tearDown() {
+    trackedVmStore.clear()
+    trackedMonitors.forEach { runCatching { it.unregister() } }
+    trackedMonitors.clear()
+    trackedClients.forEach { client ->
+      runCatching { client.dispatcher.cancelAll() }
+      runCatching { client.dispatcher.executorService.shutdownNow() }
+      runCatching { client.connectionPool.evictAll() }
+    }
+    trackedClients.clear()
     clearFileProviderCache()
     Dispatchers.resetMain()
     tempCacheDir.deleteRecursively()
@@ -203,11 +244,13 @@ class AppUpdateTests {
   }
 
   private fun buildInterceptorClient(handler: (Request) -> Response): OkHttpClient {
-    return OkHttpClient.Builder()
-      .addInterceptor(
-        Interceptor { chain -> handler(chain.request()) },
-      )
-      .build()
+    return trackClient(
+      OkHttpClient.Builder()
+        .addInterceptor(
+          Interceptor { chain -> handler(chain.request()) },
+        )
+        .build(),
+    )
   }
 
   private fun jsonResponse(
@@ -300,7 +343,7 @@ class AppUpdateTests {
   fun repository_detectsNewerVersionByVersionCode_andSuppressesSameOrOlderVersionCode() = runBlocking {
     val fakeApkBytes = "FAKE-APK-BYTES-V2".toByteArray()
     val fakeSha = sha256Hex(fakeApkBytes)
-    val networkMonitor = FakeNetworkMonitor(context, online = true)
+    val networkMonitor = trackMonitor(FakeNetworkMonitor(context, online = true))
     var remoteVersionCode = 1
     var remoteVersionName = "1.0"
 
@@ -361,7 +404,7 @@ class AppUpdateTests {
   fun repository_respectsCacheInterval_andFallsBackToGithubReleasesApiOn404() = runBlocking {
     val fakeApkBytes = "SIGNED-APK-CONTENT".toByteArray()
     val fakeSha = sha256Hex(fakeApkBytes)
-    val networkMonitor = FakeNetworkMonitor(context, online = true)
+    val networkMonitor = trackMonitor(FakeNetworkMonitor(context, online = true))
     var networkHits = 0
 
     val client =
@@ -440,7 +483,7 @@ class AppUpdateTests {
       )
     sessionDataStore.saveSession("jwt-token-aman", existingUser)
 
-    val networkMonitor = FakeNetworkMonitor(context, online = false)
+    val networkMonitor = trackMonitor(FakeNetworkMonitor(context, online = false))
     var networkCalled = false
     val client = buildInterceptorClient { req ->
       networkCalled = true
@@ -559,7 +602,7 @@ class AppUpdateTests {
   fun downloaderAndRepository_tracksProgressFollowsTrustedRedirectAndDeletesCorruptApk() = runBlocking {
     val payload = ByteArray(96 * 1024) { (it % 127).toByte() }
     val validSha = sha256Hex(payload)
-    val networkMonitor = FakeNetworkMonitor(context, online = true)
+    val networkMonitor = trackMonitor(FakeNetworkMonitor(context, online = true))
 
     val downloadUrl = "https://github.com/JBHPocong/chat-ocong/releases/download/v1.0.1/chat-ocong-v1.0.1.apk"
     val cdnUrl = "https://objects.githubusercontent.com/github-production-release-asset/chat-ocong-v1.0.1.apk"
@@ -654,7 +697,7 @@ class AppUpdateTests {
   @Test
   fun viewModel_triggersChecksCorrectly_handlesDismissalAndMandatoryAndPermissionFlow() = runBlocking {
     var fakeClockMs = 1_000_000L
-    val networkMonitor = FakeNetworkMonitor(context, online = true)
+    val networkMonitor = trackMonitor(FakeNetworkMonitor(context, online = true))
     val optionalMeta =
       AppUpdateMetadata(
         versionCode = 2,
@@ -677,7 +720,7 @@ class AppUpdateTests {
         checkHandler = { _, _, now -> UpdateCheckOutcome.UpdateAvailable(optionalAvail, checkedAtMs = now) },
       )
 
-    val vm = AppUpdateViewModel(repository = repo, clockMs = { fakeClockMs })
+    val vm = trackVm(AppUpdateViewModel(repository = repo, clockMs = { fakeClockMs }))
     awaitUntil { repo.checkCallCount == 1 && vm.uiState.value.shouldShowShellBanner }
     assertEquals(1, repo.checkCallCount) // startup check
     assertTrue(vm.uiState.value.shouldShowShellBanner)
@@ -771,7 +814,7 @@ class AppUpdateTests {
     val events = mutableListOf<InstallPromptEvent>()
     var collectJob: kotlinx.coroutines.Job? = null
     try {
-      val networkMonitor = FakeNetworkMonitor(context, online = true)
+      val networkMonitor = trackMonitor(FakeNetworkMonitor(context, online = true))
       val avail =
         UpdateAvailability(
           installedVersionCode = 1,
@@ -793,6 +836,7 @@ class AppUpdateTests {
           sessionDataStore = sessionDataStore,
           networkMonitor = networkMonitor,
           moshi = moshi,
+          httpClient = inertHttpClient(),
           archiveInspector =
             FakeArchiveInspector(
               { ApkArchiveInfo("com.chatocong", 2, "1.0.1", setOf(validSigningHex)) },
@@ -815,7 +859,7 @@ class AppUpdateTests {
           }
         }
 
-      val vm = AppUpdateViewModel(installerRepo)
+      val vm = trackVm(AppUpdateViewModel(installerRepo))
       collectJob =
         kotlinx.coroutines.CoroutineScope(mainDispatcher).launch {
           vm.installEvents.collect { events += it }
@@ -963,7 +1007,7 @@ class AppUpdateTests {
     return AppUpdateRepository(
       context = context,
       sessionDataStore = sessionDataStore,
-      networkMonitor = FakeNetworkMonitor(context, online = true),
+      networkMonitor = trackMonitor(FakeNetworkMonitor(context, online = true)),
       moshi = moshi,
       httpClient = client,
       archiveInspector = FakeArchiveInspector({ null }, setOf(validSigningHex)),
@@ -1195,7 +1239,7 @@ class AppUpdateTests {
       FakeUpdateRepository(
         context = context,
         sessionDataStore = sessionDataStore,
-        networkMonitor = FakeNetworkMonitor(context, online = true),
+        networkMonitor = trackMonitor(FakeNetworkMonitor(context, online = true)),
         moshi = moshi,
         cacheDir = tempCacheDir,
         checkHandler = { _, _, now ->
@@ -1203,7 +1247,7 @@ class AppUpdateTests {
         },
       )
 
-    val vm = AppUpdateViewModel(repository = repo)
+    val vm = trackVm(AppUpdateViewModel(repository = repo))
     awaitUntil { repo.checkCallCount == 1 && vm.uiState.value.status == AppUpdateStatus.READY_TO_INSTALL }
 
     // Failure without cache clears stale verifiedApkPath

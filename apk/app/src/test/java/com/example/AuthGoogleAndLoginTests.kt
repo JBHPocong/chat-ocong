@@ -56,6 +56,16 @@ class AuthGoogleAndLoginTests {
   val composeRule = createComposeRule()
 
   private lateinit var context: Context
+  private val trackedVmStore = androidx.lifecycle.ViewModelStore()
+  private val trackedRepos = mutableListOf<AuthRepository>()
+  private val trackedMonitors = mutableListOf<NetworkMonitor>()
+  private val trackedClients = mutableListOf<NetworkClient>()
+  private var vmCounter = 0
+
+  private fun trackClient(client: NetworkClient): NetworkClient = client.also { trackedClients += it }
+  private fun trackMonitor(monitor: NetworkMonitor): NetworkMonitor = monitor.also { trackedMonitors += it }
+  private fun trackRepo(repo: AuthRepository): AuthRepository = repo.also { trackedRepos += it }
+  private fun trackVm(vm: AuthViewModel): AuthViewModel = vm.also { trackedVmStore.put("auth_${vmCounter++}", it) }
 
   private class FakeNetworkMonitor(
     context: Context,
@@ -127,14 +137,16 @@ class AuthGoogleAndLoginTests {
   ): Triple<AuthViewModel, SessionDataStore, FakeBackendInterceptor> {
     val interceptor = FakeBackendInterceptor(headersHandler = headersHandler, handler = handler)
     val client =
-      NetworkClient(
-        baseUrl = "https://mock.chatocong.test/",
-        extraInterceptor = interceptor,
+      trackClient(
+        NetworkClient(
+          baseUrl = "https://mock.chatocong.test/",
+          extraInterceptor = interceptor,
+        ),
       )
     val store = SessionDataStore(context, client.moshi)
-    val monitor = FakeNetworkMonitor(context, online)
-    val repo = AuthRepository(client, store, monitor)
-    val vm = AuthViewModel(repo)
+    val monitor = trackMonitor(FakeNetworkMonitor(context, online))
+    val repo = trackRepo(AuthRepository(client, store, monitor))
+    val vm = trackVm(AuthViewModel(repo))
     return Triple(vm, store, interceptor)
   }
 
@@ -150,22 +162,37 @@ class AuthGoogleAndLoginTests {
   @Before
   fun setUp() {
     context = ApplicationProvider.getApplicationContext()
-    val client = NetworkClient()
+    val client = trackClient(NetworkClient())
     val store = SessionDataStore(context, client.moshi)
     runBlocking {
-      store.clearBlockedLockout()
-      store.clearSession()
+      withTimeout(10_000L) {
+        store.clearBlockedLockout()
+        store.clearSession()
+      }
     }
   }
 
   @After
   fun tearDown() {
-    val client = NetworkClient()
+    trackedVmStore.clear()
+    trackedRepos.forEach { runCatching { it.close() } }
+    trackedRepos.clear()
+    trackedMonitors.forEach { runCatching { it.unregister() } }
+    trackedMonitors.clear()
+    val client = trackClient(NetworkClient())
     val store = SessionDataStore(context, client.moshi)
     runBlocking {
-      store.clearBlockedLockout()
-      store.clearSession()
+      withTimeout(10_000L) {
+        store.clearBlockedLockout()
+        store.clearSession()
+      }
     }
+    trackedClients.forEach { c ->
+      runCatching { c.okHttpClient.dispatcher.cancelAll() }
+      runCatching { c.okHttpClient.dispatcher.executorService.shutdownNow() }
+      runCatching { c.okHttpClient.connectionPool.evictAll() }
+    }
+    trackedClients.clear()
   }
 
   @Test
@@ -647,9 +674,9 @@ class AuthGoogleAndLoginTests {
     // 1) Guard ketika backend Worker belum siap: tidak boleh mengirim token ke endpoint yang belum ada
     val interceptorGuard = FakeBackendInterceptor { 200 to "{}" }
     val clientGuard =
-      NetworkClient(baseUrl = "https://mock.chatocong.test/", extraInterceptor = interceptorGuard)
+      trackClient(NetworkClient(baseUrl = "https://mock.chatocong.test/", extraInterceptor = interceptorGuard))
     val storeGuard = SessionDataStore(context, clientGuard.moshi)
-    val repoGuard = AuthRepository(clientGuard, storeGuard, FakeNetworkMonitor(context, true))
+    val repoGuard = trackRepo(AuthRepository(clientGuard, storeGuard, trackMonitor(FakeNetworkMonitor(context, true))))
 
     val unreadyResult =
       repoGuard.signInWithGoogleIdToken(
@@ -918,11 +945,11 @@ class AuthGoogleAndLoginTests {
         }
       }
 
-    val client = NetworkClient(baseUrl = "https://mock.chatocong.test/", extraInterceptor = interceptor)
+    val client = trackClient(NetworkClient(baseUrl = "https://mock.chatocong.test/", extraInterceptor = interceptor))
     val store = SessionDataStore(context, client.moshi)
     store.updateTokenOnly("stale_expired_jwt")
-    val repo = AuthRepository(client, store, FakeNetworkMonitor(context, true))
-    val vm = AuthViewModel(repo)
+    val repo = trackRepo(AuthRepository(client, store, trackMonitor(FakeNetworkMonitor(context, true))))
+    val vm = trackVm(AuthViewModel(repo))
 
     awaitCondition { vm.uiState.value.destination == AppDestination.AUTH }
 
@@ -1163,10 +1190,10 @@ class AuthGoogleAndLoginTests {
           }
         },
       )
-    val client = NetworkClient(baseUrl = "https://mock.chatocong.test/", extraInterceptor = interceptor)
+    val client = trackClient(NetworkClient(baseUrl = "https://mock.chatocong.test/", extraInterceptor = interceptor))
     val store = SessionDataStore(context, client.moshi)
-    val repo = AuthRepository(client, store, FakeNetworkMonitor(context, true))
-    val vm = AuthViewModel(repo)
+    val repo = trackRepo(AuthRepository(client, store, trackMonitor(FakeNetworkMonitor(context, true))))
+    val vm = trackVm(AuthViewModel(repo))
 
     awaitCondition { vm.uiState.value.destination == AppDestination.AUTH }
     vm.handleGoogleCredentialResult(
@@ -1295,10 +1322,10 @@ class AuthGoogleAndLoginTests {
         },
       )
 
-    val client = NetworkClient(baseUrl = "https://mock.chatocong.test/", extraInterceptor = interceptor)
+    val client = trackClient(NetworkClient(baseUrl = "https://mock.chatocong.test/", extraInterceptor = interceptor))
     val store = SessionDataStore(context, client.moshi)
-    val repo = AuthRepository(client, store, FakeNetworkMonitor(context, true))
-    val vm = AuthViewModel(repo)
+    val repo = trackRepo(AuthRepository(client, store, trackMonitor(FakeNetworkMonitor(context, true))))
+    val vm = trackVm(AuthViewModel(repo))
 
     awaitCondition { vm.uiState.value.destination == AppDestination.AUTH }
     vm.onLoginEmailChange("emailuser@gmail.com")

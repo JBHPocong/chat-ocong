@@ -234,18 +234,27 @@ class BillingAndFreeWorkspaceTests {
         }
       }
 
-    val vm = PremiumQrisViewModel(BillingRepository(client))
-    vm.openCheckout(isAlreadyPro = false, forceNew = false)
-    awaitUntil { !vm.uiState.value.isLoadingQr && vm.uiState.value.payment != null }
+    val vmStore = androidx.lifecycle.ViewModelStore()
+    val vm = PremiumQrisViewModel(BillingRepository(client)).also { vmStore.put("qris_1", it) }
+    try {
+      vm.openCheckout(isAlreadyPro = false, forceNew = false)
+      awaitUntil { !vm.uiState.value.isLoadingQr && vm.uiState.value.payment != null }
 
-    val loaded = vm.uiState.value
-    assertNotNull(loaded.payment)
-    assertEquals("OCONG-INV101", loaded.payment?.invoice_code)
-    assertEquals(49123L, loaded.basePriceIdr)
-    assertEquals("Ocong AI Pro", loaded.packageName)
-    assertNull(loaded.errorMessage)
-    assertTrue(interceptor.calls.any { it.path == "/api/billing/create-qr" })
-    vm.dismiss()
+      val loaded = vm.uiState.value
+      assertNotNull(loaded.payment)
+      assertEquals("OCONG-INV101", loaded.payment?.invoice_code)
+      assertEquals(49123L, loaded.basePriceIdr)
+      assertEquals("Ocong AI Pro", loaded.packageName)
+      assertNull(loaded.errorMessage)
+      assertTrue(interceptor.calls.any { it.path == "/api/billing/create-qr" })
+      vm.dismiss()
+    } finally {
+      vm.dismiss()
+      vmStore.clear()
+      runCatching { client.okHttpClient.dispatcher.cancelAll() }
+      runCatching { client.okHttpClient.dispatcher.executorService.shutdownNow() }
+      runCatching { client.okHttpClient.connectionPool.evictAll() }
+    }
   }
 
   @Test
@@ -296,22 +305,31 @@ class BillingAndFreeWorkspaceTests {
         }
       }
 
-    val vm = PremiumQrisViewModel(BillingRepository(client))
-    vm.openCheckout(isAlreadyPro = false, forceNew = false)
-    awaitUntil { !vm.uiState.value.isLoadingQr && vm.uiState.value.errorMessage != null }
+    val vmStore = androidx.lifecycle.ViewModelStore()
+    val vm = PremiumQrisViewModel(BillingRepository(client)).also { vmStore.put("qris_2", it) }
+    try {
+      vm.openCheckout(isAlreadyPro = false, forceNew = false)
+      awaitUntil { !vm.uiState.value.isLoadingQr && vm.uiState.value.errorMessage != null }
 
-    // Cooldown error is preserved while payment == null so dialog renders package + fallback + error cleanly
-    assertNull(vm.uiState.value.payment)
-    assertTrue(vm.uiState.value.errorMessage!!.contains("1x dalam 24 jam"))
+      // Cooldown error is preserved while payment == null so dialog renders package + fallback + error cleanly
+      assertNull(vm.uiState.value.payment)
+      assertTrue(vm.uiState.value.errorMessage!!.contains("1x dalam 24 jam"))
 
-    // Explicit status check recovers already-paid invoice
-    returnPaidOnStatus = true
-    vm.checkLatestStatus()
-    awaitUntil { !vm.uiState.value.isCheckingStatus && vm.uiState.value.activatedUser != null }
+      // Explicit status check recovers already-paid invoice
+      returnPaidOnStatus = true
+      vm.checkLatestStatus()
+      awaitUntil { !vm.uiState.value.isCheckingStatus && vm.uiState.value.activatedUser != null }
 
-    assertEquals("pro", vm.uiState.value.activatedUser?.plan)
-    assertNull(vm.uiState.value.errorMessage)
-    vm.dismiss()
+      assertEquals("pro", vm.uiState.value.activatedUser?.plan)
+      assertNull(vm.uiState.value.errorMessage)
+      vm.dismiss()
+    } finally {
+      vm.dismiss()
+      vmStore.clear()
+      runCatching { client.okHttpClient.dispatcher.cancelAll() }
+      runCatching { client.okHttpClient.dispatcher.executorService.shutdownNow() }
+      runCatching { client.okHttpClient.connectionPool.evictAll() }
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -434,25 +452,33 @@ class BillingAndFreeWorkspaceTests {
         }
       }
 
-    val vm = CloudWorkspaceViewModel(CloudWorkspaceRepository(client))
-    vm.onUserSessionChanged(userId = 7L, isProOrAdmin = false)
+    val vmStore = androidx.lifecycle.ViewModelStore()
+    val vm = CloudWorkspaceViewModel(CloudWorkspaceRepository(client)).also { vmStore.put("cloud_1", it) }
+    try {
+      vm.onUserSessionChanged(userId = 7L, isProOrAdmin = false)
 
-    awaitUntil { vm.uiState.value.activeProject?.id == "proj_free_1" && vm.uiState.value.files.isNotEmpty() }
+      awaitUntil { vm.uiState.value.activeProject?.id == "proj_free_1" && vm.uiState.value.files.isNotEmpty() }
 
-    assertFalse(vm.uiState.value.isProOrAdmin)
-    assertEquals("file_1", vm.uiState.value.activeTabFileId)
-    assertTrue(interceptor.calls.any { it.path == "/api/projects" && it.authHeader == "Bearer jwt_free_user" })
+      assertFalse(vm.uiState.value.isProOrAdmin)
+      assertEquals("file_1", vm.uiState.value.activeTabFileId)
+      assertTrue(interceptor.calls.any { it.path == "/api/projects" && it.authHeader == "Bearer jwt_free_user" })
 
-    // Free user edits & saves file
-    vm.updateTabContent("file_1", "<h1>Updated Free</h1>")
-    vm.saveTab("file_1", autosave = false)
-    awaitUntil { !vm.uiState.value.isSaving && vm.uiState.value.files.first().content == "<h1>Updated Free</h1>" }
+      // Free user edits & saves file
+      vm.updateTabContent("file_1", "<h1>Updated Free</h1>")
+      vm.saveTab("file_1", autosave = false)
+      awaitUntil { !vm.uiState.value.isSaving && vm.uiState.value.files.first().content == "<h1>Updated Free</h1>" }
 
-    // Free user creates new cloud project
-    vm.createProject("Web Kedua", "Proyek Free", "web")
-    awaitUntil { vm.uiState.value.activeProject?.id == "proj_free_2" }
-    assertNull(vm.uiState.value.errorMessage)
-    assertNull(vm.uiState.value.upgradePromptMessage)
+      // Free user creates new cloud project
+      vm.createProject("Web Kedua", "Proyek Free", "web")
+      awaitUntil { vm.uiState.value.activeProject?.id == "proj_free_2" }
+      assertNull(vm.uiState.value.errorMessage)
+      assertNull(vm.uiState.value.upgradePromptMessage)
+    } finally {
+      vmStore.clear()
+      runCatching { client.okHttpClient.dispatcher.cancelAll() }
+      runCatching { client.okHttpClient.dispatcher.executorService.shutdownNow() }
+      runCatching { client.okHttpClient.connectionPool.evictAll() }
+    }
   }
 
   @Test
@@ -493,16 +519,24 @@ class BillingAndFreeWorkspaceTests {
         }
       }
 
-    val vm = CloudWorkspaceViewModel(CloudWorkspaceRepository(client))
-    vm.onUserSessionChanged(userId = 7L, isProOrAdmin = false)
-    awaitUntil { vm.uiState.value.activeProject?.id == "p1" }
+    val vmStore = androidx.lifecycle.ViewModelStore()
+    val vm = CloudWorkspaceViewModel(CloudWorkspaceRepository(client)).also { vmStore.put("cloud_2", it) }
+    try {
+      vm.onUserSessionChanged(userId = 7L, isProOrAdmin = false)
+      awaitUntil { vm.uiState.value.activeProject?.id == "p1" }
 
-    vm.runPhpPreview("index.php", "GET", "", "")
-    awaitUntil { vm.uiState.value.upgradePromptMessage != null }
+      vm.runPhpPreview("index.php", "GET", "", "")
+      awaitUntil { vm.uiState.value.upgradePromptMessage != null }
 
-    assertTrue(vm.uiState.value.upgradePromptMessage!!.contains("Upgrade ke Ocong AI Pro"))
-    vm.dismissUpgradePrompt()
-    assertNull(vm.uiState.value.upgradePromptMessage)
+      assertTrue(vm.uiState.value.upgradePromptMessage!!.contains("Upgrade ke Ocong AI Pro"))
+      vm.dismissUpgradePrompt()
+      assertNull(vm.uiState.value.upgradePromptMessage)
+    } finally {
+      vmStore.clear()
+      runCatching { client.okHttpClient.dispatcher.cancelAll() }
+      runCatching { client.okHttpClient.dispatcher.executorService.shutdownNow() }
+      runCatching { client.okHttpClient.connectionPool.evictAll() }
+    }
   }
 
   @Test
@@ -535,51 +569,67 @@ class BillingAndFreeWorkspaceTests {
         }
       }
 
-    val vm = CloudWorkspaceViewModel(CloudWorkspaceRepository(client))
-    vm.onUserSessionChanged(userId = 1L, isProOrAdmin = true)
-    awaitUntil { vm.uiState.value.activeProject?.id == "p_pro" }
+    val vmStore = androidx.lifecycle.ViewModelStore()
+    val vm = CloudWorkspaceViewModel(CloudWorkspaceRepository(client)).also { vmStore.put("cloud_3", it) }
+    try {
+      vm.onUserSessionChanged(userId = 1L, isProOrAdmin = true)
+      awaitUntil { vm.uiState.value.activeProject?.id == "p_pro" }
 
-    assertTrue(vm.uiState.value.isProOrAdmin)
-    assertNull(vm.uiState.value.upgradePromptMessage)
-    assertTrue(interceptor.calls.any { it.path == "/api/projects" })
+      assertTrue(vm.uiState.value.isProOrAdmin)
+      assertNull(vm.uiState.value.upgradePromptMessage)
+      assertTrue(interceptor.calls.any { it.path == "/api/projects" })
+    } finally {
+      vmStore.clear()
+      runCatching { client.okHttpClient.dispatcher.cancelAll() }
+      runCatching { client.okHttpClient.dispatcher.executorService.shutdownNow() }
+      runCatching { client.okHttpClient.connectionPool.evictAll() }
+    }
   }
 
   @Test
   fun cloudWorkspaceScreen_displaysFreeQuotaUpgradeBannerAndErrorCardRecovery() {
     var upgradeClicks = 0
     var localClicks = 0
-    val vm = CloudWorkspaceViewModel(CloudWorkspaceRepository(NetworkClient()))
-
-    composeRule.setContent {
-      ChatOcongTheme(darkTheme = true) {
-        CloudWorkspaceScreen(
-          state =
-            CloudWorkspaceUiState(
-              activeProject = null,
-              errorMessage = "Server sementara tidak merespons.",
-              upgradePromptMessage = "Batas paket Free tercapai. Upgrade ke Ocong AI Pro.",
-            ),
-          isProOrAdmin = false,
-          isLoggedIn = true,
-          isOnline = true,
-          viewModel = vm,
-          onOpenUpgradePro = { upgradeClicks++ },
-          onOpenLocalWorkspace = { localClicks++ },
-          onAskAiWithFile = { _, _ -> },
-        )
+    val vmStore = androidx.lifecycle.ViewModelStore()
+    val client = NetworkClient()
+    val vm = CloudWorkspaceViewModel(CloudWorkspaceRepository(client)).also { vmStore.put("cloud_ui", it) }
+    try {
+      composeRule.setContent {
+        ChatOcongTheme(darkTheme = true) {
+          CloudWorkspaceScreen(
+            state =
+              CloudWorkspaceUiState(
+                activeProject = null,
+                errorMessage = "Server sementara tidak merespons.",
+                upgradePromptMessage = "Batas paket Free tercapai. Upgrade ke Ocong AI Pro.",
+              ),
+            isProOrAdmin = false,
+            isLoggedIn = true,
+            isOnline = true,
+            viewModel = vm,
+            onOpenUpgradePro = { upgradeClicks++ },
+            onOpenLocalWorkspace = { localClicks++ },
+            onAskAiWithFile = { _, _ -> },
+          )
+        }
       }
+      composeRule.waitForIdle()
+
+      composeRule.onNodeWithTag("cloud_free_plan_banner").assertIsDisplayed()
+      composeRule.onNodeWithTag("cloud_quota_upgrade_banner").assertIsDisplayed()
+      composeRule.onNodeWithTag("cloud_load_error_card").assertIsDisplayed()
+
+      composeRule.onNodeWithTag("cloud_quota_upgrade_btn").performClick()
+      composeRule.onNodeWithTag("cloud_error_local_button").performClick()
+      composeRule.onNodeWithTag("cloud_error_upgrade_button").performClick()
+
+      assertEquals(2, upgradeClicks)
+      assertEquals(1, localClicks)
+    } finally {
+      vmStore.clear()
+      runCatching { client.okHttpClient.dispatcher.cancelAll() }
+      runCatching { client.okHttpClient.dispatcher.executorService.shutdownNow() }
+      runCatching { client.okHttpClient.connectionPool.evictAll() }
     }
-    composeRule.waitForIdle()
-
-    composeRule.onNodeWithTag("cloud_free_plan_banner").assertIsDisplayed()
-    composeRule.onNodeWithTag("cloud_quota_upgrade_banner").assertIsDisplayed()
-    composeRule.onNodeWithTag("cloud_load_error_card").assertIsDisplayed()
-
-    composeRule.onNodeWithTag("cloud_quota_upgrade_btn").performClick()
-    composeRule.onNodeWithTag("cloud_error_local_button").performClick()
-    composeRule.onNodeWithTag("cloud_error_upgrade_button").performClick()
-
-    assertEquals(2, upgradeClicks)
-    assertEquals(1, localClicks)
   }
 }

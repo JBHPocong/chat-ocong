@@ -584,39 +584,47 @@ class HotfixClipboardDocsFolderZipTests {
         }
       }
 
-    val vm = CloudWorkspaceViewModel(CloudWorkspaceRepository(client))
-    vm.onUserSessionChanged(userId = 1L, isProOrAdmin = true)
-    // Pump MainLooper + wait for OkHttp IO callbacks
-    val deadline = System.currentTimeMillis() + 5000
-    while (vm.uiState.value.files.size < 3 && System.currentTimeMillis() < deadline) {
+    val vmStore = androidx.lifecycle.ViewModelStore()
+    val vm = CloudWorkspaceViewModel(CloudWorkspaceRepository(client)).also { vmStore.put("hotfix_cloud", it) }
+    try {
+      vm.onUserSessionChanged(userId = 1L, isProOrAdmin = true)
+      // Pump MainLooper + wait for OkHttp IO callbacks
+      val deadline = System.currentTimeMillis() + 5000
+      while (vm.uiState.value.files.size < 3 && System.currentTimeMillis() < deadline) {
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        Thread.sleep(15)
+      }
       Shadows.shadowOf(Looper.getMainLooper()).idle()
-      Thread.sleep(15)
-    }
-    Shadows.shadowOf(Looper.getMainLooper()).idle()
-    assertEquals(3, vm.uiState.value.files.size)
+      assertEquals(3, vm.uiState.value.files.size)
 
-    // Partial failure: f_ok deletes, f_err fails -> folder & entry_file must remain until all deleted
-    vm.deleteFolder("src")
-    val deadline2 = System.currentTimeMillis() + 5000
-    while (vm.uiState.value.files.size != 2 && System.currentTimeMillis() < deadline2) {
+      // Partial failure: f_ok deletes, f_err fails -> folder & entry_file must remain until all deleted
+      vm.deleteFolder("src")
+      val deadline2 = System.currentTimeMillis() + 5000
+      while (vm.uiState.value.files.size != 2 && System.currentTimeMillis() < deadline2) {
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        Thread.sleep(15)
+      }
       Shadows.shadowOf(Looper.getMainLooper()).idle()
-      Thread.sleep(15)
-    }
-    Shadows.shadowOf(Looper.getMainLooper()).idle()
-    assertEquals(listOf("f_err", "f_root"), vm.uiState.value.files.map { it.id })
-    assertTrue(vm.uiState.value.toastMessage?.contains("gagal dihapus", ignoreCase = true) == true)
+      assertEquals(listOf("f_err", "f_root"), vm.uiState.value.files.map { it.id })
+      assertTrue(vm.uiState.value.toastMessage?.contains("gagal dihapus", ignoreCase = true) == true)
 
-    // Now allow f_err delete -> folder completes deletion and reassigns entry_file to index.html
-    deleteFailIds.clear()
-    vm.deleteFolder("src")
-    val deadline3 = System.currentTimeMillis() + 5000
-    while (vm.uiState.value.activeProject?.entry_file != "index.html" && System.currentTimeMillis() < deadline3) {
+      // Now allow f_err delete -> folder completes deletion and reassigns entry_file to index.html
+      deleteFailIds.clear()
+      vm.deleteFolder("src")
+      val deadline3 = System.currentTimeMillis() + 5000
+      while (vm.uiState.value.activeProject?.entry_file != "index.html" && System.currentTimeMillis() < deadline3) {
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        Thread.sleep(15)
+      }
       Shadows.shadowOf(Looper.getMainLooper()).idle()
-      Thread.sleep(15)
+      assertEquals(listOf("f_root"), vm.uiState.value.files.map { it.id })
+      assertTrue(patchedEntries.contains("index.html"))
+    } finally {
+      vmStore.clear()
+      runCatching { client.okHttpClient.dispatcher.cancelAll() }
+      runCatching { client.okHttpClient.dispatcher.executorService.shutdownNow() }
+      runCatching { client.okHttpClient.connectionPool.evictAll() }
     }
-    Shadows.shadowOf(Looper.getMainLooper()).idle()
-    assertEquals(listOf("f_root"), vm.uiState.value.files.map { it.id })
-    assertTrue(patchedEntries.contains("index.html"))
   }
 
   // -------------------- 4. LARGE ZIP STREAMING & UI TESTS --------------------

@@ -47,6 +47,7 @@ jobs:
   build:
     name: Build Chat Ocong APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: apk
@@ -174,13 +175,46 @@ jobs:
             [ -f ".env.example" ] && cp .env.example .env || touch .env
           fi
 
-      - name: Run Android Unit & Update Checker Tests
+      - name: Compile Android Unit Tests
+        timeout-minutes: 10
         run: |
-          "$GRADLE_CMD" :app:testDebugUnitTest \
+          "$GRADLE_CMD" :app:compileDebugUnitTestKotlin \
             --no-daemon \
             --no-configuration-cache \
             --stacktrace \
             -Pandroid.builder.sdkDownload=true
+
+      - name: Run Android Unit & Update Checker Tests
+        timeout-minutes: 15
+        run: |
+          set +e
+          timeout --signal=TERM --kill-after=30s 12m "$GRADLE_CMD" :app:testDebugUnitTest \
+            --info \
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace \
+            -Pandroid.builder.sdkDownload=true
+          TEST_EXIT_CODE=$?
+          set -e
+
+          if [ "$TEST_EXIT_CODE" -eq 124 ] || [ "$TEST_EXIT_CODE" -eq 137 ]; then
+            echo "::error::Unit test melebihi batas waktu 12 menit (exit code ${TEST_EXIT_CODE}). Menampilkan diagnostik proses & thread dump."
+            ps -ef | grep -iE 'java|gradle' | grep -v grep || true
+            if command -v jstack >/dev/null 2>&1; then
+              for pid in $(pgrep -f 'org.gradle.process.internal.worker.GradleWorkerMain|TestExecutor' || true); do
+                echo "=== Thread dump PID ${pid} ==="
+                jstack -l "$pid" || true
+              done
+            fi
+            echo "=== File hasil TEST-*.xml yang sudah selesai ==="
+            ls -la app/build/test-results/testDebugUnitTest/ || true
+            exit "$TEST_EXIT_CODE"
+          fi
+
+          if [ "$TEST_EXIT_CODE" -ne 0 ]; then
+            echo "::error::Unit test gagal dengan exit code ${TEST_EXIT_CODE}."
+            exit "$TEST_EXIT_CODE"
+          fi
 
       - name: Upload Android Unit Test Reports
         if: always()

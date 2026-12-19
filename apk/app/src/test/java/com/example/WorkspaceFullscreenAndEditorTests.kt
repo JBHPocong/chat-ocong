@@ -351,40 +351,48 @@ class WorkspaceFullscreenAndEditorTests {
   fun portraitFullscreen_keyboardOpenKeepsEditorAndSymbolToolbarAboveIme() {
     var hostView: View? = null
     var imePx = 0
-    val cloudVm = CloudWorkspaceViewModel(CloudWorkspaceRepository(NetworkClient()))
-
-    composeRule.setContent {
-      hostView = LocalView.current
-      imePx = with(LocalDensity.current) { 280.dp.roundToPx() }
-      ChatOcongTheme(darkTheme = true) {
-        CloudWorkspaceScreen(
-          state = cloudPhpStateSample(),
-          isProOrAdmin = true,
-          isLoggedIn = true,
-          isOnline = true,
-          viewModel = cloudVm,
-          onOpenUpgradePro = {},
-          onOpenLocalWorkspace = {},
-          onAskAiWithFile = { _, _ -> },
-          isFullscreen = true,
-        )
+    val vmStore = ViewModelStore()
+    val client = NetworkClient()
+    val cloudVm = CloudWorkspaceViewModel(CloudWorkspaceRepository(client)).also { vmStore.put("cloud_ime", it) }
+    try {
+      composeRule.setContent {
+        hostView = LocalView.current
+        imePx = with(LocalDensity.current) { 280.dp.roundToPx() }
+        ChatOcongTheme(darkTheme = true) {
+          CloudWorkspaceScreen(
+            state = cloudPhpStateSample(),
+            isProOrAdmin = true,
+            isLoggedIn = true,
+            isOnline = true,
+            viewModel = cloudVm,
+            onOpenUpgradePro = {},
+            onOpenLocalWorkspace = {},
+            onAskAiWithFile = { _, _ -> },
+            isFullscreen = true,
+          )
+        }
       }
-    }
-    composeRule.waitForIdle()
+      composeRule.waitForIdle()
 
-    composeRule.runOnUiThread {
-      val v = hostView!!
-      val insets = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, imePx)).build().toWindowInsets()!!
-      v.dispatchApplyWindowInsets(insets)
-    }
-    composeRule.waitForIdle()
+      composeRule.runOnUiThread {
+        val v = hostView!!
+        val insets = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, imePx)).build().toWindowInsets()!!
+        v.dispatchApplyWindowInsets(insets)
+      }
+      composeRule.waitForIdle()
 
-    val editorBounds = composeRule.onNodeWithTag("workspace_code_editor_input").getBoundsInRoot()
-    val symbolBarBounds = composeRule.onNodeWithTag("editor_mobile_symbol_toolbar").getBoundsInRoot()
-    composeRule.onNodeWithTag("workspace_code_editor_input").assertIsDisplayed()
-    composeRule.onNodeWithTag("editor_mobile_symbol_toolbar").assertIsDisplayed()
-    assertTrue("Editor harus punya tinggi terlihat saat IME terbuka", (editorBounds.bottom - editorBounds.top).value > 80f)
-    assertTrue("Toolbar simbol harus berada di atas keyboard IME (bottom=${symbolBarBounds.bottom.value})", symbolBarBounds.bottom <= 620.dp)
+      val editorBounds = composeRule.onNodeWithTag("workspace_code_editor_input").getBoundsInRoot()
+      val symbolBarBounds = composeRule.onNodeWithTag("editor_mobile_symbol_toolbar").getBoundsInRoot()
+      composeRule.onNodeWithTag("workspace_code_editor_input").assertIsDisplayed()
+      composeRule.onNodeWithTag("editor_mobile_symbol_toolbar").assertIsDisplayed()
+      assertTrue("Editor harus punya tinggi terlihat saat IME terbuka", (editorBounds.bottom - editorBounds.top).value > 80f)
+      assertTrue("Toolbar simbol harus berada di atas keyboard IME (bottom=${symbolBarBounds.bottom.value})", symbolBarBounds.bottom <= 620.dp)
+    } finally {
+      vmStore.clear()
+      runCatching { client.okHttpClient.dispatcher.cancelAll() }
+      runCatching { client.okHttpClient.dispatcher.executorService.shutdownNow() }
+      runCatching { client.okHttpClient.connectionPool.evictAll() }
+    }
   }
 
   @Test

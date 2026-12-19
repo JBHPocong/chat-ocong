@@ -398,6 +398,11 @@ class ImageChatParityAndBugfixTests {
       assertNotNull(restartedRepo)
     } finally {
       vmStore.clear()
+      authRepo.close()
+      runCatching { networkMonitor.unregister() }
+      runCatching { networkClient.okHttpClient.dispatcher.cancelAll() }
+      runCatching { networkClient.okHttpClient.dispatcher.executorService.shutdownNow() }
+      runCatching { networkClient.okHttpClient.connectionPool.evictAll() }
       Thread.sleep(100)
       Shadows.shadowOf(Looper.getMainLooper()).idle()
       db.close()

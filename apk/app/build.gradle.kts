@@ -1,4 +1,6 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.gradle.api.tasks.testing.logging.TestLogEvent
 
 plugins {
   alias(libs.plugins.android.application)
@@ -131,11 +133,29 @@ android {
   testOptions {
     unitTests {
       isIncludeAndroidResources = true
-      all {
-        it.systemProperty(
+      all { test ->
+        test.systemProperty(
           "robolectric.dependency.repo.url",
           "https://maven-central.storage-download.googleapis.com/maven2",
         )
+        test.maxHeapSize = "2g"
+        test.forkEvery = 1L
+        test.maxParallelForks = 1
+        test.jvmArgs("-Dfile.encoding=UTF-8")
+        test.testLogging {
+          events(
+            TestLogEvent.STARTED,
+            TestLogEvent.PASSED,
+            TestLogEvent.SKIPPED,
+            TestLogEvent.FAILED,
+            TestLogEvent.STANDARD_OUT,
+            TestLogEvent.STANDARD_ERROR,
+          )
+          showExceptions = true
+          showCauses = true
+          showStackTraces = true
+          exceptionFormat = TestExceptionFormat.FULL
+        }
       }
     }
   }

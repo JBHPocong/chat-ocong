@@ -44,6 +44,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -116,6 +117,10 @@ class AuthRepository(
   val sessionFlow: Flow<StoredSessionSnapshot> = sessionDataStore.snapshotFlow
   val authEvents = authEventBus.events
   val isOnlineFlow = networkMonitor.isOnline
+
+  fun close() {
+    scope.cancel()
+  }
 
   private fun resolveActiveToken(snapshot: StoredSessionSnapshot): String? =
     tokenHolder.token?.takeIf { it.isNotBlank() }

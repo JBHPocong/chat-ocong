@@ -409,56 +409,67 @@ class Stage34Tests {
   @OptIn(ExperimentalCoroutinesApi::class)
   @Test
   fun adminViewModel_resetsOnSessionChange_andReportsBlockErrorInlineInDialog() = runBlocking {
-    Dispatchers.setMain(UnconfinedTestDispatcher())
-    try {
-      val client =
-        NetworkClient(
-          baseUrl = "https://example.invalid/",
-          extraInterceptor =
-            Interceptor { chain ->
-              val req = chain.request()
-              val (code, body) =
-                if (req.method.equals("GET", ignoreCase = true)) {
-                  200 to "{}"
-                } else {
-                  500 to """{"error":"Gagal memblokir user"}"""
-                }
-              Response.Builder()
-                .request(req)
-                .protocol(Protocol.HTTP_1_1)
-                .code(code)
-                .message(if (code == 200) "OK" else "Error")
-                .body(body.toResponseBody("application/json".toMediaType()))
-                .build()
-            },
-        )
-      val vm = AdminViewModel(AdminRepository(client))
-      vm.onUserSessionChanged(userId = 1L, isAdmin = true)
-      vm.loadDatabase()
-      withTimeout(5_000L) {
-        while (vm.uiState.value.database == null) {
-          delay(10L)
+    withTimeout(15_000L) {
+      Dispatchers.setMain(UnconfinedTestDispatcher())
+      val vmStore = androidx.lifecycle.ViewModelStore()
+      var clientRef: NetworkClient? = null
+      try {
+        val client =
+          NetworkClient(
+            baseUrl = "https://example.invalid/",
+            extraInterceptor =
+              Interceptor { chain ->
+                val req = chain.request()
+                val (code, body) =
+                  if (req.method.equals("GET", ignoreCase = true)) {
+                    200 to "{}"
+                  } else {
+                    500 to """{"error":"Gagal memblokir user"}"""
+                  }
+                Response.Builder()
+                  .request(req)
+                  .protocol(Protocol.HTTP_1_1)
+                  .code(code)
+                  .message(if (code == 200) "OK" else "Error")
+                  .body(body.toResponseBody("application/json".toMediaType()))
+                  .build()
+              },
+          )
+        clientRef = client
+        val vm = AdminViewModel(AdminRepository(client)).also { vmStore.put("admin", it) }
+        vm.onUserSessionChanged(userId = 1L, isAdmin = true)
+        vm.loadDatabase()
+        withTimeout(5_000L) {
+          while (vm.uiState.value.database == null) {
+            delay(10L)
+          }
         }
-      }
-      assertNotNull(vm.uiState.value.database)
+        assertNotNull(vm.uiState.value.database)
 
-      vm.openBlockDialog(userId = 9L, email = "budi@gmail.com")
-      vm.setUserBlocked(userId = 9L, blocked = true, reason = "spam")
-      withTimeout(5_000L) {
-        while (vm.uiState.value.isMutating || vm.uiState.value.blockDialogError == null) {
-          delay(10L)
+        vm.openBlockDialog(userId = 9L, email = "budi@gmail.com")
+        vm.setUserBlocked(userId = 9L, blocked = true, reason = "spam")
+        withTimeout(5_000L) {
+          while (vm.uiState.value.isMutating || vm.uiState.value.blockDialogError == null) {
+            delay(10L)
+          }
         }
-      }
-      assertEquals(9L, vm.uiState.value.blockDialogUserId)
-      assertNotNull(vm.uiState.value.blockDialogError)
-      assertNull(vm.uiState.value.errorMessage)
+        assertEquals(9L, vm.uiState.value.blockDialogUserId)
+        assertNotNull(vm.uiState.value.blockDialogError)
+        assertNull(vm.uiState.value.errorMessage)
 
-      vm.onUserSessionChanged(userId = 2L, isAdmin = false)
-      assertNull(vm.uiState.value.database)
-      assertNull(vm.uiState.value.blockDialogUserId)
-      assertNull(vm.uiState.value.blockDialogError)
-    } finally {
-      Dispatchers.resetMain()
+        vm.onUserSessionChanged(userId = 2L, isAdmin = false)
+        assertNull(vm.uiState.value.database)
+        assertNull(vm.uiState.value.blockDialogUserId)
+        assertNull(vm.uiState.value.blockDialogError)
+      } finally {
+        vmStore.clear()
+        clientRef?.okHttpClient?.let { ok ->
+          runCatching { ok.dispatcher.cancelAll() }
+          runCatching { ok.dispatcher.executorService.shutdownNow() }
+          runCatching { ok.connectionPool.evictAll() }
+        }
+        Dispatchers.resetMain()
+      }
     }
   }
 }

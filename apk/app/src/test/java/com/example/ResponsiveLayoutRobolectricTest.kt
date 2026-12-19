@@ -339,32 +339,41 @@ class ResponsiveLayoutRobolectricTest {
 
   @Test
   fun phoneLandscape_cloudWorkspaceShowsTwoPaneAndProjectDirectoryDialog() {
-    val cloudVm = CloudWorkspaceViewModel(CloudWorkspaceRepository(NetworkClient()))
-    composeRule.setContent {
-      ChatOcongTheme(darkTheme = true) {
-        CloudWorkspaceScreen(
-          state = sampleCloudState(CloudPaneTab.EDITOR),
-          isProOrAdmin = true,
-          isLoggedIn = true,
-          isOnline = true,
-          viewModel = cloudVm,
-          onOpenUpgradePro = {},
-          onOpenLocalWorkspace = {},
-          onAskAiWithFile = { _, _ -> },
-        )
+    val vmStore = androidx.lifecycle.ViewModelStore()
+    val client = NetworkClient()
+    val cloudVm = CloudWorkspaceViewModel(CloudWorkspaceRepository(client)).also { vmStore.put("cloud_land", it) }
+    try {
+      composeRule.setContent {
+        ChatOcongTheme(darkTheme = true) {
+          CloudWorkspaceScreen(
+            state = sampleCloudState(CloudPaneTab.EDITOR),
+            isProOrAdmin = true,
+            isLoggedIn = true,
+            isOnline = true,
+            viewModel = cloudVm,
+            onOpenUpgradePro = {},
+            onOpenLocalWorkspace = {},
+            onAskAiWithFile = { _, _ -> },
+          )
+        }
       }
+      composeRule.waitForIdle()
+
+      composeRule.onNodeWithTag("cloud_two_pane_landscape_layout").assertIsDisplayed()
+      composeRule.onNodeWithTag("cloud_side_explorer_pane").assertIsDisplayed()
+      composeRule.onNodeWithTag("cloud_editor_pane_host").assertIsDisplayed()
+      composeRule.onNodeWithTag("cloud_tab_preview").assertIsDisplayed()
+      composeRule.onNodeWithTag("cloud_tab_agent").assertIsDisplayed()
+
+      composeRule.onNodeWithTag("cloud_project_list_button").performClick()
+      composeRule.waitForIdle()
+      composeRule.onNodeWithTag("cloud_project_list_dialog").assertIsDisplayed()
+    } finally {
+      vmStore.clear()
+      runCatching { client.okHttpClient.dispatcher.cancelAll() }
+      runCatching { client.okHttpClient.dispatcher.executorService.shutdownNow() }
+      runCatching { client.okHttpClient.connectionPool.evictAll() }
     }
-    composeRule.waitForIdle()
-
-    composeRule.onNodeWithTag("cloud_two_pane_landscape_layout").assertIsDisplayed()
-    composeRule.onNodeWithTag("cloud_side_explorer_pane").assertIsDisplayed()
-    composeRule.onNodeWithTag("cloud_editor_pane_host").assertIsDisplayed()
-    composeRule.onNodeWithTag("cloud_tab_preview").assertIsDisplayed()
-    composeRule.onNodeWithTag("cloud_tab_agent").assertIsDisplayed()
-
-    composeRule.onNodeWithTag("cloud_project_list_button").performClick()
-    composeRule.waitForIdle()
-    composeRule.onNodeWithTag("cloud_project_list_dialog").assertIsDisplayed()
   }
 
   @Test

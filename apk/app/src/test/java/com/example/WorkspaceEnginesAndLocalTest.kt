@@ -121,30 +121,39 @@ class WorkspaceEnginesAndLocalTest {
         .allowMainThreadQueries()
         .build()
     try {
-      val repo =
-        LocalProjectRepository(
-          dao = db.localProjectDao(),
-          fileStore = LocalProjectFileStore(context),
-          networkClient = NetworkClient(),
-          networkMonitor = NetworkMonitor(context),
-        )
-      val project = repo.createProject("Tes Lokal", "Desc", "web").getOrThrow()
-      val files = db.localProjectDao().listFiles(project.id)
-      assertTrue(files.any { it.relativePath == "index.html" })
+      val localMonitor = NetworkMonitor(context)
+      val localClient = NetworkClient()
+      try {
+        val repo =
+          LocalProjectRepository(
+            dao = db.localProjectDao(),
+            fileStore = LocalProjectFileStore(context),
+            networkClient = localClient,
+            networkMonitor = localMonitor,
+          )
+        val project = repo.createProject("Tes Lokal", "Desc", "web").getOrThrow()
+        val files = db.localProjectDao().listFiles(project.id)
+        assertTrue(files.any { it.relativePath == "index.html" })
 
-      val indexFile = files.first { it.relativePath == "index.html" }
-      repo.saveFileContent(project.id, indexFile.id, "<h1>Diubah</h1>", recordVersion = true).getOrThrow()
-      val content = repo.readFileContent(project.id, "index.html")
-      assertEquals("<h1>Diubah</h1>", content)
+        val indexFile = files.first { it.relativePath == "index.html" }
+        repo.saveFileContent(project.id, indexFile.id, "<h1>Diubah</h1>", recordVersion = true).getOrThrow()
+        val content = repo.readFileContent(project.id, "index.html")
+        assertEquals("<h1>Diubah</h1>", content)
 
-      val versions = repo.listVersions(project.id, "index.html")
-      assertTrue(versions.size >= 2)
-      val oldest = versions.last()
-      val restored = repo.restoreVersion(project.id, oldest.id).getOrThrow()
-      assertTrue(restored.content.contains("Tes Lokal"))
+        val versions = repo.listVersions(project.id, "index.html")
+        assertTrue(versions.size >= 2)
+        val oldest = versions.last()
+        val restored = repo.restoreVersion(project.id, oldest.id).getOrThrow()
+        assertTrue(restored.content.contains("Tes Lokal"))
 
-      repo.deleteProject(project.id).getOrThrow()
-      assertNotNull(db.localProjectDao())
+        repo.deleteProject(project.id).getOrThrow()
+        assertNotNull(db.localProjectDao())
+      } finally {
+        runCatching { localMonitor.unregister() }
+        runCatching { localClient.okHttpClient.dispatcher.cancelAll() }
+        runCatching { localClient.okHttpClient.dispatcher.executorService.shutdownNow() }
+        runCatching { localClient.okHttpClient.connectionPool.evictAll() }
+      }
     } finally {
       db.close()
     }
@@ -232,15 +241,18 @@ class WorkspaceEnginesAndLocalTest {
         .allowMainThreadQueries()
         .build()
     try {
+      val localMonitor = NetworkMonitor(context)
+      val localClient = NetworkClient()
+      val cloudClient = NetworkClient()
       val localRepo =
         LocalProjectRepository(
           dao = db.localProjectDao(),
           fileStore = LocalProjectFileStore(context),
-          networkClient = NetworkClient(),
-          networkMonitor = NetworkMonitor(context),
+          networkClient = localClient,
+          networkMonitor = localMonitor,
         )
       val localVm = LocalWorkspaceViewModel(localRepo)
-      val cloudVm = CloudWorkspaceViewModel(CloudWorkspaceRepository(NetworkClient()))
+      val cloudVm = CloudWorkspaceViewModel(CloudWorkspaceRepository(cloudClient))
       val vmStore =
         androidx.lifecycle.ViewModelStore().apply {
           put("local", localVm)
@@ -325,8 +337,16 @@ class WorkspaceEnginesAndLocalTest {
       composeRule.onNodeWithTag("cloud_free_plan_banner").assertIsDisplayed()
       } finally {
         vmStore.clear()
+        runCatching { localMonitor.unregister() }
+        listOf(localClient, cloudClient).forEach { c ->
+          runCatching { c.okHttpClient.dispatcher.cancelAll() }
+          runCatching { c.okHttpClient.dispatcher.executorService.shutdownNow() }
+          runCatching { c.okHttpClient.connectionPool.evictAll() }
+        }
         roomExecutor.shutdown()
-        roomExecutor.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS)
+        if (!roomExecutor.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS)) {
+          roomExecutor.shutdownNow()
+        }
       }
     } finally {
       db.close()

@@ -294,7 +294,11 @@ class PhpPreviewEndToEndTest {
   @Test
   fun scenario1to6_phpPreviewEndToEnd_htmlVarsGetPostAssetsIncludeRedirectCookies() = runBlocking {
     val sim = PhpRunnerSimulatorInterceptor()
-    val vm = CloudWorkspaceViewModel(CloudWorkspaceRepository(createClient(sim)))
+    val vmStore = androidx.lifecycle.ViewModelStore()
+    val client = createClient(sim)
+    val vm = CloudWorkspaceViewModel(CloudWorkspaceRepository(client)).also { vmStore.put("php_1", it) }
+    try {
+      withTimeout(15_000L) {
     vm.onUserSessionChanged(userId = 1L, isProOrAdmin = true)
     awaitUntil { vm.uiState.value.activeProject?.id == "php_proj" }
 
@@ -356,13 +360,25 @@ class PhpPreviewEndToEndTest {
     assertEquals("from=redirect", rt3.query)
     assertTrue(rt3.renderedHtml.contains("<style data-ocong-src=\"styles.css\">"))
     assertTrue(rt3.renderedHtml.contains("Dashboard PHP"))
+      }
+    } finally {
+      vmStore.clear()
+      runCatching { client.okHttpClient.dispatcher.cancelAll() }
+      runCatching { client.okHttpClient.dispatcher.executorService.shutdownNow() }
+      runCatching { client.okHttpClient.connectionPool.evictAll() }
+    }
   }
 
   @Test
   fun scenario7_phpErrorsHttp502ParseAndEmptyOutput_neverRenderBlankAndRecordSafeDiagnostics() = runBlocking {
     // 7a. PHP Fatal Error returned with ok=false and empty html
     val simFatal = PhpRunnerSimulatorInterceptor()
-    val vm = CloudWorkspaceViewModel(CloudWorkspaceRepository(createClient(simFatal)))
+    val vmStore = androidx.lifecycle.ViewModelStore()
+    val clientFatal = createClient(simFatal)
+    var clientErr: NetworkClient? = null
+    val vm = CloudWorkspaceViewModel(CloudWorkspaceRepository(clientFatal)).also { vmStore.put("php_fatal", it) }
+    try {
+      withTimeout(15_000L) {
     vm.onUserSessionChanged(userId = 1L, isProOrAdmin = true)
     awaitUntil { vm.uiState.value.activeProject?.id == "php_proj" }
 
@@ -405,7 +421,8 @@ class PhpPreviewEndToEndTest {
           else -> 404 to """{"error":"Not found"}"""
         }
       }
-    val vmErr = CloudWorkspaceViewModel(CloudWorkspaceRepository(createClient(networkFailureInterceptor)))
+    val builtErrClient = createClient(networkFailureInterceptor).also { clientErr = it }
+    val vmErr = CloudWorkspaceViewModel(CloudWorkspaceRepository(builtErrClient)).also { vmStore.put("php_err", it) }
     vmErr.onUserSessionChanged(userId = 1L, isProOrAdmin = true)
     awaitUntil { vmErr.uiState.value.activeProject?.id == "p_err" }
 
@@ -429,6 +446,15 @@ class PhpPreviewEndToEndTest {
     val sTimeout = vmErr.uiState.value.phpRuntime
     assertEquals("TIMEOUT", sTimeout.diagnostics.requestStatus)
     assertTrue(sTimeout.renderedHtml.contains("timeout"))
+      }
+    } finally {
+      vmStore.clear()
+      listOfNotNull(clientFatal, clientErr).forEach { c ->
+        runCatching { c.okHttpClient.dispatcher.cancelAll() }
+        runCatching { c.okHttpClient.dispatcher.executorService.shutdownNow() }
+        runCatching { c.okHttpClient.connectionPool.evictAll() }
+      }
+    }
   }
 
   @Test

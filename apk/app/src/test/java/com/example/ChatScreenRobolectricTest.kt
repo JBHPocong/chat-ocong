@@ -361,26 +361,31 @@ class ChatScreenRobolectricTest {
         ),
       )
 
-    composeRule.setContent {
-      ChatOcongTheme(darkTheme = true) {
-        TestChatScreen(
-          uiState =
-            ChatUiState(
-              ownerUserId = 1L,
-              isProOrAdmin = true,
-              activeConversationId = "c_s",
-              isStreaming = true,
-              streamingStatusLabel = "Ocong AI sedang menganalisis mendalam...",
-              messages = messages,
-            ),
-        )
+    composeRule.mainClock.autoAdvance = false
+    try {
+      composeRule.setContent {
+        ChatOcongTheme(darkTheme = true) {
+          TestChatScreen(
+            uiState =
+              ChatUiState(
+                ownerUserId = 1L,
+                isProOrAdmin = true,
+                activeConversationId = "c_s",
+                isStreaming = true,
+                streamingStatusLabel = "Ocong AI sedang menganalisis mendalam...",
+                messages = messages,
+              ),
+          )
+        }
       }
-    }
-    composeRule.waitForIdle()
+      composeRule.mainClock.advanceTimeBy(150L)
 
-    composeRule.onNodeWithText("Ocong AI sedang menganalisis mendalam...").assertIsDisplayed()
-    composeRule.onNodeWithTag("copy_code_button_0").performScrollTo().assertIsDisplayed()
-    composeRule.onNodeWithTag("chat_send_stop_button").assertIsDisplayed()
+      composeRule.onNodeWithText("Ocong AI sedang menganalisis mendalam...").assertIsDisplayed()
+      composeRule.onNodeWithTag("copy_code_button_0").performScrollTo().assertIsDisplayed()
+      composeRule.onNodeWithTag("chat_send_stop_button").assertIsDisplayed()
+    } finally {
+      composeRule.mainClock.autoAdvance = true
+    }
   }
 
   @Test
@@ -935,6 +940,11 @@ class ChatScreenRobolectricTest {
       assertTrue(capturedBodies.none { it.contains("\"rag\"", ignoreCase = true) })
     } finally {
       vmStore.clear()
+      authRepo.close()
+      runCatching { networkMonitor.unregister() }
+      runCatching { networkClient.okHttpClient.dispatcher.cancelAll() }
+      runCatching { networkClient.okHttpClient.dispatcher.executorService.shutdownNow() }
+      runCatching { networkClient.okHttpClient.connectionPool.evictAll() }
       Thread.sleep(120)
       Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
       db.close()
